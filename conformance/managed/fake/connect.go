@@ -15,6 +15,7 @@ import (
 
 type session struct {
 	ID, User, Connector, ReturnURL, State string // User is the external_id, State the product's own value
+	SignIn                                string // the chosen way to sign in
 	Wanted                                string // the connection to sign in to again
 	Phase, Reason                         string // Phase is the session's state
 	Deadline, Ended                       time.Time
@@ -227,11 +228,17 @@ func (g *Gateway) destroy(c *connection) {
 
 func (g *Gateway) viewSession(w *workspace, s *session, withURL bool) map[string]any {
 	m := map[string]any{"id": s.ID, "state": s.Phase, "user": s.User, "connector": s.Connector}
+	if s.SignIn != "" && g.has("chosen sign-in") {
+		m["sign_in"] = s.SignIn
+	}
 	if slices.Contains([]string{"created", "started", "awaiting_completion"}, s.Phase) {
 		m["deadline"] = stamp(s.Deadline)
 	}
 	if withURL {
 		m["url"] = g.origin + "/connect/" + s.Link
+		if s.Wanted == "" {
+			m["new_accounts"] = newAccounts
+		}
 	}
 	if s.Reason != "" {
 		m["reason"] = s.Reason
@@ -264,6 +271,9 @@ func (g *Gateway) createSession(c *call) (int, any, *refusal) {
 	if !slices.Contains(c.a.ReturnURLs, c.text("return_url")) && g.has("return address") {
 		return 0, nil, no(problem.InvalidInput, "return_url")
 	}
+	if way := c.text("sign_in"); way != "" && way != signInWay && g.has("unknown sign-in") {
+		return 0, nil, no(problem.InvalidInput, "sign_in")
+	}
 	if id := c.text("connection"); id != "" {
 		k := c.w.connection(id)
 		if k == nil || k.User != c.text("user") || k.Connector != c.text("connector") || k.State != "active" {
@@ -271,7 +281,7 @@ func (g *Gateway) createSession(c *call) (int, any, *refusal) {
 		}
 	}
 	s := &session{ID: "cse_" + managed.Random(26), User: c.text("user"), Connector: c.text("connector"), ReturnURL: c.text("return_url"),
-		State: c.text("state"), Wanted: c.text("connection"), Phase: "created", Deadline: g.now().Add(10 * time.Minute), Link: managed.Random(52)}
+		State: c.text("state"), SignIn: c.text("sign_in"), Wanted: c.text("connection"), Phase: "created", Deadline: g.now().Add(10 * time.Minute), Link: managed.Random(52)}
 	c.w.Sessions, c.e.Session = append(c.w.Sessions, s), s.ID
 	return http.StatusCreated, g.viewSession(c.w, s, true), nil
 }

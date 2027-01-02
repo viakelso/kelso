@@ -214,6 +214,11 @@ func (a *Admin) managedView(c store.Connection, orders []tunnelhub.Order) core.M
 			mgmt, _ := a.cfg.Hub.Management(core.WorkspaceID(c.WorkspaceID), core.BrokerID(*c.BrokerID))
 			_, locked := mgmt.Locks[c.ID]
 			v.Limited = locked || a.clipped(c)
+			for _, cs := range mgmt.Credentials[c.ID] {
+				if cs.Slot == brokerlocal.SlotDefault {
+					v.SignIn = cs.Variant
+				}
+			}
 		}
 		return v
 	}

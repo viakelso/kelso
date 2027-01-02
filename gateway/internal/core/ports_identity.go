@@ -294,7 +294,8 @@ type ManagedConnection struct {
 	AccountIDSteady *bool
 	AccountHost     string
 	AccountLabel    string
-	Limited         bool // the pool's host limits it further
+	SignIn          string // the connector's authorization variant that its credential was made with; empty: not known
+	Limited         bool   // the pool's host limits it further
 	Created         time.Time
 	Destroyed       *time.Time // in ManagedDestroyed: when the pool first confirmed the last of it
 	Confirmed       bool       // the pool has confirmed the newest order, at its present connection

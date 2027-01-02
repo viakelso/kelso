@@ -5342,6 +5342,9 @@ func (c *ClientWithResponses) AcceptInviteWithResponse(ctx context.Context, body
 // right code with the session's user after the session expired or was cancelled, answer with the session as it is now
 // and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
 //
+// The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+// then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
@@ -6266,6 +6269,9 @@ func ParseListManagedConnectorsResponse(rsp *http.Response) (*ListManagedConnect
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
 			Items []ManagedConnector `json:"items"`
+
+			// NewAccounts What the host of the workspace's broker pool lets an account do that is connected from now on. read_only, it can only be read, whatever the service asks the person for. changes_allowed, the host allows changes too; the sign-in, the ceiling, the policy and a limit of the account can still allow less. It is information for the person, and can change until the account is connected: the connection's own limited says what came of it. Absent: not known, which is no permission.
+			NewAccounts *ManagedNewAccounts `json:"new_accounts,omitempty"`
 		}
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err

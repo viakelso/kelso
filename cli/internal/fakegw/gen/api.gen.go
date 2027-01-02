@@ -445,6 +445,18 @@ func (e MCPToolPin) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the ManagedNewAccounts enum.
+func (e ManagedNewAccounts) Valid() bool {
+	switch e {
+	case ManagedNewAccountsChangesAllowed:
+		return true
+	case ManagedNewAccountsReadOnly:
+		return true
+	default:
+		return false
+	}
+}
+
 // Valid indicates whether the value is a known member of the ManagedOutcomeStatus enum.
 func (e ManagedOutcomeStatus) Valid() bool {
 	switch e {
@@ -1065,8 +1077,11 @@ type ConnectSessionExpired struct {
 	Connector string `json:"connector"`
 
 	// Id No secret, and proves nothing.
-	Id    string                     `json:"id"`
-	State ConnectSessionExpiredState `json:"state"`
+	Id string `json:"id"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                    `json:"sign_in,omitempty"`
+	State  ConnectSessionExpiredState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -1316,6 +1331,27 @@ type ManagedPolicy struct {
 
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Write *Permission `json:"write,omitempty"`
+}
+
+// ManagedSignIn One way to sign in at a service. The texts are English words for people and may change; the id doesn't.
+type ManagedSignIn struct {
+	// AsksFor What the service will ask the person to allow, in kelso's words. The service words its own page.
+	AsksFor []string `json:"asks_for"`
+
+	// AsksToWrite Whether that includes writing. With false kelso only reads, whatever the service grants. An account that is first connected so stays read only in its workspace, also when it signs in again in another way, until the pool's host opens it.
+	AsksToWrite bool `json:"asks_to_write"`
+
+	// Default The way a session without a choice takes.
+	Default bool `json:"default"`
+
+	// Description In a few words, such as "As yourself, only to read".
+	Description string `json:"description"`
+
+	// Id What createConnectSession takes as sign_in. It belongs to this connector.
+	Id string `json:"id"`
+
+	// SignsInAs Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+	SignsInAs ManagedSignInSignsInAs `json:"signs_in_as"`
 }
 
 // ManagedWorkspaceState creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,

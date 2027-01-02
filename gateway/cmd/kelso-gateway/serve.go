@@ -1304,6 +1304,7 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 		_ = ts.Shutdown(sctx)
 	}
 	wg.Wait()
+	g.connect.Wait()
 	// Only now nothing can Kick a background sync any more (a request or a loop still running could): stop them.
 	g.sources.Close()
 	if errors.Is(err, http.ErrServerClosed) {

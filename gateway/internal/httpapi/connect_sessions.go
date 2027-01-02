@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -15,7 +16,7 @@ import (
 // ConnectSessions keeps the connect sessions of managed workspaces (*managed.ConnectSessions): the first five methods serve the
 // managing app, the others its customer's browser (connect_page.go).
 type ConnectSessions interface {
-	Connectors(ctx context.Context, by core.ManagingCaller, wsp core.WorkspaceID) ([]managed.ConnectorOffer, error)
+	Connectors(ctx context.Context, by core.ManagingCaller, wsp core.WorkspaceID) (list []managed.ConnectorOffer, newAccounts string, err error)
 	Create(ctx context.Context, by core.ManagingCaller, wsp core.WorkspaceID, in managed.ConnectCreate) (managed.ConnectSession, error)
 	Get(ctx context.Context, by core.ManagingCaller, wsp core.WorkspaceID, id string) (managed.ConnectSession, error)
 	Cancel(ctx context.Context, by core.ManagingCaller, wsp core.WorkspaceID, id string) (managed.ConnectSession, error)
@@ -29,7 +30,7 @@ type ConnectSessions interface {
 	Browser(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (managed.ConnectPage, error)
 	RetryReturn(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (managed.ConnectPage, error)
 
-	Settle(ctx context.Context, wsp core.WorkspaceID, id string)
+	Settle(ctx context.Context, wsp core.WorkspaceID, id string, wait time.Duration)
 }
 
 // connecting is the calling app and the connect sessions of wsp, which it names.
@@ -54,15 +55,6 @@ func (s *Server) connectingTo(ctx context.Context, wsp, id string) (by core.Mana
 	return by, c, err
 }
 
-// connectAsks says what a service asks the person for, in English words, and whether that includes writing. Only where
-// somebody compared it with the service's own page.
-var connectAsks = map[string]struct {
-	what  []string
-	write bool
-}{
-	"github": {[]string{"Read and write all your repositories, private ones included"}, true},
-}
-
 // ListManagedConnectors lists the connectors the app can offer.
 func (s *Server) ListManagedConnectors(ctx context.Context, req gen.ListManagedConnectorsRequestObject) (gen.ListManagedConnectorsResponseObject, error) {
 	wsp := ""
@@ -75,11 +67,11 @@ func (s *Server) ListManagedConnectors(ctx context.Context, req gen.ListManagedC
 	if err != nil {
 		return nil, err
 	}
-	list, err := c.Connectors(ctx, by, core.WorkspaceID(wsp))
+	list, newAccounts, err := c.Connectors(ctx, by, core.WorkspaceID(wsp))
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ListManagedConnectors200JSONResponse{Items: make([]gen.ManagedConnector, len(list))}
+	out := gen.ListManagedConnectors200JSONResponse{Items: make([]gen.ManagedConnector, len(list)), NewAccounts: (*gen.ManagedNewAccounts)(nonEmpty(newAccounts))}
 	for i, o := range list {
 		m := gen.ManagedConnector{Connector: o.Connector, Name: o.Name}
 		if o.Known {
@@ -92,10 +84,18 @@ func (s *Server) ListManagedConnectors(ctx context.Context, req gen.ListManagedC
 					whose = gen.ManagedConnectorOauthAppOwn
 				}
 				m.OauthApp = &whose
-				if a, ok := connectAsks[o.Connector]; ok {
-					m.AsksFor, m.AsksToWrite = &a.what, &a.write
-				}
 			}
+		}
+		if len(o.Ways) > 0 {
+			ways := make([]gen.ManagedSignIn, len(o.Ways))
+			for j, way := range o.Ways {
+				as := gen.ManagedSignInSignsInAsPerson
+				if way.Bot {
+					as = gen.ManagedSignInSignsInAsBot
+				}
+				ways[j] = gen.ManagedSignIn{Id: way.ID, Description: way.Description, SignsInAs: as, AsksFor: way.AsksFor, AsksToWrite: way.Writes, Default: way.ID == o.Default}
+			}
+			m.SignIns = &ways
 		}
 		out.Items[i] = m
 	}
@@ -113,6 +113,11 @@ func (s *Server) CreateConnectSession(ctx context.Context, req gen.CreateConnect
 		return nil, err
 	}
 	in := managed.ConnectCreate{User: b.User, Connector: b.Connector, ReturnURL: b.ReturnUrl, State: b.State}
+	if b.SignIn != nil {
+		if in.SignIn = *b.SignIn; in.SignIn == "" {
+			return nil, kelso.New(problem.InvalidInput, "sign_in")
+		}
+	}
 	if b.Connection != nil {
 		if in.Connection = core.ConnectionID(*b.Connection); ids.Check(ids.PrefixConnection, *b.Connection) != nil {
 			return nil, kelso.New(problem.NotFound, "")
@@ -124,7 +129,7 @@ func (s *Server) CreateConnectSession(ctx context.Context, req gen.CreateConnect
 	}
 	info(ctx).header.Set("Cache-Control", "no-store")
 	return gen.CreateConnectSession201JSONResponse{Id: v.ID, State: gen.ConnectSessionNewState(v.State), User: v.User, Connector: v.Connector,
-		Deadline: v.Deadline.UTC(), Url: v.URL}, nil
+		SignIn: nonEmpty(v.SignIn), NewAccounts: (*gen.ManagedNewAccounts)(nonEmpty(v.NewAccounts)), Deadline: v.Deadline.UTC(), Url: v.URL}, nil
 }
 
 // GetConnectSession reads a session.
@@ -187,12 +192,16 @@ func (s *Server) CompleteConnectSession(ctx context.Context, req gen.CompleteCon
 	return out, connectAnswer(v, &out)
 }
 
-// settled waits for the broker's decision on a session that is completing, so that the app seldom has to ask again.
+// connectAnswerWait is how long completing or cancelling a session waits for the broker. Callers often give up after 10 to
+// 20 seconds, and would never see the 202.
+const connectAnswerWait = 5 * time.Second
+
+// settled waits a moment for the broker's decision on a session that is completing, so that the app seldom has to ask again.
 func (s *Server) settled(ctx context.Context, c ConnectSessions, by core.ManagingCaller, wsp core.WorkspaceID, v managed.ConnectSession) (managed.ConnectSession, error) {
 	if v.State != "completing" {
 		return v, nil
 	}
-	c.Settle(ctx, wsp, v.ID)
+	c.Settle(ctx, wsp, v.ID, connectAnswerWait)
 	return c.Get(ctx, by, wsp, v.ID)
 }
 

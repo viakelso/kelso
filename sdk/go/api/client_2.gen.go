@@ -585,6 +585,9 @@ func (c *Client) AcceptInvite(ctx context.Context, body AcceptInviteJSONRequestB
 // right code with the session's user after the session expired or was cancelled, answer with the session as it is now
 // and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
 //
+// The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+// then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
@@ -5689,7 +5692,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
 	CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
 
-	// ListManagedConnectorsWithResponse The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+	// ListManagedConnectorsWithResponse The connectors the app can offer, with whose OAuth app, the ways to sign in and what each asks the person for.
 	//
 	// Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
 	// the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
@@ -5796,7 +5799,7 @@ type ClientWithResponsesInterface interface {
 	// CancelConnectSessionWithResponse Cancel a connect session.
 	//
 	// A final state stays as it is. A session that is completing may still end completed: the broker decides which came
-	// first, and the answer is 202 until it has.
+	// first, and the answer is 202 until it has. It waits for that for 5 seconds at most.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -5822,6 +5825,9 @@ type ClientWithResponsesInterface interface {
 	// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
 	// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
 	//
+	// The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+	// then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
@@ -5836,6 +5842,9 @@ type ClientWithResponsesInterface interface {
 	// user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
 	// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
 	// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+	//
+	// The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+	// then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -7937,6 +7946,9 @@ func (r InviteRegisterOptionsResponse) ContentType() string {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListManagedConnectorsResponse) GetJSON200() *struct {
 	Items []ManagedConnector `json:"items"`
+
+	// NewAccounts What the host of the workspace's broker pool lets an account do that is connected from now on. read_only, it can only be read, whatever the service asks the person for. changes_allowed, the host allows changes too; the sign-in, the ceiling, the policy and a limit of the account can still allow less. It is information for the person, and can change until the account is connected: the connection's own limited says what came of it. Absent: not known, which is no permission.
+	NewAccounts *ManagedNewAccounts `json:"new_accounts,omitempty"`
 } {
 	return r.JSON200
 }

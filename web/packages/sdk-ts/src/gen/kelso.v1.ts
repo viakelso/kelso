@@ -4634,7 +4634,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+         * The connectors the app can offer, with whose OAuth app, the ways to sign in and what each asks the person for.
          * @description Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
          *     the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
          *     unless the ceiling or the operator's settings already leave the connector out.
@@ -4889,7 +4889,7 @@ export interface paths {
         /**
          * Cancel a connect session.
          * @description A final state stays as it is. A session that is completing may still end completed: the broker decides which came
-         *     first, and the answer is 202 until it has.
+         *     first, and the answer is 202 until it has. It waits for that for 5 seconds at most.
          */
         delete: operations["cancelConnectSession"];
         options?: never;
@@ -4919,6 +4919,9 @@ export interface paths {
          *     user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
          *     right code with the session's user after the session expired or was cancelled, answer with the session as it is now
          *     and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+         *
+         *     The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+         *     then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
          */
         post: operations["completeConnectSession"];
         delete?: never;
@@ -9378,14 +9381,37 @@ export interface components {
              * @enum {string}
              */
             oauth_app?: "own" | "host";
-            /** @description When offered: what the service will ask the person for, in English words for people. Absent where kelso has no words for it. */
-            asks_for?: string[];
-            /** @description Beside asks_for: whether that includes writing. */
-            asks_to_write?: boolean;
+            /** @description The ways in which the person can sign in, one or more. createConnectSession takes the id of one. While offered is absent, all that the connector has: a workspace may offer fewer. Absent when it isn't offered. */
+            sign_ins?: components["schemas"]["ManagedSignIn"][];
         };
+        /** @description One way to sign in at a service. The texts are English words for people and may change; the id doesn't. */
+        ManagedSignIn: {
+            /** @description What createConnectSession takes as sign_in. It belongs to this connector. */
+            id: string;
+            /** @description In a few words, such as "As yourself, only to read". */
+            description: string;
+            /**
+             * @description Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+             * @enum {string}
+             */
+            signs_in_as: "person" | "bot";
+            /** @description What the service will ask the person to allow, in kelso's words. The service words its own page. */
+            asks_for: string[];
+            /** @description Whether that includes writing. With false kelso only reads, whatever the service grants. An account that is first connected so stays read only in its workspace, also when it signs in again in another way, until the pool's host opens it. */
+            asks_to_write: boolean;
+            /** @description The way a session without a choice takes. */
+            default: boolean;
+        };
+        /**
+         * @description What the host of the workspace's broker pool lets an account do that is connected from now on. read_only, it can only be read, whatever the service asks the person for. changes_allowed, the host allows changes too; the sign-in, the ceiling, the policy and a limit of the account can still allow less. It is information for the person, and can change until the account is connected: the connection's own limited says what came of it. Absent: not known, which is no permission.
+         * @enum {string}
+         */
+        ManagedNewAccounts: "read_only" | "changes_allowed";
         ConnectSessionCreate: {
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
+            /** @description How the person signs in: the id of one of the connector's sign_ins. An id it never has is invalid_input, one that isn't offered in this workspace ceiling_denied. Absent: with connection, the way that connection was signed in, where kelso knows it; else the default. */
+            sign_in?: string;
             /**
              * Format: uri
              * @description One of the app's registered return addresses
@@ -9415,6 +9441,10 @@ export interface components {
             state: "created";
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
+            /** @description The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen. */
+            sign_in?: string;
+            /** @description As in the list of connectors, at this moment. Absent also with connection: an account that is connected keeps what it may do. */
+            new_accounts?: components["schemas"]["ManagedNewAccounts"];
             /** @description When this state expires. */
             deadline: components["schemas"]["Time"];
             /**
@@ -9431,6 +9461,8 @@ export interface components {
             state: "created" | "started" | "awaiting_completion";
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
+            /** @description The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen. */
+            sign_in?: string;
             /** @description When this state expires. */
             deadline: components["schemas"]["Time"];
         };
@@ -9442,6 +9474,8 @@ export interface components {
             state: "completing";
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
+            /** @description The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen. */
+            sign_in?: string;
         };
         /** @description The account is connected. */
         ConnectSessionCompleted: {
@@ -9451,6 +9485,8 @@ export interface components {
             state: "completed";
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
+            /** @description The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen. */
+            sign_in?: string;
             connection: components["schemas"]["ConnectedAccount"];
             /** @description The account belonged to a connection of this user when the session was completed; that connection kept its id. Also when another session made it a moment before. */
             reconnected: boolean;
@@ -9463,10 +9499,13 @@ export interface components {
             state: "failed";
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
+            /** @description The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen. */
+            sign_in?: string;
             /**
              * @description declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
              *     already_connected, the account belongs to another user's connection in this workspace; neither is named.
-             *     account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
+             *     bot_already_connected, the same for the app's bot: another user can't connect it, but an account of their own, if the
+             *     connector has a way with signs_in_as person. account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
              *     account_limited, the operator has blocked or limited this account. Trying again doesn't help; show the
              *     person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
              *     the session for another user than the one it was made for. service_refused, an administrator must approve
@@ -9477,7 +9516,7 @@ export interface components {
              *     kelso.
              * @enum {string}
              */
-            reason: "declined" | "other_account" | "already_connected" | "account_busy" | "account_limited" | "other_person" | "service_refused" | "service_unavailable" | "refresh_required" | "setup_error" | "kelso_error";
+            reason: "declined" | "other_account" | "already_connected" | "bot_already_connected" | "account_busy" | "account_limited" | "other_person" | "service_refused" | "service_unavailable" | "refresh_required" | "setup_error" | "kelso_error";
         };
         /** @description A deadline passed. Nothing was connected. */
         ConnectSessionExpired: {
@@ -9487,6 +9526,8 @@ export interface components {
             state: "expired";
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
+            /** @description The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen. */
+            sign_in?: string;
         };
         /** @description Nothing was connected. */
         ConnectSessionCancelled: {
@@ -9496,6 +9537,8 @@ export interface components {
             state: "cancelled";
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
+            /** @description The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen. */
+            sign_in?: string;
             /**
              * @description by_person, "Back" on kelso's page. by_app, the product cancelled it. superseded, a newer sign-in of the same user
              *     to the same account took its place, also when the newer one was completed first or has ended since. access_ended, the
@@ -16851,6 +16894,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["ManagedConnector"][];
+                        new_accounts?: components["schemas"]["ManagedNewAccounts"];
                     };
                 };
             };

@@ -869,8 +869,11 @@ type ConnectSessionCompleting struct {
 	Connector string `json:"connector"`
 
 	// Id No secret, and proves nothing.
-	Id    string                        `json:"id"`
-	State ConnectSessionCompletingState `json:"state"`
+	Id string `json:"id"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                       `json:"sign_in,omitempty"`
+	State  ConnectSessionCompletingState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -884,6 +887,9 @@ type ConnectSessionCreate struct {
 
 	// ReturnUrl One of the app's registered return addresses
 	ReturnUrl string `json:"return_url"`
+
+	// SignIn How the person signs in: the id of one of the connector's sign_ins. An id it never has is invalid_input, one that isn't offered in this workspace ceiling_denied. Absent: with connection, the way that connection was signed in, where kelso knows it; else the default.
+	SignIn *string `json:"sign_in,omitempty"`
 
 	// State The product's own random value for this browser, given back in the return address and nowhere else. Not the session's state.
 	State string `json:"state"`
@@ -903,8 +909,14 @@ type ConnectSessionNew struct {
 	Deadline Time `json:"deadline"`
 
 	// Id No secret, and proves nothing.
-	Id    string                 `json:"id"`
-	State ConnectSessionNewState `json:"state"`
+	Id string `json:"id"`
+
+	// NewAccounts As in the list of connectors, at this moment. Absent also with connection: an account that is connected keeps what it may do.
+	NewAccounts *ManagedNewAccounts `json:"new_accounts,omitempty"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                `json:"sign_in,omitempty"`
+	State  ConnectSessionNewState `json:"state"`
 
 	// Url The link for the browser. A secret until it is used.
 	Url string `json:"url"`

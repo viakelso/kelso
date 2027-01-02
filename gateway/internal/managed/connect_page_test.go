@@ -828,10 +828,42 @@ func TestConnectSettleOutlivesItsCaller(t *testing.T) {
 	ctx, leave := context.WithCancel(t.Context())
 	defer leave()
 	w.pool.blocked = func(managed.StagingAction) { leave() }
-	w.engine.Settle(ctx, w.workspace.ID, c.ID)
+	w.engine.Settle(ctx, w.workspace.ID, c.ID, time.Minute)
 	p, err := w.engine.View(t.Context(), w.workspace.ID, c.ID, cookie)
 	if err != nil || p.Waiting || p.AuthorizeURL == "" {
 		t.Errorf("the answer got lost with its caller: %+v, %v", p, err)
+	}
+}
+
+// A product that completes a session while the broker is slow learns soon that it is completing. Its order goes on and is sent
+// once, however often the call is repeated.
+func TestConnectCompletionAnswersBeforeASlowBroker(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	b := s.started(c)
+	code := s.back(c, b.callback(url.Values{"state": {s.stateOf(c.ID)}, "code": {"c"}}))
+	slow := make(chan struct{})
+	s.pool.blocked = func(a managed.StagingAction) {
+		if a.Op == "staging.activate" {
+			<-slow
+		}
+	}
+	path := s.sessions() + "/" + c.ID
+	for range 2 {
+		began := time.Now()
+		status, got := s.api(s.by.App, http.MethodPost, path+"/complete", map[string]any{"code": code, "user": "u1"})
+		if took := time.Since(began); status != http.StatusAccepted || got["state"] != "completing" || took > 10*time.Second {
+			t.Errorf("after %s: %d %v", took, status, got)
+		}
+	}
+	close(slow)
+	s.connectWorld.engine.Wait()
+	s.is(c.ID, "completed", "")
+	if n := s.orders("staging.activate"); n != 1 {
+		t.Errorf("%d activations", n)
+	}
+	if status, got := s.api(s.by.App, http.MethodPost, path+"/complete", map[string]any{"code": code, "user": "u1"}); status != http.StatusOK || got["state"] != "completed" {
+		t.Errorf("afterwards: %d %v", status, got)
 	}
 }
 
@@ -1066,38 +1098,39 @@ func TestConnectPageBrand(t *testing.T) {
 
 // Sentences only the page can say keep the person there first; everything else goes straight back.
 func TestConnectPageNotices(t *testing.T) {
+	dropped := func(code string) func(*managed.StagingResult) {
+		return func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", code, nil }
+	}
 	for name, tc := range map[string]struct {
-		answer        func(*managed.StagingResult)
-		state, reason string
-		words         string
-		slack         string // the Slack authorization, when it is about Slack
+		answer         func(*managed.StagingResult)
+		connector, way string
+		state, reason  string
+		words          []string
 	}{
-		"wider rights":     {func(v *managed.StagingResult) { v.Wider = true }, "awaiting_completion", "", "SLACK gave more than you chose; kelso uses only reading.", "oauth_user_read"},
-		"refresh required": {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "refresh_required", nil }, "failed", "refresh_required", "GITHUB gave only short access. Please connect again and agree to lasting access.", ""},
-		"bot taken":        {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "already_connected", nil }, "failed", "already_connected", "This SLACK bot is already connected by somebody else in this workspace.", "oauth_app"},
-		"person taken":     {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "already_connected", nil }, "failed", "already_connected", "", "oauth_user"},
+		"wider rights": {func(v *managed.StagingResult) { v.Wider = true }, "slack", "oauth_user_read", "awaiting_completion", "",
+			[]string{"SLACK gave more than you chose; kelso uses only reading."}},
+		"refresh required": {dropped("refresh_required"), "github", "", "failed", "refresh_required",
+			[]string{"GITHUB gave only short access. Please connect again and agree to lasting access."}},
+		"bot taken": {dropped("already_connected"), "slack", "oauth_app", "failed", "bot_already_connected",
+			[]string{"This SLACK bot is already connected by somebody else in this workspace.", "If Board lets you choose, sign in as yourself instead."}},
+		"bot taken without a choice": {dropped("already_connected"), "slack", "", "failed", "bot_already_connected",
+			[]string{"This SLACK bot is already connected by somebody else in this workspace."}},
+		"person taken": {dropped("already_connected"), "slack", "oauth_user", "failed", "already_connected", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newConnectSite(t)
-			c := s.create()
+			s.offersSlack()
+			c := s.choose(tc.connector, tc.way)
 			b := s.started(c)
-			if tc.slack != "" {
-				s.fix.Exec(`UPDATE connect_sessions SET connector = 'slack', binding = jsonb_set(binding, '{authorization}', to_jsonb($2::text)) WHERE id = $1`, c.ID, tc.slack)
-				s.pool.sessions[c.ID].binding.Authorization = tc.slack
-			}
 			s.pool.answer = tc.answer
 			r := b.callback(url.Values{"state": {s.stateOf(c.ID)}, "code": {"c"}})
-			if tc.words == "" {
+			if tc.words == nil {
 				s.back(c, r)
 			} else if r.to != page(c) {
 				t.Fatalf("the person isn't told: %d %q", r.code, r.to)
 			}
 			s.is(c.ID, tc.state, tc.reason)
-			shown := b.get(page(c))
-			shown.has(t, http.StatusOK, tc.words, `value="return"`)
-			if strings.Contains(shown.body, "as yourself") { // nobody can choose between a bot and a person yet
-				t.Error("the page offers what the person can't do")
-			}
+			b.get(page(c)).has(t, http.StatusOK, append(tc.words, `value="return"`)...)
 			if code := s.back(c, b.press(page(c), "return")); (code != "") != (tc.state == "awaiting_completion") {
 				t.Errorf("the code after the sentence: %v", code != "")
 			}
@@ -1176,10 +1209,10 @@ func TestListManagedConnectors(t *testing.T) {
 		return nil
 	}
 	in := "?workspace=" + string(s.workspace.ID)
-	if m := row(""); m["offered"] != nil || m["not_offered"] != nil || m["name"] != "GITHUB" {
+	if m := row(""); m["offered"] != nil || m["not_offered"] != nil || m["name"] != "GITHUB" || len(m["sign_ins"].([]any)) != 1 {
 		t.Errorf("without a workspace: %v", m)
 	}
-	if m := row(in); m["offered"] != true || m["oauth_app"] != "host" || m["asks_to_write"] != true || m["asks_for"] == nil {
+	if m := row(in); m["offered"] != true || m["oauth_app"] != "host" || len(m["sign_ins"].([]any)) != 1 {
 		t.Errorf("the host's app: %v", m)
 	}
 	s.pool.offers[0].App = "product"
@@ -1188,7 +1221,7 @@ func TestListManagedConnectors(t *testing.T) {
 	}
 	for reason, want := range map[string]string{"no_oauth_app": "no_oauth_app", "app_needs_servers": "needs_operator", "destination_not_admitted": "needs_operator", "staging_unsupported": "unsupported", "new": "unsupported"} {
 		s.pool.offers[0].App, s.pool.offers[0].Reason = "", reason
-		if m := row(in); m["offered"] != false || m["not_offered"] != want || m["oauth_app"] != nil || m["asks_for"] != nil {
+		if m := row(in); m["offered"] != false || m["not_offered"] != want || m["oauth_app"] != nil || m["sign_ins"] != nil {
 			t.Errorf("%s: %v", reason, m)
 		}
 	}
@@ -1197,13 +1230,13 @@ func TestListManagedConnectors(t *testing.T) {
 		t.Errorf("no row: %v", m)
 	}
 	s.pool.known = false
-	if m := row(in); m["offered"] != nil {
+	if m := row(in); m["offered"] != nil || len(m["sign_ins"].([]any)) != 1 {
 		t.Errorf("before the pool reports: %v", m)
 	}
 	if err := s.reg.SetConnectSettings(t.Context(), s.by.App, managed.ConnectSettings{Name: "Board"}); err != nil {
 		t.Fatal(err)
 	}
-	if m := row(""); m["offered"] != false || m["not_offered"] != "turned_off" {
+	if m := row(""); m["offered"] != false || m["not_offered"] != "turned_off" || m["sign_ins"] != nil {
 		t.Errorf("turned off: %v", m)
 	}
 	if code, got := s.api(s.by.App, http.MethodGet, "/connectors?workspace=", nil); code != http.StatusBadRequest {

@@ -49,16 +49,17 @@ type connectPool struct {
 	lose               string
 	known              bool
 	offers             []managed.SignInOffer
+	newAccounts        string
 	blocked            func(managed.StagingAction)
 	blockedContext     func(context.Context, managed.StagingAction)
 	answer             func(*managed.StagingResult)
 	published, retired int
 }
 
-func (p *connectPool) Offers(context.Context, core.WorkspaceID) ([]managed.SignInOffer, bool, error) {
+func (p *connectPool) Offers(context.Context, core.WorkspaceID) (managed.SignInOffers, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.Clone(p.offers), p.known, nil
+	return managed.SignInOffers{Known: p.known, List: slices.Clone(p.offers), NewAccounts: p.newAccounts}, nil
 }
 func (p *connectPool) Service(connector string) string { return strings.ToUpper(connector) }
 func (p *connectPool) Prepare(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b *managed.StagingBinding) error {

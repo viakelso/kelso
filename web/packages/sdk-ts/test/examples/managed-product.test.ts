@@ -124,6 +124,15 @@ describe("the sample product", () => {
     expect(browser.connecting).toBeUndefined();
   });
 
+  it("names the way to sign in only when one was chosen", async () => {
+    const { product, sent } = await setup({ [sessions]: created });
+    await product.connect({ user: "u_1", workspace: ws }, "slack", "oauth_user_read");
+    await product.connect({ user: "u_1", workspace: ws }, "slack");
+    const [chosen, none] = sent.filter((x) => x.route === sessions).map((x) => JSON.parse(x.body) as Record<string, unknown>);
+    expect(chosen).toMatchObject({ connector: "slack", sign_in: "oauth_user_read" });
+    expect(none).not.toHaveProperty("sign_in");
+  });
+
   it("asks kelso why when the browser comes back without a code", async () => {
     const { product, count } = await setup({ [sessions]: created, [`GET ${session}`]: () => [200, { id: cse, state: "failed", reason: "declined" }] });
     const browser: BrowserSession = { user: "u_1", workspace: ws };

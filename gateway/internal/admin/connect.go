@@ -43,7 +43,7 @@ type stagingHub interface {
 // ConnectPort uses the pool's signed staging protocol. It never accepts a product-selected OAuth app or a credential.
 func (a *Admin) ConnectPort() managed.ConnectPort { return connectPort{a} }
 
-func (p connectPort) Offers(ctx context.Context, wsp core.WorkspaceID) (out []managed.SignInOffer, known bool, err error) {
+func (p connectPort) Offers(ctx context.Context, wsp core.WorkspaceID) (out managed.SignInOffers, err error) {
 	err = p.a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		stores, e := q.StoreStandingGet(ctx, string(wsp))
 		if e != nil {
@@ -63,7 +63,10 @@ func (p connectPort) Offers(ctx context.Context, wsp core.WorkspaceID) (out []ma
 		if e = protojson.Unmarshal(rows[0], &snap); e != nil {
 			return errors.New("connect: invalid sign-in availability")
 		}
-		known = true
+		out = managed.SignInOffers{Known: true}
+		if v := snap.GetNewAccounts(); v == managed.NewAccountsReadOnly || v == managed.NewAccountsChanges {
+			out.NewAccounts = v // any other says nothing this gateway knows
+		}
 		for _, o := range snap.Offers {
 			if o.GetMethod() != "" && o.GetMethod() != "oauth2" {
 				continue
@@ -74,7 +77,7 @@ func (p connectPort) Offers(ctx context.Context, wsp core.WorkspaceID) (out []ma
 			}
 			for _, v := range m.Auth.Variants {
 				if v.Kind == manifest.AuthOAuth2 && v.ID == o.GetAuthorization() {
-					out = append(out, managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, App: o.App, Reason: o.Reason})
+					out.List = append(out.List, managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, App: o.App, Reason: o.Reason})
 					break
 				}
 			}
@@ -95,13 +98,16 @@ func (p connectPort) Service(connector string) string {
 	return connector
 }
 
-// readOnlyAuthorization reports an authorization that asks the service for reading only, by the connectors' naming.
-func readOnlyAuthorization(id string) bool { return strings.HasSuffix(id, "_read") }
+// readOnlyChoice reports a sign-in that was chosen to read only.
+func readOnlyChoice(b managed.StagingBinding) bool {
+	way, ok := managed.ConnectWay(b.Connector, b.Authorization)
+	return ok && !way.Writes
+}
 
 // wider reports a read-only choice where the service granted rights the connector doesn't ask for in it.
 func (p connectPort) wider(b managed.StagingBinding, granted []string) bool {
 	m, ok := p.a.cfg.Registry.Manifest(b.Connector, int(b.Major))
-	if !ok || !readOnlyAuthorization(b.Authorization) {
+	if !ok || !readOnlyChoice(b) {
 		return false
 	}
 	for _, v := range m.Auth.Variants {
@@ -148,7 +154,7 @@ func (p connectPort) spec(ctx context.Context, wsp core.WorkspaceID, b managed.S
 	scope := gen.ConnectionCreateScopePersonal
 	major := int(b.Major)
 	s, err := p.a.newSpec(ctx, connectPrincipal(wsp, b), &gen.ConnectionCreate{Label: "account-" + strings.TrimPrefix(b.Session, string(ids.PrefixConnectSession)), Connector: b.Connector, Major: &major, BrokerGroup: group, Scope: &scope}, false)
-	if err == nil && readOnlyAuthorization(b.Authorization) {
+	if err == nil && readOnlyChoice(b) {
 		// The service may grant more than it was asked for.
 		s.ceiling = presetCeiling("read-only", s.m)
 	}

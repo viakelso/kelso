@@ -483,6 +483,11 @@ var catalog = []struct{ id, name, not string }{
 	{"google", "Google", "unsupported"}, {"notion", "Notion", "unsupported"}, {"slack", "Slack", "unsupported"},
 }
 
+const (
+	signInWay   = "oauth_app"       // the one way to sign in at GitHub
+	newAccounts = "changes_allowed" // what the pool's host lets a new account do
+)
+
 func (g *Gateway) notOffered(a *app, id string) string {
 	if !slices.Contains(a.Ceiling.Connectors, id) {
 		return "outside_ceiling"
@@ -510,12 +515,20 @@ func (g *Gateway) connectors(c *call) (int, any, *refusal) {
 		} else if id == "" {
 			delete(m, "offered") // which OAuth apps there are is known in a workspace only
 		} else {
-			m["oauth_app"], m["asks_to_write"] = "own", true
-			m["asks_for"] = []string{"Read and write all your repositories, private ones included"}
+			m["oauth_app"] = "own"
+		}
+		if m["offered"] != false && (id != "" || g.has("sign-ins without a workspace")) {
+			m["sign_ins"] = []any{map[string]any{"id": signInWay, "description": "Full access to repositories", "signs_in_as": "person", "asks_for": []string{
+				"Read and change all your repositories, private ones included, with their code, settings and webhooks",
+				"Manage projects, invitations, team memberships and webhooks of your organisations"}, "asks_to_write": true, "default": true}}
 		}
 		items = append(items, m)
 	}
-	return http.StatusOK, map[string]any{"items": items}, nil
+	m := map[string]any{"items": items}
+	if id != "" {
+		m["new_accounts"] = newAccounts
+	}
+	return http.StatusOK, m, nil
 }
 
 func (a *app) viewKey(set string, k managed.JWK) map[string]any {

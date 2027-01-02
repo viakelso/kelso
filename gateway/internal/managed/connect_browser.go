@@ -22,7 +22,9 @@ type ConnectPage struct {
 	Service   string // the connector's name for people
 	State     string
 	Reason    string
-	// Notice is something only the page can say: NoticeWiderRights, NoticeRefreshRequired or NoticeBotTaken. The person reads it before going back.
+	Chosen    *SignInWay // before Start: the way to sign in, if one was chosen
+	ReadsOnly bool       // before Start: the pool's host lets a new account only be read
+	// Notice is what the person has to read before going back: NoticeWiderRights, NoticeRefreshRequired or NoticeBotTaken.
 	Notice       string
 	Waiting      bool // kelso is at work; look again in a moment
 	AuthorizeURL string
@@ -33,9 +35,9 @@ type ConnectPage struct {
 
 // What the page says beyond a session's state and public reason.
 const (
-	NoticeRefreshRequired = "refresh_required" // the service gave access that can't be renewed
-	NoticeWiderRights     = "wider_rights"     // a read-only choice, and the service granted more
-	NoticeBotTaken        = "bot_taken"        // the app's one bot belongs to another user's connection in this workspace
+	NoticeRefreshRequired = "refresh_required"      // the service gave access that can't be renewed
+	NoticeWiderRights     = "wider_rights"          // a read-only choice, and the service granted more
+	NoticeBotTaken        = "bot_already_connected" // the app's one bot belongs to another user's connection in this workspace
 )
 
 func connectLinkInvalid() error { return kelso.New(problem.NotFound, "") }
@@ -47,6 +49,7 @@ func (s *ConnectSessions) Page(ctx context.Context, wsp core.WorkspaceID, id, li
 		return out, connectLinkInvalid()
 	}
 	var app core.AppID
+	var again bool
 	err = s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		r, e := q.ConnectSessionGet(ctx, string(wsp), id)
 		if e != nil && !store.IsNotFound(e) {
@@ -61,7 +64,14 @@ func (s *ConnectSessions) Page(ctx context.Context, wsp core.WorkspaceID, id, li
 		if r.State != "created" {
 			return connectLinkInvalid()
 		}
-		app = core.AppID(r.AppID)
+		b, e := connectBinding(r)
+		if e != nil {
+			return e
+		}
+		if way, ok := ConnectWay(r.Connector, b.Authorization); ok && b.Authorization != "" {
+			out.Chosen = &way
+		}
+		app, again = core.AppID(r.AppID), b.Reconnect != ""
 		out.Connector, out.State = r.Connector, r.State
 		out.Waiting = st.Refusal != nil
 		return nil
@@ -70,11 +80,12 @@ func (s *ConnectSessions) Page(ctx context.Context, wsp core.WorkspaceID, id, li
 		return out, err
 	}
 	if !out.Waiting {
-		_, known, e := s.cfg.Port.Offers(ctx, wsp)
+		offers, e := s.cfg.Port.Offers(ctx, wsp)
 		if e != nil {
 			return out, e
 		}
-		out.Waiting = !known
+		out.Waiting = !offers.Known
+		out.ReadsOnly = offers.NewAccounts == NewAccountsReadOnly && !again
 	}
 	out.Service = s.cfg.Port.Service(out.Connector)
 	out.Brand, err = s.cfg.Workspaces.r.ConnectSettings(ctx, app)
@@ -106,18 +117,10 @@ func (s *ConnectSessions) View(ctx context.Context, wsp core.WorkspaceID, id, co
 		if e = s.enforce(ctx, q, st, &r); e != nil {
 			return e
 		}
-		b, e := connectBinding(r)
-		if e != nil {
-			return e
-		}
 		app, address = core.AppID(r.AppID), p.ReturnURL
 		out.Connector, out.State, out.Reason, out.Notice = r.Connector, r.State, r.Reason, p.Notice
-		// Of Slack's variants only oauth_app, which is also the default, connects the app's bot: one per Slack workspace.
-		if r.Reason == "already_connected" && r.Connector == "slack" && (b.Authorization == "" || b.Authorization == "oauth_app") {
-			out.Notice = NoticeBotTaken
-		}
-		if r.Reason == NoticeRefreshRequired {
-			out.Notice = NoticeRefreshRequired
+		if r.Reason == NoticeRefreshRequired || r.Reason == NoticeBotTaken {
+			out.Notice = r.Reason
 		}
 		out.Waiting = r.State == "started" && r.Action != ""
 		if r.State == "started" && !out.Waiting {
@@ -157,7 +160,7 @@ func (s *ConnectSessions) Start(ctx context.Context, wsp core.WorkspaceID, id, l
 	if err != nil {
 		return err
 	}
-	offers, known, err := s.cfg.Port.Offers(ctx, wsp)
+	offers, err := s.cfg.Port.Offers(ctx, wsp)
 	if err != nil {
 		return err
 	}
@@ -176,16 +179,16 @@ func (s *ConnectSessions) Start(ctx context.Context, wsp core.WorkspaceID, id, l
 		if side.Manager != r.AppID {
 			return connectLinkInvalid()
 		}
-		offer := connectOffer(offers, r.Connector)
-		if !known {
+		if !offers.Known {
 			return core.CheckUnavailable(nil)
-		}
-		if offer == nil || !slices.Contains(settings.Connectors, r.Connector) || !slices.Contains(settings.ReturnURLs, p.ReturnURL) {
-			return connectLinkInvalid()
 		}
 		b, e := connectBinding(*r)
 		if e != nil {
 			return e
+		}
+		offer := connectOffer(offers.List, r.Connector, b.Authorization)
+		if offer == nil || !slices.Contains(settings.Connectors, r.Connector) || !slices.Contains(settings.ReturnURLs, p.ReturnURL) {
+			return connectLinkInvalid()
 		}
 		b.Major = offer.Major
 		if e = s.cfg.Port.Prepare(ctx, q, wsp, &b); e != nil {
@@ -322,13 +325,25 @@ func (s *ConnectSessions) Back(ctx context.Context, wsp core.WorkspaceID, id, li
 }
 
 // Settle carries out what the session waits for now, so that a person or a product seldom has to ask again. It ends with
-// the order's answer, its first failure or connectTryTime; the background round goes on from there. A caller that goes
-// away doesn't stop an order on its way to the broker.
-func (s *ConnectSessions) Settle(ctx context.Context, wsp core.WorkspaceID, id string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), connectTryTime)
-	defer cancel()
+// the order's answer, its first failure or after wait; the background round goes on from there. Neither the end of the wait
+// nor a caller that goes away stops an order on its way to the broker.
+func (s *ConnectSessions) Settle(ctx context.Context, wsp core.WorkspaceID, id string, wait time.Duration) {
+	ctx = context.WithoutCancel(ctx)
+	until := time.NewTimer(wait)
+	defer until.Stop()
 	for {
-		if s.Run(ctx, wsp, id) != nil { // kept with the session, and reported by the round
+		ran := make(chan error, 1)
+		s.running.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, connectTryTime)
+			defer cancel()
+			ran <- s.Run(ctx, wsp, id)
+		})
+		select {
+		case err := <-ran:
+			if err != nil { // kept with the session, and reported by the round
+				return
+			}
+		case <-until.C:
 			return
 		}
 		var action string
@@ -342,12 +357,16 @@ func (s *ConnectSessions) Settle(ctx context.Context, wsp core.WorkspaceID, id s
 		}
 		// The round or another request has the order.
 		select {
-		case <-ctx.Done():
+		case <-until.C:
 			return
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }
+
+// Wait returns when no order is under way any more whose caller Settle didn't keep. It is for the end of the process, once
+// no request can begin another.
+func (s *ConnectSessions) Wait() { s.running.Wait() }
 
 func connectReturn(r store.ConnectSession, p connectPrivate, code string) string {
 	u, _ := url.Parse(p.ReturnURL)

@@ -11,32 +11,33 @@ import (
 type ConnectorOffer struct {
 	Connector, Name string
 	Known           bool
-	NotOffered      string // why not; empty when it is offered
-	App             string // when offered: product or shared, as in SignInOffer
+	NotOffered      string      // why not; empty when it is offered
+	App             string      // when offered: product or shared, as in SignInOffer
+	Ways            []SignInWay // that the pool offers; all of the connector's while that isn't known
+	Default         string      // the way that a session without a choice takes, if it is among Ways
 }
 
 // Connectors lists this gateway's connectors for the calling app. Which OAuth apps there are is known only to the pool of a
 // workspace, so without one, or before its pool has reported, only the ceiling and the operator's settings are known.
-func (s *ConnectSessions) Connectors(ctx context.Context, by core.ManagingCaller, wsp core.WorkspaceID) ([]ConnectorOffer, error) {
+// newAccounts is SignInOffers.NewAccounts.
+func (s *ConnectSessions) Connectors(ctx context.Context, by core.ManagingCaller, wsp core.WorkspaceID) (list []ConnectorOffer, newAccounts string, err error) {
 	reg := s.cfg.Workspaces.r
-	var offers []SignInOffer
-	known := false
+	var offers SignInOffers
 	if wsp != "" {
-		err := s.authorized(ctx, by, wsp)
-		if err == nil {
-			offers, known, err = s.cfg.Port.Offers(ctx, wsp)
+		if err = s.authorized(ctx, by, wsp); err == nil {
+			offers, err = s.cfg.Port.Offers(ctx, wsp)
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	app, err := reg.Get(ctx, by.App)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	settings, err := reg.ConnectSettings(ctx, by.App)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out := make([]ConnectorOffer, 0, len(reg.cfg.Connectors))
 	for _, id := range reg.cfg.Connectors {
@@ -46,18 +47,27 @@ func (s *ConnectSessions) Connectors(ctx context.Context, by core.ManagingCaller
 			o.NotOffered = "outside_ceiling"
 		case !slices.Contains(settings.Connectors, id):
 			o.NotOffered = "turned_off"
-		case !known:
-			o.Known = false
+		case !offers.Known:
+			// What a service asks for depends on the way alone, and a new customer has no workspace to ask with.
+			o.Known, o.Ways = false, connectWays[id]
+			if len(o.Ways) > 0 {
+				o.Default = o.Ways[0].ID
+			}
 		default:
-			if offer := connectOffer(offers, id); offer != nil {
-				o.App = offer.App
-			} else {
-				o.NotOffered = connectNotOffered(offers, id)
+			offer := connectOffer(offers.List, id, "")
+			if offer == nil {
+				o.NotOffered = connectNotOffered(offers.List, id)
+				break
+			}
+			o.App = offer.App
+			var first bool
+			if o.Ways, first = offeredWays(offers.List, id); first {
+				o.Default = o.Ways[0].ID
 			}
 		}
 		out = append(out, o)
 	}
-	return out, nil
+	return out, offers.NewAccounts, nil
 }
 
 // connectNotOffered turns the pool's reason into one a product can act on; no row at all means the pool has no way for it.

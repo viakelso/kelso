@@ -167,13 +167,17 @@ export class Product {
 
   // --- Connecting an account: three duties (37 What each side must do) ----------------------------------------------
 
-  /** connect starts a session for the person signed in (duty 1). Redirect this browser to the returned address at once. */
-  async connect(browser: BrowserSession, connector: string): Promise<string> {
+  /**
+   * connect starts a session for the person signed in (duty 1). Redirect this browser to the returned address at once.
+   * signIn is the id of one of the connector's sign_ins; without it the default counts.
+   */
+  async connect(browser: BrowserSession, connector: string, signIn?: string): Promise<string> {
     await this.ready();
     const state = random();
     const s = await this.manage<Schemas["ConnectSessionNew"]>("POST", `/v1/managed-workspaces/${seg(browser.workspace)}/connect-sessions`, {
       user: browser.user,
       connector,
+      ...(signIn === undefined ? {} : { sign_in: signIn }),
       return_url: this.o.returnUrl,
       state,
     }, {}, true);

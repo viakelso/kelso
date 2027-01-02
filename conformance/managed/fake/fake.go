@@ -123,7 +123,7 @@ var Checks = []string{
 	"assertion type", "assertion signature", "assertion key set", "assertion issuer", "assertion audience",
 	"assertion unknown claim", "assertion lifetime", "assertion clock", "assertion replay", "scope beside",
 	"token expiry", "ownership", "ownership first", "stop", "blind", "workspace state", "user removed", "user disabled",
-	"ceiling scope", "ceiling connector", "ceiling policy", "policy", "grace", "limit users", "limit from the last token", "limit destructions",
+	"ceiling scope", "ceiling connector", "unknown sign-in", "chosen sign-in", "sign-ins without a workspace", "ceiling policy", "policy", "grace", "limit users", "limit from the last token", "limit destructions",
 	"operator suspension", "operator deletion", "history", "new history", "tokens after a restore",
 	"link once", "link deadline", "cookie", "origin", "return address", "code hidden", "code", "code deadline", "other person",
 	"accepted user", "final state", "account hidden", "account id steady", "other account", "other user's account", "limited account", "limited account at activation", "limited account first", "same account", "superseded",

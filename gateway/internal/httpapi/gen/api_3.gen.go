@@ -293,17 +293,18 @@ func (e ConnectSessionCancelledReason) Valid() bool {
 
 // Defines values for ConnectSessionFailedReason.
 const (
-	AccountBusy        ConnectSessionFailedReason = "account_busy"
-	AccountLimited     ConnectSessionFailedReason = "account_limited"
-	AlreadyConnected   ConnectSessionFailedReason = "already_connected"
-	Declined           ConnectSessionFailedReason = "declined"
-	KelsoError         ConnectSessionFailedReason = "kelso_error"
-	OtherAccount       ConnectSessionFailedReason = "other_account"
-	OtherPerson        ConnectSessionFailedReason = "other_person"
-	RefreshRequired    ConnectSessionFailedReason = "refresh_required"
-	ServiceRefused     ConnectSessionFailedReason = "service_refused"
-	ServiceUnavailable ConnectSessionFailedReason = "service_unavailable"
-	SetupError         ConnectSessionFailedReason = "setup_error"
+	AccountBusy         ConnectSessionFailedReason = "account_busy"
+	AccountLimited      ConnectSessionFailedReason = "account_limited"
+	AlreadyConnected    ConnectSessionFailedReason = "already_connected"
+	BotAlreadyConnected ConnectSessionFailedReason = "bot_already_connected"
+	Declined            ConnectSessionFailedReason = "declined"
+	KelsoError          ConnectSessionFailedReason = "kelso_error"
+	OtherAccount        ConnectSessionFailedReason = "other_account"
+	OtherPerson         ConnectSessionFailedReason = "other_person"
+	RefreshRequired     ConnectSessionFailedReason = "refresh_required"
+	ServiceRefused      ConnectSessionFailedReason = "service_refused"
+	ServiceUnavailable  ConnectSessionFailedReason = "service_unavailable"
+	SetupError          ConnectSessionFailedReason = "setup_error"
 )
 
 // Defines values for ConnectionAccountKind.
@@ -855,7 +856,10 @@ type ConnectSessionCancelled struct {
 	// to the same account took its place, also when the newer one was completed first or has ended since. access_ended, the
 	// workspace, the user or the app no longer allows it, or the account was disconnected meanwhile.
 	Reason ConnectSessionCancelledReason `json:"reason"`
-	State  ConnectSessionCancelledState  `json:"state"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                      `json:"sign_in,omitempty"`
+	State  ConnectSessionCancelledState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -863,7 +867,8 @@ type ConnectSessionCancelled struct {
 
 // ConnectSessionFailedReason declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
 // already_connected, the account belongs to another user's connection in this workspace; neither is named.
-// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
+// bot_already_connected, the same for the app's bot: another user can't connect it, but an account of their own, if the
+// connector has a way with signs_in_as person. account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
 // account_limited, the operator has blocked or limited this account. Trying again doesn't help; show the
 // person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
 // the session for another user than the one it was made for. service_refused, an administrator must approve

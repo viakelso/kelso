@@ -275,6 +275,8 @@ func (e ConnectSessionFailedReason) Valid() bool {
 		return true
 	case AlreadyConnected:
 		return true
+	case BotAlreadyConnected:
+		return true
 	case Declined:
 		return true
 	case KelsoError:
@@ -972,7 +974,8 @@ type ConnectSessionFailed struct {
 
 	// Reason declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
 	// already_connected, the account belongs to another user's connection in this workspace; neither is named.
-	// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
+	// bot_already_connected, the same for the app's bot: another user can't connect it, but an account of their own, if the
+	// connector has a way with signs_in_as person. account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
 	// account_limited, the operator has blocked or limited this account. Trying again doesn't help; show the
 	// person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
 	// the session for another user than the one it was made for. service_refused, an administrator must approve
@@ -982,7 +985,10 @@ type ConnectSessionFailed struct {
 	// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
 	// kelso.
 	Reason ConnectSessionFailedReason `json:"reason"`
-	State  ConnectSessionFailedState  `json:"state"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                   `json:"sign_in,omitempty"`
+	State  ConnectSessionFailedState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -5579,7 +5585,7 @@ type StrictServerInterface interface {
 	// CreateManagedWorkspace Create a workspace for one customer of the app.
 	// (POST /v1/managed-workspaces)
 	CreateManagedWorkspace(ctx context.Context, request CreateManagedWorkspaceRequestObject) (CreateManagedWorkspaceResponseObject, error)
-	// ListManagedConnectors The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+	// ListManagedConnectors The connectors the app can offer, with whose OAuth app, the ways to sign in and what each asks the person for.
 	// (GET /v1/managed-workspaces/connectors)
 	ListManagedConnectors(ctx context.Context, request ListManagedConnectorsRequestObject) (ListManagedConnectorsResponseObject, error)
 	// DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.

@@ -40,6 +40,9 @@ const (
 // connectWait is how soon a page that waits for kelso looks again.
 const connectWait = 2 * time.Second
 
+// connectPageWait is how long a person's click or return waits for the broker and the service before they see such a page.
+const connectPageWait = 20 * time.Second
+
 var (
 	//go:embed connect_page.html
 	connectHTML string
@@ -189,7 +192,7 @@ func (s *Server) connectPost(r *http.Request, t connectTry) connectShown {
 		if err = s.cfg.Connect.Start(ctx, t.wsp, t.id, t.link, t.cookie); err != nil {
 			break
 		}
-		s.cfg.Connect.Settle(ctx, t.wsp, t.id)
+		s.cfg.Connect.Settle(ctx, t.wsp, t.id, connectPageWait)
 		if p, err = s.cfg.Connect.View(ctx, t.wsp, t.id, t.cookie); err == nil && p.AuthorizeURL != "" {
 			return connectTo(p.AuthorizeURL)
 		}
@@ -244,7 +247,7 @@ func (s *Server) connectReturned(ctx context.Context, wsp core.WorkspaceID, id s
 	if err != nil {
 		return s.connectFailed(ctx, ri.r, err)
 	}
-	c.Settle(ctx, t.wsp, t.id)
+	c.Settle(ctx, t.wsp, t.id, connectPageWait)
 	p, err := c.View(ctx, t.wsp, t.id, t.cookie)
 	if err == nil && p.Notice == "" {
 		p, err = c.Browser(ctx, t.wsp, t.id, t.cookie)

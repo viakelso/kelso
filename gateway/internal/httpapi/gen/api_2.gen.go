@@ -338,6 +338,24 @@ func (e ManagedConnectorNotOffered) Valid() bool {
 	}
 }
 
+// Defines values for ManagedSignInSignsInAs.
+const (
+	ManagedSignInSignsInAsBot    ManagedSignInSignsInAs = "bot"
+	ManagedSignInSignsInAsPerson ManagedSignInSignsInAs = "person"
+)
+
+// Valid indicates whether the value is a known member of the ManagedSignInSignsInAs enum.
+func (e ManagedSignInSignsInAs) Valid() bool {
+	switch e {
+	case ManagedSignInSignsInAsBot:
+		return true
+	case ManagedSignInSignsInAsPerson:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedWorkspaceSuspendedBy.
 const (
 	ManagedWorkspaceSuspendedByByApp      ManagedWorkspaceSuspendedBy = "by_app"
@@ -1024,12 +1042,7 @@ type MCPToolList struct {
 
 // ManagedConnector defines model for ManagedConnector.
 type ManagedConnector struct {
-	// AsksFor When offered: what the service will ask the person for, in English words for people. Absent where kelso has no words for it.
-	AsksFor *[]string `json:"asks_for,omitempty"`
-
-	// AsksToWrite Beside asks_for: whether that includes writing.
-	AsksToWrite *bool  `json:"asks_to_write,omitempty"`
-	Connector   string `json:"connector"`
+	Connector string `json:"connector"`
 
 	// Name The service's name for people.
 	Name string `json:"name"`
@@ -1042,6 +1055,9 @@ type ManagedConnector struct {
 
 	// Offered Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later.
 	Offered *bool `json:"offered,omitempty"`
+
+	// SignIns The ways in which the person can sign in, one or more. createConnectSession takes the id of one. While offered is absent, all that the connector has: a workspace may offer fewer. Absent when it isn't offered.
+	SignIns *[]ManagedSignIn `json:"sign_ins,omitempty"`
 }
 
 // ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
@@ -1061,6 +1077,9 @@ type ManagedPolicyView struct {
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Write Permission `json:"write"`
 }
+
+// ManagedSignInSignsInAs Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+type ManagedSignInSignsInAs string
 
 // ManagedUser defines model for ManagedUser.
 type ManagedUser struct {
@@ -2359,7 +2378,7 @@ type ServerInterface interface {
 	// CreateManagedWorkspace Create a workspace for one customer of the app.
 	// (POST /v1/managed-workspaces)
 	CreateManagedWorkspace(w http.ResponseWriter, r *http.Request)
-	// ListManagedConnectors The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+	// ListManagedConnectors The connectors the app can offer, with whose OAuth app, the ways to sign in and what each asks the person for.
 	// (GET /v1/managed-workspaces/connectors)
 	ListManagedConnectors(w http.ResponseWriter, r *http.Request, params ListManagedConnectorsParams)
 	// DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.

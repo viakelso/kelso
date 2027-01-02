@@ -4742,7 +4742,7 @@ func (c *ClientWithResponses) AcceptInviteWithBodyWithResponse(ctx context.Conte
 	return ParseAcceptInviteResponse(rsp)
 }
 
-// ListManagedConnectorsWithResponse The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+// ListManagedConnectorsWithResponse The connectors the app can offer, with whose OAuth app, the ways to sign in and what each asks the person for.
 //
 // Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
 // the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
@@ -4798,6 +4798,9 @@ func (c *ClientWithResponses) DeleteManagedWorkspaceWithResponse(ctx context.Con
 // user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
 // right code with the session's user after the session expired or was cancelled, answer with the session as it is now
 // and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+//
+// The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+// then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

@@ -4994,7 +4994,7 @@ func (c *ClientWithResponses) InviteRegisterWithResponse(ctx context.Context, bo
 // CancelConnectSessionWithResponse Cancel a connect session.
 //
 // A final state stays as it is. A session that is completing may still end completed: the broker decides which came
-// first, and the answer is 202 until it has.
+// first, and the answer is 202 until it has. It waits for that for 5 seconds at most.
 //
 // Returns a wrapper object for the known response body format(s).
 //
