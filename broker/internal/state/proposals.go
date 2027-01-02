@@ -158,8 +158,9 @@ func recordDigest(r brokerlocal.ConnectionRecord) []byte {
 
 // create handles CREATE (06 Who can change it, 26 Owner-confirmed connections): only for a known manifest that
 // declares an identity probe and whose fence takes no config, or takes config that matches the manifest's
-// well-known hosts, or comes with an owner confirmation by a pinned approver; the id never existed; fence and slots
-// equal what the broker derives; no account fields; the ceiling clipped to the creation cap.
+// well-known hosts, or comes with an owner confirmation by a pinned approver, or names no server yet
+// (serverComesLater); the id never existed; fence and slots equal what the broker derives; no account fields; the
+// ceiling clipped to the creation cap.
 func (s *State) create(p *brokerv1.ChangeProposal) ([]byte, bool, int64, error) {
 	// 27: the host's management mode first, so a refusal never spends an owner confirmation. An unreadable
 	// management object reads as local.
@@ -199,6 +200,7 @@ func (s *State) create(p *brokerv1.ChangeProposal) ([]byte, bool, int64, error) 
 			// A confirmation where none is needed is a gateway bug or a probe; it is never silently ignored.
 			return nil, false, 0, refuse(brokerlocal.CodeInvalidObject, "confirmation for a connection that needs none")
 		}
+	case !confirmed && s.serverComesLater(rec):
 	case !confirmed:
 		return nil, false, 0, refuse(brokerlocal.CodeFenceRequiresLocal, "")
 	default:

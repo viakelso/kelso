@@ -19,6 +19,14 @@ func inputKeys(connector string) []string {
 	return nil
 }
 
+// serverComesLater reports a personal connection of a managed pool's store that names no server yet. The person types it
+// with their token on the staged path, where the host's admission decides, and no other way brings a credential into such a
+// store. Until then the record names a server that can't exist, so nothing can be sent.
+func (s *State) serverComesLater(rec brokerlocal.ConnectionRecord) bool {
+	return s.SealedStagingSupported() && rec.Scope == brokerlocal.ScopePersonal && slices.Equal(inputKeys(rec.Connector), []string{"host"}) &&
+		rec.Config["host"] == brokerlocal.ServerNotChosen
+}
+
 func sameServerAuth(a, b brokerlocal.ConnectionRecord) bool {
 	return a.Config["host"] == b.Config["host"] && a.Config["tls_pin"] == b.Config["tls_pin"] && slices.Equal(a.Servers(brokerlocal.SlotDefault, nil), b.Servers(brokerlocal.SlotDefault, nil))
 }
