@@ -88,9 +88,9 @@ func sealedFromTheStart(ctx context.Context, dir, kmsKey string, stdout io.Write
 	return nil
 }
 
-// sealKeyring runs `keys seal` (kmsKey isn't "") and `keys unseal`. The broker or pool must not run: it would write the file
+// sealKeyring runs `keys seal` (kmsKey isn't ""; withoutCopy is its --without-recovery-copy) and `keys unseal`. The broker or pool must not run: it would write the file
 // again as it opened it.
-func sealKeyring(ctx context.Context, dir, kmsKey string, opts options, stdout io.Writer) error {
+func sealKeyring(ctx context.Context, dir, kmsKey string, withoutCopy bool, opts options, stdout io.Writer) error {
 	if exists(filepath.Join(dir, storeEnrolment)) {
 		return errors.New("this folder is a store of a broker pool: the pool's keyring holds its keys, so name the pool's folder with --state-dir")
 	}
@@ -141,10 +141,16 @@ func sealKeyring(ctx context.Context, dir, kmsKey string, opts options, stdout i
 	if _, err := fmt.Fprintf(stdout, "%s\n\n", noCopy); err != nil {
 		return err
 	}
+	if !withoutCopy { // this folder has credentials that the KMS key would then be the only way to
+		return errors.New("nothing was sealed: say that you go without a recovery copy, with --without-recovery-copy")
+	}
 	if err := kr.Seal(ctx, keyringRole, by); err != nil {
 		return fmt.Errorf("nothing was sealed, and the keyring is as it was: %w", err)
 	}
 	_, _ = fmt.Fprintf(stdout, "The keyring is sealed by %s: from now on this folder works only while that key answers.\n%s\n", kmsKey, sealProtects)
+	if sealed && was != kmsKey {
+		_, _ = fmt.Fprintf(stdout, "Backups of this folder from before still need %s: keep that key until none is left.\n", was)
+	}
 	if !sealed {
 		_, _ = fmt.Fprintln(stdout, "Older copies of the plain file, in backups or freed disk blocks, still open the credentials stored until now:\n"+
 			"delete them. If somebody else may have one, end those credentials at their services and connect the accounts again.")

@@ -32,7 +32,7 @@
 //	trust repin [--gateway-identity kelso-gw:…] [--bundle FILE --bundle-hash HASH]
 //	trust revoke-key <kid>
 //	pool setup|run|status|managing-app|ordinary|host-list|sign-in-servers|oauth-app|limits|store|repin
-//	keys seal --kms-key ARN | keys unseal            (while the broker or pool is stopped)
+//	keys seal --kms-key ARN --without-recovery-copy | keys unseal (while the broker or pool is stopped)
 //	resolve HOST
 //	version
 //
@@ -597,18 +597,19 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		return call("status", struct{}{})
 	case "keys seal":
 		key := fs.String("kms-key", "", kmsKeyUsage)
+		without := fs.Bool("without-recovery-copy", false, "needed, since a broker can't make a recovery copy: if the KMS key is lost, every account has to be connected again")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}
 		if *key == "" {
 			return usagef("keys seal needs --kms-key, %s", kmsKeyUsage)
 		}
-		return sealKeyring(ctx, dir, *key, e.opts, e.stdout)
+		return sealKeyring(ctx, dir, *key, *without, e.opts, e.stdout)
 	case "keys unseal":
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}
-		return sealKeyring(ctx, dir, "", e.opts, e.stdout)
+		return sealKeyring(ctx, dir, "", false, e.opts, e.stdout)
 	case "sources":
 		if _, err := parse(fs, rest, false); err != nil {
 			return err

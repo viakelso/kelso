@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,10 +53,14 @@ func TestBrokerKeysSeal(t *testing.T) {
 	if sealedIn(t, h.dir) || len(kms.Calls()) != 0 {
 		t.Fatal("KMS is used although nobody asked for it")
 	}
-	if _, errs, code := h.cmd("", "keys", "seal", "--kms-key", awskmstest.EncryptOnlyKey); code == 0 || !strings.Contains(errs, "AccessDeniedException") || sealedIn(t, h.dir) {
+	if _, errs, code := h.cmd("", "keys", "seal", "--without-recovery-copy", "--kms-key", awskmstest.EncryptOnlyKey); code == 0 || !strings.Contains(errs, "AccessDeniedException") || sealedIn(t, h.dir) {
 		t.Fatalf("a key that this machine may not open with: %d %s", code, errs)
 	}
-	out := h.ok("", "keys", "seal", "--kms-key", awskmstest.BrokerKey)
+	if out, errs, code := h.cmd("", "keys", "seal", "--kms-key", awskmstest.BrokerKey); code == 0 || !strings.Contains(errs, "--without-recovery-copy") ||
+		!strings.Contains(out, "THERE IS NONE") || sealedIn(t, h.dir) {
+		t.Fatalf("sealed although nobody said that it goes without a copy: %d %s%s", code, out, errs)
+	}
+	out := h.ok("", "keys", "seal", "--without-recovery-copy", "--kms-key", awskmstest.BrokerKey)
 	none, sealed := strings.Index(out, "THERE IS NONE"), strings.Index(out, "is sealed by")
 	if none < 0 || sealed < none || !strings.Contains(out, "Whoever controls it has the credentials") {
 		t.Fatalf("keys seal doesn't say that there is no copy, then what it protects:\n%s", out)
@@ -105,7 +110,21 @@ func TestJoinSealed(t *testing.T) {
 			t.Fatalf("the refused join left %s", name)
 		}
 	}
-	h.join("--kms-key", awskmstest.BrokerKey)
+	// Its store without its keyring: a new one would open nothing in it.
+	lost := filepath.Join(h.dir, storeFile)
+	if err := errors.Join(os.MkdirAll(h.dir, 0o700), os.WriteFile(lost, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs, code := h.cmd("", append(args, awskmstest.BrokerKey)...); code == 0 || !strings.Contains(errs, "no keyring") || exists(filepath.Join(h.dir, keyringFile)) {
+		t.Fatalf("a new keyring beside stored credentials: %d %s", code, errs)
+	}
+	if err := os.Remove(lost); err != nil {
+		t.Fatal(err)
+	}
+	said := h.join("--kms-key", awskmstest.BrokerKey)
+	if !strings.Contains(said, "THERE IS NONE") || !strings.Contains(said, "Whoever controls it has the credentials") {
+		t.Errorf("join --kms-key doesn't say what it protects and that there is no copy:\n%s", said)
+	}
 	if !sealedIn(t, h.dir) {
 		t.Fatal("join --kms-key made a plain keyring")
 	}
@@ -125,14 +144,18 @@ func TestPoolKeysSeal(t *testing.T) {
 	ws := h.want(t, f)
 	const con = "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	h.signIn(t, ws, con, "default")
-	if _, err := h.cmd("keys", "seal", "--kms-key", awskmstest.BrokerKey); err == nil || !strings.Contains(err.Error(), "Stop it") {
+	if _, err := h.cmd("keys", "seal", "--without-recovery-copy", "--kms-key", awskmstest.BrokerKey); err == nil || !strings.Contains(err.Error(), "Stop it") {
 		t.Fatalf("sealed under a running pool: %v", err)
 	}
 	h.stop(t)
-	h.ok("keys", "seal", "--kms-key", awskmstest.BrokerKey)
+	h.ok("keys", "seal", "--without-recovery-copy", "--kms-key", awskmstest.BrokerKey)
 	if !sealedIn(t, h.dir) {
 		t.Fatal("keys seal left a plain file")
 	}
+	if out := h.ok("keys", "seal", "--without-recovery-copy", "--kms-key", awskmstest.GatewayKey); !strings.Contains(out, "still need "+awskmstest.BrokerKey) {
+		t.Fatalf("nothing is said of the key that backups need:\n%s", out)
+	}
+	h.ok("keys", "seal", "--without-recovery-copy", "--kms-key", awskmstest.BrokerKey)
 	before := len(kms.Calls())
 	h.start(t)
 	h.tunnelOf(t, ws)
