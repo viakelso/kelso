@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 import { importClientKey, type PrivateJWK } from "../src/app";
 import { createDPoPKey } from "../src/dpop";
-import { Product, type Store } from "./managed-product";
+import { Product, type ProductOptions, type Store } from "./managed-product";
 
 interface Info {
   gateway: string;
@@ -15,7 +15,7 @@ interface Info {
   return_url: string;
 }
 
-export async function productFromInfo(file: string, store: Store): Promise<Product> {
+export async function productFromInfo(file: string, store: Store, more: Partial<ProductOptions> = {}): Promise<Product> {
   const info = JSON.parse(readFileSync(file, "utf8")) as Info;
   return new Product({
     issuer: info.gateway,
@@ -27,5 +27,6 @@ export async function productFromInfo(file: string, store: Store): Promise<Produ
     actDPoP: await createDPoPKey(),
     store,
     poll: 50,
+    ...more,
   });
 }

@@ -147,8 +147,8 @@ func (h *Hub) WantStore(ctx context.Context, wsp core.WorkspaceID, pool core.Bro
 // ErrNoPool is returned while no pool is there that could make a store.
 var ErrNoPool = errors.New("tunnelhub: no broker pool is paired and approved (kelso-gateway admin broker-pools)")
 
-// ProvideStore sees to it that a workspace gets a store, and reports whether it has one that is enrolled. It asks the pool that was
-// paired first. Once a pool is asked the workspace waits for that one, however long it is away: only after its pool was revoked another
+// ProvideStore sees to it that a workspace gets a store, and reports whether it has one that is enrolled. It asks the approved
+// pool whose join token is the oldest. Once a pool is asked the workspace waits for that one, however long it is away: only after its pool was revoked another
 // one is asked.
 func (h *Hub) ProvideStore(ctx context.Context, wsp core.WorkspaceID) (ready bool, err error) {
 	if h.cfg.Pools == nil {

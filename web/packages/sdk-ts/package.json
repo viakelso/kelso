@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p .",
     "lint": "eslint --max-warnings=0 .",
     "test": "vitest run",
+    "sample-product": "tsc -p examples/tsconfig.run.json && node node_modules/.cache/sample-product/examples/managed-product-main.js",
     "check": "pnpm typecheck && pnpm lint && pnpm test"
   },
   "devDependencies": {
