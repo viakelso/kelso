@@ -29,7 +29,7 @@ type connectButton struct {
 var (
 	// connectGone answers every link that can't start anything, without saying which kind it is.
 	connectGone = connectShown{status: http.StatusGone, missed: true, page: connectPage{Title: "This link doesn't work any more",
-		Text: []string{"A link works once and for ten minutes, in the browser that opened it. Nothing was connected.",
+		Text: []string{"A link works once and for ten minutes, in the browser that opened it.",
 			"Go back to the product you came from and start again there."}}}
 	connectStranger = connectShown{status: http.StatusForbidden, missed: true, page: connectPage{Title: "This sign-in can't go on in this browser",
 		Text: []string{"It was started in another browser, or this browser didn't keep its cookie. Nothing was connected here.",
@@ -102,7 +102,7 @@ func connectStatus(p managed.ConnectPage) connectShown {
 	case managed.NoticeWiderRights:
 		out.Note = p.Service + " gave more than you chose; kelso uses only reading."
 	case managed.NoticeBotTaken:
-		out.Text = []string{"This " + p.Service + " bot is already connected by somebody else in this workspace; you can connect as yourself instead.", again}
+		out.Text = []string{"This " + p.Service + " bot is already connected by somebody else in this workspace.", again}
 	}
 	out.Buttons = []connectButton{{"return", "Back to " + name, true}}
 	return connectShown{status: http.StatusOK, page: out}

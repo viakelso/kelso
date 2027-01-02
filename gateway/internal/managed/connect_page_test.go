@@ -419,6 +419,9 @@ func TestConnectPageOtherBrowser(t *testing.T) {
 	for name, other := range map[string]*connectBrowser{"another browser": passedOn, "one without a cookie": s.browser()} {
 		for _, r := range []shown{other.get(link(c)), other.press(link(c), "start"), other.press(link(c), "back"), other.press(link(c), "return")} {
 			r.has(t, http.StatusGone, "This link doesn't work any more", "start again")
+			if strings.Contains(r.body, "Nothing was connected") { // the browser that used it may have connected an account
+				t.Errorf("%s is told what the page can't know", name)
+			}
 		}
 		for _, r := range []shown{other.get(page(c)), other.press(page(c), "back"), other.press(page(c), "return"),
 			other.callback(url.Values{"state": {state}, "code": {"stolen"}}), other.callback(url.Values{"state": {state}, "error": {"access_denied"}})} {
@@ -836,7 +839,7 @@ func TestConnectPageNotices(t *testing.T) {
 	}{
 		"wider rights":     {func(v *managed.StagingResult) { v.Wider = true }, "awaiting_completion", "", "SLACK gave more than you chose; kelso uses only reading.", "oauth_user_read"},
 		"refresh required": {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "refresh_required", nil }, "failed", "refresh_required", "GITHUB gave only short access. Please connect again and agree to lasting access.", ""},
-		"bot taken":        {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "already_connected", nil }, "failed", "already_connected", "This SLACK bot is already connected by somebody else in this workspace; you can connect as yourself instead.", "oauth_app"},
+		"bot taken":        {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "already_connected", nil }, "failed", "already_connected", "This SLACK bot is already connected by somebody else in this workspace.", "oauth_app"},
 		"person taken":     {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "already_connected", nil }, "failed", "already_connected", "", "oauth_user"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -855,7 +858,11 @@ func TestConnectPageNotices(t *testing.T) {
 				t.Fatalf("the person isn't told: %d %q", r.code, r.to)
 			}
 			s.is(c.ID, tc.state, tc.reason)
-			b.get(page(c)).has(t, http.StatusOK, tc.words, `value="return"`)
+			shown := b.get(page(c))
+			shown.has(t, http.StatusOK, tc.words, `value="return"`)
+			if strings.Contains(shown.body, "as yourself") { // nobody can choose between a bot and a person yet
+				t.Error("the page offers what the person can't do")
+			}
 			if code := s.back(c, b.press(page(c), "return")); (code != "") != (tc.state == "awaiting_completion") {
 				t.Errorf("the code after the sentence: %v", code != "")
 			}

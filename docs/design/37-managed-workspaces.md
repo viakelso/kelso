@@ -1873,7 +1873,7 @@ Slack offers bot, read-only person, full person and person without search author
 token is retained when one install returns both bot and person tokens. Identity is `auth.test`'s team and user:
 for the bot this is the bot user, not its installer. Another person's connection to that bot in the same managed
 workspace returns `already_connected` without account metadata: "This Slack bot is already connected by somebody
-else in this workspace; you can connect as yourself instead." Separate stores can retain the same installation;
+else in this workspace." Separate stores can retain the same installation;
 ending one destroys only its local copies, reports `not_ended`, and does not revoke or uninstall it at Slack.
 The service may still list the app. A pool does not infer exclusive ownership from an installation.
 
