@@ -6,12 +6,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
-- Agents can use Google in managed workspaces after 1 February 2027: whoever runs the broker pool states once that its Google app is
-  marked for AI agents, with `kelso-broker pool oauth-app for-agents google --client-id ID`. Accounts connected after that work at
-  Google's MCP servers. kelso can't check the statement. An account from before is removed and connected again, so state it before
-  the first customer connects: `pool status` and the answers of `pool oauth-app` remind the host, and `listManagedConnectors` tells the
-  product with `agent_rule`. From 1 February 2027 on no Google account is connected through an app without it
-  (`app_not_for_agents`; `createConnectSession` answers `provider_rule`).
+- Agents can use Google in managed workspaces after 1 February 2027: whoever runs the broker pool states once that its Google app
+  is marked for AI agents, with `kelso-broker pool oauth-app for-agents google --client-id ID`. Accounts connected after that work
+  at Google's MCP servers. kelso can't check the statement. An account from before follows when its person connects it again, and
+  keeps its rules and subscriptions. To spare people that, state it before the first customer connects: `pool status` and the
+  answers of `pool oauth-app` remind the host, and `listManagedConnectors` tells the product with `agent_rule`. From 1 February
+  2027 on no Google account is connected through an app without it (`app_not_for_agents`; `createConnectSession` answers
+  `provider_rule`).
 
 - [Build a product on kelso](docs/setup/product.md) is a guide from nothing to the first customer's call. Its small product starts with
   `pnpm sample-product FOLDER` in `web/packages/sdk-ts`. The buttons of the fake gateway's pages now work in a real browser.

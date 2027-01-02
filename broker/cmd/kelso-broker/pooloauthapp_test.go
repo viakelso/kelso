@@ -110,7 +110,7 @@ func TestPoolOAuthApps(t *testing.T) {
 	if out := ok("", "list"); !strings.Contains(out, `"owner": "host"`) || !strings.Contains(out, `"owner": "`+managing+`"`) {
 		t.Errorf("the list doesn't say whose each app is: %s", out)
 	}
-	// Nobody can cure an account that was connected before the statement, so every command on the way there says it.
+	// Everybody who connected an account before the statement has to sign in again, so every command on the way there says it.
 	told := func(what, out string, want bool) {
 		t.Helper()
 		for _, s := range []string{"only by its MCP servers from 2027-02-01 on", "pool oauth-app for-agents google --client-id google-client", "before the first customer"} {

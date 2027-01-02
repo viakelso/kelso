@@ -110,7 +110,7 @@ func agentNextStep(r catalog.AgentRule, label string, config map[string]string, 
 		return "The account has to be connected again."
 	case managed:
 		return "The host of kelso has to state that its OAuth app is marked for AI agents at " + who + " (kelso-broker pool oauth-app for-agents). " +
-			"After that, this account has to be removed and connected again. Nobody in this workspace can do the first part."
+			"After that, the account's person has to connect it again in the product; the connection stays the same one. Nobody in this workspace can do the first part."
 	}
 	slot := r.Server.SlotFor(config)
 	signIn := "sign in (kelso connections oauth " + label

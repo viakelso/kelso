@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/netguard"
 )
 
 // BeginStaging fixes the binding and generation before the provider sees an authorization request.
@@ -314,6 +316,7 @@ func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding,
 		if err != nil {
 			return rec, err
 		}
+		next = withStatement(mf.Manifest, expected, next)
 		if !slices.Contains(tx.AccountHoldersAt(details.Account.Connector, details.Account.Instance, details.Account.ID), rec.ID) {
 			if err := tx.IndexAccountAt(details.Account.Connector, details.Account.Instance, details.Account.ID, rec.ID); err != nil {
 				return rec, err
@@ -335,6 +338,38 @@ func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding,
 		s.maintain()
 	}
 	return out, err
+}
+
+// withStatement is rec with the statement that the one client of its sign-in serves the MCP servers too, if the sign-in that
+// replaces its credential was begun with it (staged). The record changes in the same step as the credential, so the sign-in from
+// before, which was made for the API alone, never reaches those servers. Only who may go there changes, not where the connection
+// reaches: a record that lacks one of the servers, as of an older connector, stays as it is until it is refreshed.
+func withStatement(m manifest.Manifest, staged, rec brokerlocal.ConnectionRecord) brokerlocal.ConnectionRecord {
+	field := manifest.OneClientField(m)
+	if field == "" || staged.Config[field] != manifest.OneClientStated || rec.Config[field] == manifest.OneClientStated {
+		return rec
+	}
+	config := maps.Clone(rec.Config)
+	if config == nil {
+		config = map[string]string{}
+	}
+	config[field] = manifest.OneClientStated
+	reach := slices.Clone(rec.Fence[brokerlocal.SlotDefault])
+	for i := range m.MCP {
+		if !m.MCP[i].OneClientFor(config) {
+			continue
+		}
+		t, err := netguard.ParseURL(m.MCP[i].URL)
+		if err != nil || !slices.ContainsFunc(slices.Collect(maps.Values(rec.Fence)), func(es []brokerlocal.FenceEntry) bool { return brokerlocal.InFence(es, t) }) {
+			return rec
+		}
+		if !brokerlocal.InFence(reach, t) {
+			reach = append(reach, brokerlocal.FenceEntryOf(t))
+		}
+	}
+	rec.Config, rec.Fence = config, maps.Clone(rec.Fence)
+	rec.Fence[brokerlocal.SlotDefault] = reach
+	return rec
 }
 
 // StagingResult returns private gateway metadata only while its credential is still present.

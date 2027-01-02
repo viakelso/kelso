@@ -525,3 +525,89 @@ func TestGoogleStagedAccountOfAMarkedAppWorksAtTheServers(t *testing.T) {
 	}
 	answered(t, "the API", w.googleCall(rec.ID, "files"), http.StatusOK)
 }
+
+// An account connected before its app was marked is changed over by signing in again: the same connection, now with the statement
+// and with a credential of the new sign-in. The sign-in from before never reaches Google's servers, and a sign-in without the
+// statement, or of somebody else, changes nothing about that.
+func TestGoogleReconnectThroughAMarkedAppChangesTheAccountOver(t *testing.T) {
+	const server = fakes.HostGitHubMCP // in the place of Drive's, as above
+	w := googleStagingWorldOf(t, googleManifest(t, "https://drivemcp.googleapis.com/mcp/v1", "https://"+server+fakes.GitHubMCPPath))
+	pending := func(config map[string]string) string {
+		t.Helper()
+		ceiling := brokerlocal.DefaultCreationCap()
+		rec, err := w.state.LocalAddConnection(w.ctx, state.LocalConnection{Connector: "google", Major: 1, Scope: brokerlocal.ScopePersonal, Owner: usrA,
+			Ceiling: &ceiling, Config: config})
+		must(t, err)
+		return rec.ID
+	}
+	marked := map[string]string{"one_app": manifest.OneClientStated}
+	first := stageAction(pending(nil), "cse_google_unmarked")
+	first.StagingBegin.Authorization = "oauth_app"
+	w.stage(first)
+	w.activated(first)
+	con := first.Staging.Connection
+	again := func(config map[string]string, session string) *brokerv1.CredentialAction {
+		t.Helper()
+		a := stageAction(pending(config), session)
+		a.StagingBegin.Reconnect, a.StagingBegin.Authorization = con, "oauth_app"
+		return a
+	}
+	stated := func() string {
+		t.Helper()
+		rec, _, err := w.state.Record(con)
+		must(t, err)
+		return rec.Config["one_app"]
+	}
+	call := func() verify.Result {
+		return w.mcpExecOp(con, "google.drive.file.search@1", "google/drive", "search_files", "read", nil, `{"pageSize":10}`)
+	}
+	refused := func(when string) {
+		t.Helper()
+		if r := call(); r.Frame.GetStatus() != brokerv1.ExecResult_REFUSED || len(w.env.Requests(server)) != 0 || stated() != "" {
+			t.Fatalf("%s: %s, %d requests, one_app %q", when, r.Frame.GetStatus(), len(w.env.Requests(server)), stated())
+		}
+	}
+	refused("without the statement")
+
+	plain := again(nil, "cse_google_plain")
+	w.stage(plain)
+	w.activated(plain)
+	refused("after a sign-in without the statement")
+
+	other := again(marked, "cse_google_somebody")
+	if r := stagedResult(t, w.exchange(other, func() {
+		w.env.Inject(fakes.HostUserinfo, fakes.Fault{Status: http.StatusOK, Body: `{"sub":"1199999999999","email":"` + fakes.GmailAddress + `","email_verified":true}`})
+	}), "dropped"); r.Account != nil {
+		t.Fatalf("somebody else's sign-in: %s", r.Code)
+	}
+	refused("after somebody else's sign-in")
+
+	before := w.accessOf(con, brokerlocal.SlotDefault)
+	same := again(marked, "cse_google_marked")
+	w.stage(same)
+	refused("before the activation")
+	if done := w.activated(same); done.Connection != con || !done.Reconnected || stated() != manifest.OneClientStated {
+		t.Fatalf("activated onto %s (reconnected %t), one_app %q", done.Connection, done.Reconnected, stated())
+	}
+	want := w.accessOf(con, brokerlocal.SlotDefault)
+	if want == before {
+		t.Fatal("the sign-in from before stayed")
+	}
+	r := call()
+	rs := w.env.Requests(server)
+	if len(rs) == 0 || rs[0].Header.Get("Authorization") != "Bearer "+want {
+		t.Fatalf("%d requests, the first without the new sign-in: %s %q", len(rs), r.Frame.GetStatus(), r.Frame.GetRefusal())
+	}
+	for _, q := range rs {
+		if q.Header.Get("Authorization") == "Bearer "+before {
+			t.Error("the sign-in from before reached the server")
+		}
+	}
+	answered(t, "the API", w.googleCall(con, "files"), http.StatusOK)
+
+	later := again(nil, "cse_google_later")
+	w.stage(later)
+	if done := w.activated(later); done.Connection != con || stated() != manifest.OneClientStated {
+		t.Errorf("a later sign-in without the statement took it away: %q", stated())
+	}
+}

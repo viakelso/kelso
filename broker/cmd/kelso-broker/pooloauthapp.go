@@ -57,7 +57,7 @@ func (h *poolHost) unknownApp(app string, toUse bool) (string, error) {
 }
 
 // unmarkedApp is what a host has to know of an app that isn't stated to be marked for AI agents although the service will let agents in
-// only with one that is; "" when there is nothing to say. An account connected without the statement can't be cured later.
+// only with one that is; "" when there is nothing to say. An account connected without the statement needs its person to sign in again.
 func unmarkedApp(ms *state.Manifests, a pool.OAuthApp) string {
 	if a.ForAgents {
 		return ""
@@ -69,8 +69,8 @@ func unmarkedApp(ms *state.Manifests, a pool.OAuthApp) string {
 		}
 		return r.Provider + " lets AI agents in only by its MCP servers from " + r.Since().UTC().Format(time.DateOnly) + " on, with an OAuth app that is " +
 			"marked for them (" + r.URL + "). Mark this app at " + r.Provider + " and state it before the first customer connects: kelso-broker pool oauth-app " +
-			"for-agents " + a.Connector + " --client-id " + a.ClientID + ". Without it no account can be connected from that day on, and one connected " +
-			"before has to be removed and connected again"
+			"for-agents " + a.Connector + " --client-id " + a.ClientID + ". Without it no account can be connected from that day on, and the person of every one " +
+			"connected before has to sign in again"
 	}
 	return ""
 }
@@ -227,7 +227,7 @@ func poolOAuthAppForAgents(_ context.Context, h *poolHost, raw json.RawMessage) 
 	h.notifyApps()
 	if in.ForAgents {
 		return "accounts connected with this app from now on are used at the MCP servers of " + in.Connector + " too. kelso can't check that the app is " +
-			"marked for AI agents there: if it isn't, the service refuses those calls. An account that is connected already has to be removed and connected again", nil
+			"marked for AI agents there: if it isn't, the service refuses those calls. An account that is connected already follows when its person signs in again", nil
 	}
 	return "accounts connected with this app from now on aren't used at the MCP servers of " + in.Connector + ". Those connected before still are, until they are removed", nil
 }

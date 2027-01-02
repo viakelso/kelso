@@ -2047,16 +2047,20 @@ The offer then has `for_agents`, and an account connected from then on has `one_
 servers. Nobody can check the statement, and neither a product nor a person in the workspace can make it. If it is wrong, Google refuses the
 calls; kelso doesn't go back to the API.
 
-A forgotten statement can't be cured for accounts that are connected already, so it is said before the first one is. `pool oauth-app set`, `allow`
+A forgotten statement costs everybody who is connected already another sign-in, so it is said before the first one is. `pool oauth-app set`, `allow`
 and `list` and `pool status` tell the host what is missing and from which day on it matters, and `listManagedConnectors` tells the product with `agent_rule`.
 From that day on no account is connected through such an app, since no agent could use it: the connector isn't offered
 (`app_not_for_agents`), `createConnectSession` is refused with `provider_rule`, which names the rule as Google's and what the host does, and
 a link from before no longer works. It protects the person from agreeing to an access of no use and is no rule of kelso's own. Every managing app counts as
 an agent's, because it [can't state otherwise yet](05-identity-and-tokens.md#the-use-of-a-caller).
 
-The statement holds for new accounts only, both ways: an account from before is removed and
-connected again, and signing in again isn't enough. A new secret of the app leaves it as it is, and another app needs its own. A connector
-whose servers want no app of their own refuses it.
+By itself the statement changes no account that is connected already. One from before changes over when its person connects the
+same account again after it: the connection stays, with its rules and subscriptions, and the store writes `one_app` in the same
+step as the new credential. The sign-in from before therefore never goes to the MCP servers, and one of another account changes
+nothing. The connection reaches no server that it didn't reach before; only its one sign-in goes to them now. Where it lacks one
+of them, as an older connector left it, it stays as it is until it is refreshed. Taking the statement back changes no connected
+account. A new secret of the app leaves it as it is, and another app needs its own. A connector whose servers want no app of their
+own refuses it.
 
 Absent `sign_ins` means unknown (an older broker or an unreadable host registry); a present empty message is a known
 snapshot with no authorizations. The existing `ConsentReport.number` and `Hello.run` order it. The initial state
