@@ -280,10 +280,19 @@ func (a *app) wire(ctx context.Context) error {
 	var lists func() ([]store.ListChange, error)
 	var oauthApp func(connector, client string) (string, bool, error)
 	var signIns func() (*brokerv1.SignInOffers, error)
+	var appCap func() brokerlocal.Ceiling
 	if a.in != nil {
 		limits, list, lists = a.in.host.limits, a.in.host.reg.HostList, a.in.host.reg.HostListChanges
 		oauthApp = a.in.host.reg.OAuthApp
 		if app := a.st.ManagingApp(); app != "" {
+			// The app is the enrolment's, which nothing changes: no message of the gateway chooses whose cap counts.
+			appCap = func() brokerlocal.Ceiling {
+				c, err := a.in.host.reg.CreationCap(app)
+				if err != nil {
+					a.log.Error("new connections are read only", "err", err)
+				}
+				return c
+			}
 			offered := a.in.host.signIn.Of(app)
 			var manifests []manifest.Manifest
 			for _, m := range ms.All() {
@@ -292,7 +301,7 @@ func (a *app) wire(ctx context.Context) error {
 			signIns = func() (*brokerv1.SignInOffers, error) { return offered.SignIns(manifests) }
 		}
 	}
-	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, SignIns: signIns, CheckInputServers: checkInputServers, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, SignIns: signIns, AppCap: appCap, CheckInputServers: checkInputServers, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err

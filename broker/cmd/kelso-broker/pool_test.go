@@ -52,6 +52,7 @@ type testPool struct {
 	pool *poolHost
 	end  context.CancelFunc
 	done chan error
+	cons int // connections made by connected
 }
 
 // newPoolHost sets a pool up. It doesn't run yet.
@@ -608,11 +609,11 @@ func TestStuckPoolKeepsItsLock(t *testing.T) {
 	}
 }
 
-// A pool has no settings of its own for join's --allow-changes to change, so its setup says where they are instead.
+// A pool's setup knows no managing app yet, so it says where --allow-changes belongs in a pool.
 func TestPoolSetupRefusesAllowChanges(t *testing.T) {
 	h := newHost(t)
 	for _, flag := range []string{"--allow-changes", "-allow-changes=true"} {
-		if _, errs, code := h.cmd("", "pool", "setup", flag); code == 0 || !strings.Contains(errs, "settings apply") {
+		if _, errs, code := h.cmd("", "pool", "setup", flag); code == 0 || !strings.Contains(errs, "managing-app allow APP --allow-changes") || !strings.Contains(errs, "settings apply") {
 			t.Errorf("%s: exit %d: %s", flag, code, errs)
 		}
 	}

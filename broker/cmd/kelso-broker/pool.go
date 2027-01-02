@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -338,8 +339,8 @@ func (h *poolHost) openStore(ctx context.Context, o *pool.Opened) (pool.Runner, 
 	if gid, err := now.gid(); err == nil && now.GatewayIdentity != cfg.GatewayIdentity { // re-pinned meanwhile
 		a.repin(gid)
 	}
-	// Only now, so that a change of the list either finds this store in h.apps or is noted here.
-	_ = h.noteHostList(a) // it logs what fails, and the next change or opening writes it down
+	// Only now, so that a change of the list or of the app's creation cap either finds this store in h.apps or is noted here.
+	_ = h.noteChanges(a) // it logs what fails, and the next change or opening writes it down
 	return poolStore{a}, nil
 }
 
@@ -452,16 +453,16 @@ func executePool(ctx context.Context, dir string, opts options, cmd string, args
 }
 
 type poolStatusJSON struct {
-	Pool            string        `json:"pool"`
-	Gateway         string        `json:"gateway"`
-	GatewayIdentity string        `json:"gateway_identity"`
-	Running         bool          `json:"running"`
-	Version         string        `json:"version,omitempty"`
-	Connected       bool          `json:"connected"`
-	ManagingApps    []string      `json:"managing_apps"` // whose workspaces may have stores
-	Ordinary        bool          `json:"ordinary"`      // ordinary workspaces may have stores
-	Limits          limitsJSON    `json:"limits"`
-	Stores          []pool.Status `json:"stores"`
+	Pool            string            `json:"pool"`
+	Gateway         string            `json:"gateway"`
+	GatewayIdentity string            `json:"gateway_identity"`
+	Running         bool              `json:"running"`
+	Version         string            `json:"version,omitempty"`
+	Connected       bool              `json:"connected"`
+	ManagingApps    []managingAppJSON `json:"managing_apps"`
+	Ordinary        bool              `json:"ordinary"` // ordinary workspaces may have stores
+	Limits          limitsJSON        `json:"limits"`
+	Stores          []pool.Status     `json:"stores"`
 }
 
 type limitsJSON struct {
@@ -484,12 +485,9 @@ func poolStatus(_ context.Context, h *poolHost, raw json.RawMessage) (any, error
 		return nil, err
 	}
 	h.mu.Lock()
-	out := poolStatusJSON{Pool: h.id.BrokerID(), Gateway: h.cfg.Gateway, GatewayIdentity: h.cfg.GatewayIdentity, ManagingApps: s.Apps, Ordinary: s.Ordinary,
+	out := poolStatusJSON{Pool: h.id.BrokerID(), Gateway: h.cfg.Gateway, GatewayIdentity: h.cfg.GatewayIdentity, ManagingApps: managingAppsOut(s), Ordinary: s.Ordinary,
 		Limits: limitsOut(s.Limits)}
 	h.mu.Unlock()
-	if out.ManagingApps == nil {
-		out.ManagingApps = []string{}
-	}
 	if h.pool != nil {
 		out.Running, out.Version, out.Connected = true, version, h.pool.Connected()
 		out.Stores, err = h.pool.Stores()
@@ -500,25 +498,6 @@ func poolStatus(_ context.Context, h *poolHost, raw json.RawMessage) (any, error
 		out.Stores = []pool.Status{}
 	}
 	return out, err
-}
-
-type managingAppArgs struct {
-	App   string `json:"app"`
-	Allow bool   `json:"allow"`
-}
-
-func poolManagingApp(_ context.Context, h *poolHost, raw json.RawMessage) (any, error) {
-	var in managingAppArgs
-	if err := decode(raw, &in); err != nil {
-		return nil, err
-	}
-	if err := h.reg.AllowApp(in.App, in.Allow); err != nil {
-		return nil, err
-	}
-	if in.Allow {
-		return "workspaces of " + in.App + " get a store in this pool from now on", nil
-	}
-	return "workspaces of " + in.App + " get no new store in this pool; the stores it has stay", nil
 }
 
 type ordinaryArgs struct {
@@ -676,7 +655,9 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
   setup                                      enrol this host's pool with a gateway (flags as join)
   run                                        run the pool (flags as run)
   status                                     the pool, its limits and its stores, and what is wrong with them
-  managing-app allow APP | refuse APP        let the workspaces of a managing app have stores here, or no new ones
+  managing-app allow APP [--allow-changes]   let the workspaces of a managing app have stores here. Accounts that are connected
+                                             there are read only; with --allow-changes, new ones may also be changed
+  managing-app refuse APP                    let them have no new stores
   ordinary allow | refuse                    the same for workspaces that no app manages
   host-list show | apply [--file FILE]       which apps belong to which product, for all stores (JSON on stdin by default)
   sign-in-servers show [--json] | apply [--file FILE]
@@ -737,7 +718,8 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 			name, _, _ := strings.Cut(a, "=")
 			return name == "--allow-changes" || name == "-allow-changes"
 		}) {
-			return usagef("pool setup: --allow-changes is for a single broker. In a pool every store has its own settings: " +
+			return usagef("pool setup: --allow-changes is for a single broker. In a pool it is set for each managing app: " +
+				"kelso-broker pool managing-app allow APP --allow-changes. The store of an ordinary workspace has its own settings: " +
 				"kelso-broker --state-dir <pool folder>/stores/WORKSPACE settings apply, while the pool runs")
 		}
 		in, err := joinFlags(fs, rest, e)
@@ -763,11 +745,21 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 		}
 		return call("pool.limits", struct{}{})
 	case "managing-app allow", "managing-app refuse":
-		app, err := parse(fs, rest, true)
-		if err != nil {
+		in := managingAppArgs{Allow: name == "managing-app allow"}
+		if in.Allow {
+			fs.BoolFunc("allow-changes", "accounts connected from now on in any workspace of this app may also be changed: upload files, "+
+				"send requests kelso doesn't recognise and use the services' own tools (default: what was set before, at first read only; "+
+				"--allow-changes=false: read only again)", func(v string) error {
+				yes, err := strconv.ParseBool(v)
+				in.AllowChanges = &yes
+				return err
+			})
+		}
+		var err error
+		if in.App, err = parse(fs, rest, true); err != nil {
 			return err
 		}
-		return call("pool.managing-app", managingAppArgs{App: app, Allow: name == "managing-app allow"})
+		return call("pool.managing-app", in)
 	case "ordinary allow", "ordinary refuse":
 		if _, err := parse(fs, rest, false); err != nil {
 			return err

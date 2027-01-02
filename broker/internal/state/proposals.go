@@ -133,8 +133,8 @@ func (s *State) objectDigest(tx *store.Tx, k brokerv1.ChangeProposal_Kind, id st
 		return nil // a refused source changes nothing; its id may not even be known
 	}
 	if k == KindSettings {
-		if st, ok, err := tx.Settings(); err == nil && ok {
-			if d, err := brokerlocal.SettingsDigest(st); err == nil {
+		if st, ok, err := s.settingsNow(tx); err == nil && ok {
+			if d, err := brokerlocal.SettingsDigest(st.BrokerSettings); err == nil {
 				return d.SHA256[:]
 			}
 		}
@@ -219,7 +219,7 @@ func (s *State) create(p *brokerv1.ChangeProposal) ([]byte, bool, int64, error) 
 		if tx.IDUsed(rec.ID) {
 			return refuse(brokerlocal.CodeConnectionExists, "")
 		}
-		st, ok, err := tx.Settings()
+		st, ok, err := s.settingsNow(tx)
 		if err != nil || !ok {
 			return refuse(brokerlocal.CodeInvalidObject, "no broker settings")
 		}
@@ -486,17 +486,17 @@ func (s *State) settings(p *brokerv1.ChangeProposal) error {
 		return refuse(brokerlocal.CodeInvalidObject, "settings")
 	}
 	return s.update(func(tx *store.Tx) error {
-		prev, ok, err := tx.Settings()
+		prev, ok, err := s.settingsNow(tx)
 		if err != nil || !ok {
 			return refuse(brokerlocal.CodeInvalidObject, "no broker settings")
 		}
-		if narrower, _ := brokerlocal.SettingsNarrowing(prev, next); !narrower {
+		if narrower, _ := brokerlocal.SettingsNarrowing(prev.BrokerSettings, next); !narrower {
 			return refuse(brokerlocal.CodeWideningRequiresLocal, "")
 		}
-		if err := tx.PutSettings(next); err != nil {
+		if err := s.putSettings(tx, prev, next, SourceTunnel); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "settings")
 		}
-		pd, _ := brokerlocal.SettingsDigest(prev)
+		pd, _ := brokerlocal.SettingsDigest(prev.BrokerSettings)
 		nd, _ := brokerlocal.SettingsDigest(next)
 		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceTunnel, ChangeID: p.GetChangeId(),
 			Kind: brokerlocal.KindSettings, ID: brokerlocal.SettingsID, PrevDigest: pd.SHA256[:],

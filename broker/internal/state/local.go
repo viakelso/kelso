@@ -370,25 +370,25 @@ func (s *State) LocalEditSettings(_ context.Context, edit func(*brokerlocal.Brok
 	var next brokerlocal.BrokerSettings
 	changed := false
 	err := s.update(func(tx *store.Tx) error {
-		prev, _, err := tx.Settings()
+		prev, _, err := s.settingsNow(tx)
 		if err != nil {
 			return err
 		}
-		pd, _ := brokerlocal.SettingsDigest(prev) // before edit, which may change prev's slices through next
-		next = prev
+		pd, _ := brokerlocal.SettingsDigest(prev.BrokerSettings) // before edit, which may change prev's slices through next
+		next = prev.BrokerSettings
 		if !edit(&next) {
 			return nil
 		}
-		if err := s.fileFieldsAllowed(prev.CreationCap, next.CreationCap); err != nil {
-			was, _, rerr := tx.Settings() // read again: edit may have changed prev's slices through next
-			if rerr != nil {
-				return rerr
-			}
-			if ok, _ := brokerlocal.SettingsNarrowing(was, next); !ok || !brokerlocal.HasFileFields(was.CreationCap) {
+		if prev, _, err = s.settingsNow(tx); err != nil { // read again: edit may have changed prev's slices through next
+			return err
+		}
+		asApp := s.appCap != nil && sameCap(next.CreationCap, prev.app) // then the store writes no cap of its own down
+		if err := s.fileFieldsAllowed(prev.CreationCap, next.CreationCap); err != nil && !asApp {
+			if ok, _ := brokerlocal.SettingsNarrowing(prev.BrokerSettings, next); !ok || !brokerlocal.HasFileFields(prev.CreationCap) {
 				return err
 			}
 		}
-		if err := tx.PutSettings(next); err != nil {
+		if err := s.putSettings(tx, prev, next, SourceLocal); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "settings")
 		}
 		changed = true
