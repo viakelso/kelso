@@ -65,7 +65,7 @@ func cmdIdentityRotate(ctx context.Context, args []string, stdout, stderr io.Wri
 		return errors.New("identity rotate needs --yes: brokers and CLIs accept the new key only through the chain the old key signs")
 	}
 	st := state{dir: *dir}
-	kr, unlock, err := st.lockedKeyring(ctx, false, stderr)
+	kr, unlock, err := st.lockedKeyring(ctx, stderr)
 	if err != nil {
 		return err
 	}

@@ -50,7 +50,9 @@ install reads it by itself; otherwise pass `--state-dir` and set `KELSO_DATABASE
 - [ ] Other secrets in the install's environment file: the upstream OIDC client secret, mail and any API keys it
       holds. Rotate each at its issuer.
 - [ ] With a remote key backend: revoke the old host's credentials to the KMS or Vault transit (its
-      instance role, its token). From then on the stolen credentials sign and unwrap nothing.
+      instance role, its token). From then on the stolen credentials sign and unwrap nothing. A KMS key that
+      [seals the keyring file](../setup/aws-kms.md) changes nothing in this runbook: the keys were in the gateway's
+      memory, so rotate all of them.
 
 ## 2. Root key and identity key (gateway stopped)
 

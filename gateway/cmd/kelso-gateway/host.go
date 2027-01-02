@@ -63,7 +63,7 @@ func openHostWith(ctx context.Context, dir string, lockOut io.Writer) (h *host, 
 			}
 		}()
 	}
-	kr, err := st.keyring(false)
+	kr, err := st.keyring(ctx, false, "")
 	if err != nil {
 		return nil, err
 	}

@@ -26,6 +26,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/system"
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/hpke"
+	"viakelso.com/kelso/pkg/keywrap/localfile"
 	"viakelso.com/kelso/pkg/termout"
 )
 
@@ -344,6 +345,7 @@ func cmdKeys(ctx context.Context, sub string, args []string, stdin io.Reader, st
 		return nil
 	case "restore":
 		from := fs.String("from", "", "the export to restore")
+		kmsKey := fs.String("kms-key", "", "seal the restored keyring at once: "+kmsKeyUsage)
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -370,7 +372,7 @@ func cmdKeys(ctx context.Context, sub string, args []string, stdin io.Reader, st
 			return err
 		}
 		defer unlock()
-		return restoreKeyring(st, b, key, stdout)
+		return restoreKeyring(ctx, st, b, key, *kmsKey, stdout)
 	}
 	return fmt.Errorf("unknown command keys %q", sub)
 }
@@ -383,14 +385,17 @@ func exportKeyring(ctx context.Context, st state, f *os.File, out string, stdout
 	if !ok {
 		return errNoRecoveryKey
 	}
-	raw, err := os.ReadFile(st.path("keyring.json"))
+	kr, err := st.keyring(ctx, false, "")
 	if err != nil {
 		return err
 	}
-	kr, err := st.keyring(false)
+	// The keys themselves, not the file: a sealed one would open only with its KMS key, and the export is for when that is
+	// lost too.
+	raw, err := kr.Content()
 	if err != nil {
 		return err
 	}
+	defer clear(raw)
 	cfg, _, err := st.loadConfig()
 	if err != nil {
 		return err
@@ -442,8 +447,13 @@ func recoveryKey(stdin io.Reader) (string, error) {
 	return string(b), err
 }
 
-// restoreKeyring opens export b (the file's contents) with the recovery key and writes the keyring into st.
-func restoreKeyring(st state, b []byte, key string, stdout io.Writer) error {
+// restoreKeyring opens export b (the file's contents) with the recovery key and writes the keyring into st, sealed by
+// kmsKey unless that is "".
+func restoreKeyring(ctx context.Context, st state, b []byte, key, kmsKey string, stdout io.Writer) error {
+	by, err := st.sealerFor(kmsKey)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(st.path("keyring.json")); err == nil {
 		return fmt.Errorf("%s exists; restore only into a state directory without a keyring", st.path("keyring.json"))
 	}
@@ -459,17 +469,11 @@ func restoreKeyring(st state, b []byte, key string, stdout io.Writer) error {
 	if err != nil {
 		return errors.New("the export doesn't open with this recovery key")
 	}
-	if err := os.MkdirAll(st.dir, 0o700); err != nil {
+	defer clear(raw)
+	if err := localfile.CreateFrom(ctx, st.path("keyring.json"), raw, keyringRole, by); err != nil {
 		return err
 	}
-	tmp := st.path(".keyring.json.restore")
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, st.path("keyring.json")); err != nil {
-		return err
-	}
-	if _, err := st.keyring(false); err != nil {
+	if _, err := st.keyring(ctx, false, ""); err != nil {
 		_ = os.Remove(st.path("keyring.json"))
 		return fmt.Errorf("the restored keyring doesn't open: %w", err)
 	}

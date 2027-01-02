@@ -69,6 +69,8 @@ const HOST_COMMANDS = [
   "kelso-gateway keys export", // sealed to the recovery key the owner set in the admin
   "kelso-gateway keys restore", // into an empty state directory, opened with that recovery key (its download, and stdin)
   "kelso-gateway keys rotate-root", // with the gateway stopped, before serve: every workspace's keys rewrapped
+  "kelso-gateway keys seal", // this host has no AWS role: refused, and the keyring stays as it is
+  "kelso-gateway keys unseal", // the keyring is a plain file already
   "kelso-gateway keys prune-root", // after serve: kept within the retention, then the old root version retired
   "kelso-gateway keys rotate-signing", // every signing purpose, the gateway running; the previous keys verify through the overlap
   "kelso-gateway keys rotate-mac", // both MAC purposes, the gateway running; what the previous keys made checks through the overlap
@@ -1034,6 +1036,14 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       const rotated = await asRoot("kelso-gateway keys rotate-root");
       expect(rotated).toMatch(/^new root key version 2$/m);
       expect(rotated).toMatch(/^1 workspaces: [1-9]\d* keys rewrapped, 0 already current, 0 destroyed$/m);
+      // Refused before any request: a repeated one would hold the gateway down while the admin page is open.
+      const sealed = await asRootResult(
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI=http://192.0.2.1/ kelso-gateway keys seal --kms-key arn:aws:kms:eu-central-1:111122223333:key/none",
+      );
+      expect(sealed.code).not.toBe(0);
+      expect(sealed.out).toContain("must be an https:// address or one of this machine");
+      expect(await asRoot("kelso-gateway keys unseal")).toContain("plain file already");
+      await expectStat(`${DIR}/gateway/keyring.json`, "600", GW_USER, GW_USER);
       const gw = host.spawn(["bash", "-lc", "exec kelso-gateway serve"]);
       note("kelso-gateway serve");
       procs.push(gw);

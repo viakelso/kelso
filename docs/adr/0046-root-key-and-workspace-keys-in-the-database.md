@@ -82,7 +82,7 @@ which grows with the number of workspaces even when most of them are idle.
    | Backend | Root key | AAD | Rotation | Status |
    |---|---|---|---|---|
    | Keyring file (default, self-hosted) | `PurposeRoot` under `wsp_deployment` in `keyring.json` | AES-GCM associated data | new keyring version; old versions kept until pruned | built |
-   | AWS KMS | one symmetric key | `EncryptionContext` (the AAD under one key) | on-demand or yearly key rotation; the adapter counts rotations for `Ref.Version` | `rootkey.Client` adapter, later |
+   | AWS KMS | one symmetric key | `EncryptionContext` (the AAD under one key) | on-demand or yearly key rotation; the adapter counts rotations for `Ref.Version` | `rootkey.Client` adapter, later. Today a KMS key can seal the keyring file that holds the root key ([ADR-0069](0069-seal-the-keyring-file-with-a-kms-key.md)) |
    | Google Cloud KMS | one `ENCRYPT_DECRYPT` key | `additionalAuthenticatedData` | new primary version | adapter later |
    | Vault/OpenBao transit | one `aes256-gcm96` key | `associated_data` | `rotate`, `min_decryption_version` to retire | adapter later |
    | PKCS#11 | an AES key on the token | GCM AAD | new key object | later |

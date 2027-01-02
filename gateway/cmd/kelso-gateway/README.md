@@ -13,7 +13,8 @@ kelso-gateway admin join-token   print a single-use join token and command for t
 kelso-gateway recovery-key show  print the recovery key's fingerprint, or that none is set (--json)
 kelso-gateway recovery-key new   make the recovery key here and print it, only to a terminal (--replace)
 kelso-gateway keys export        seal the keyring to the recovery key (--to-recovery-key --out FILE)
-kelso-gateway keys restore       restore a keyring export into an empty state directory (--from FILE)
+kelso-gateway keys restore       restore a keyring export into an empty state directory (--from FILE; --kms-key ARN)
+kelso-gateway keys seal          seal the keyring file with an AWS KMS key (--kms-key ARN); keys unseal goes back
 kelso-gateway keys rotate-root   rotate the root key and rewrap every workspace's stored keys (--rewrap-only)
 kelso-gateway keys prune-root    retire old root key versions nothing needs (--backup-retention 30d; --dry-run)
 kelso-gateway keys rotate-signing  rotate signing keys (--purpose token-sign|grant-sign|log-sign|all; --overlap 2h;
@@ -87,6 +88,10 @@ log's pins (`audit-pins/`) and the recovery key's public half (`recovery.pub`). 
 wrapped under a root version the export lacks. Restore an export never older than the dump: the newest, unless
 `keys prune-root` retired a version since the dump (then the export made with the dump; see The root key below)
 ([16 Backups in R2](../../../docs/design/16-operations.md#backups-in-r2) has the steps and the order of a restore).
+
+An AWS KMS key can seal `keyring.json`, so that a copy of it doesn't open by itself: `keys seal`, or `--kms-key` at `init` and
+`keys restore`. The gateway then needs KMS to start, and the keyring export still opens without it
+([guide](../../../docs/setup/aws-kms.md)).
 
 ### The root key
 

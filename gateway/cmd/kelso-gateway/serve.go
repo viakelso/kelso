@@ -94,6 +94,7 @@ import (
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/keywrap/awskms"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/mcpwire"
 	"viakelso.com/kelso/pkg/tunnelwire"
@@ -443,7 +444,9 @@ func registry() (*catalog.Registry, *policy.TargetCanon, []catalog.Source, error
 
 // assemble wires every service of the gateway.
 func assemble(ctx context.Context, f serveFlags, log *slog.Logger) (*gateway, error) {
-	sd := state{dir: f.dir}
+	sd := state{dir: f.dir, kms: awskms.Options{Patience: servePatience, Waiting: func(err error) {
+		log.Warn("waiting for the key service that seals the keyring", "err", err.Error())
+	}}}
 	cfg, ok, err := sd.loadConfig()
 	if err != nil {
 		return nil, err
@@ -452,9 +455,12 @@ func assemble(ctx context.Context, f serveFlags, log *slog.Logger) (*gateway, er
 		return nil, fmt.Errorf("no gateway state in %s: set KELSO_STATE_DIR (an install's is in etc/gateway/gateway.env), "+
 			"or run kelso-gateway init to set up a new gateway", f.dir)
 	}
-	kr, err := sd.keyring(false)
+	kr, err := sd.keyring(ctx, false, "")
 	if err != nil {
 		return nil, err
+	}
+	if service, key, ok := kr.SealedBy(); ok {
+		log.Info("opened the sealed keyring", "service", service, "key", key)
 	}
 	dsn, err := secretEnv("KELSO_DATABASE_URL")
 	if err != nil {
