@@ -8109,6 +8109,16 @@ components:
             With kelso_session=child: space-separated evt_ and itm_ references and fh_ file handles (at most 100) the
             agent is handed. Each must have been delivered to or read by the same chain within 7 days
             (taint_source_unknown); a handle counts once its file was fetched, also after it expired.
+        kelso_work:
+          type: string
+          minLength: 16
+          maxLength: 128
+          pattern: "^[A-Za-z0-9._~-]{16,128}$"
+          description: >-
+            Only with the jwt-bearer grant's user assertion: the managing app's own key for a piece of work, such as a
+            conversation's id. What agents read under one key doesn't taint the agents of another; the same user and key go on
+            where they were, also after the work session ended. kelso keeps a hash of it. Malformed, or with another grant, it is
+            invalid_input.
     TokenResponse:
       type: object
       required: [access_token, token_type, expires_in]
@@ -8120,6 +8130,13 @@ components:
         scope: { type: string }
         issued_token_type: { type: string }
         kelso_session: { type: string }
+        kelso_work_state:
+          type: string
+          enum: [new, continued]
+          x-enum-varnames: [WorkNew, WorkContinued]
+          description: >-
+            Only for a request with kelso_work. new: no agent's token has been derived under the key yet, or kelso has forgotten
+            the key. An app that already had this conversation then names a starting taint for its agents.
         authorization_expires_at:
           $ref: "#/components/schemas/Time"
           description: >-
