@@ -85,9 +85,19 @@ func (rd *reader) journalExec(ctx context.Context, ro manifest.Op, a readAction,
 			recorded.Result = result
 			return original(result, outcome)
 		}
+		refusedUnsent := false
+		if refused := a.refused; request.Phase != core.JournalFresh {
+			a.refused = func(res core.ExecResult) error {
+				var err error
+				if refusedUnsent, err = replyRefused(res.Result); !refusedUnsent {
+					return err
+				}
+				return refused(res)
+			}
+		}
 		err := rd.execRead(ctx, ro, a)
 		if request.Phase != core.JournalFresh {
-			err = replyError(request.Phase, held.Result.Result.GetMcp().GetResult(), !journal.Dispatched(), err)
+			err = replyError(request.Phase, held.Result.Result.GetMcp().GetResult(), refusedUnsent || !journal.Dispatched(), false, err)
 		}
 		if kelso.CodeOf(err) == problem.UnknownOutcome {
 			return core.JournalOutput{}, errors.Join(core.ErrJournalUnknown, err)

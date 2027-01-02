@@ -25,11 +25,17 @@ func TestAnUnsentAnswerSaysWhyInWords(t *testing.T) {
 		{kelso.New(problem.PolicyDenied, ""), "Kelso's rules no longer allow this call."},
 		{kelso.New(problem.CeilingDenied, "trash"), "The limit set for this connection or app no longer allows this call: trash."},
 		{kelso.New(problem.NotFound, "op"), "The connection or the operation is no longer available to the one who made the call."},
-		{&kelso.Error{Code: problem.BrokerRefused, Refusal: "credential_missing"}, "The broker refused to send the response (credential_missing)."},
+		{&kelso.Error{Code: problem.BrokerRefused, Refusal: "credential_missing"}, "The connection's credential was removed or replaced after the service asked."},
+		{&kelso.Error{Code: problem.BrokerRefused, Refusal: "service_question_expired", Detail: "service_question_expired"}, "The time to answer had run out."},
+		{&kelso.Error{Code: problem.BrokerRefused, Refusal: "service_question_closed", Detail: "service_question_closed"}, "The broker no longer holds this question."},
+		{&kelso.Error{Code: problem.BrokerRefused, Refusal: "oauth_refresh_rejected", Detail: "oauth_refresh_rejected"},
+			"The service no longer accepts the connection's sign-in, so an admin has to sign in to it again."},
+		{&kelso.Error{Code: problem.BrokerRefused, Refusal: "request_mismatch", Detail: "request_mismatch"}, "The broker refused to send the response (request_mismatch)."},
 		{kelso.New(problem.BrokerUnavailable, ""), "The connection's broker could not be reached or was not ready."},
 		{kelso.New(problem.Internal, "journal"), "Kelso had an internal error."},
 		{kelso.New(problem.UseNotPermitted, "nobody agreed to this use."), "Nobody agreed to this use."},
-		{kelso.New(problem.DefinitionChanged, ""), "Kelso stopped the call: " + title(t, problem.DefinitionChanged) + "."},
+		{kelso.New(problem.DefinitionChanged, ""), "The service changed the tool after it asked."},
+		{kelso.New(problem.RateLimited, ""), "Kelso stopped the call: " + title(t, problem.RateLimited) + "."},
 	} {
 		got, _ := errors.AsType[*kelso.Error](core.Unanswered(tc.err, false))
 		if got == nil || got.Detail != tc.says+unsent || got.Code != tc.err.Code || !got.Unanswered {

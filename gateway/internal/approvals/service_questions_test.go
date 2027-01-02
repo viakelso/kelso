@@ -496,6 +496,9 @@ func TestAServiceAnswerStillNeedsItsPersonWhenKelsoPolicyAllowsTheCall(t *testin
 			if kelso.CodeOf(cl.Refusal) != problem.PolicyDenied {
 				t.Fatal("a no-longer-eligible person's response could be sent", cl.Refusal)
 			}
+			if said := core.Unanswered(cl.Refusal, false).Error(); !strings.Contains(said, "The person who answered is no longer eligible to decide this service question. No response") {
+				t.Fatal("nobody reads why", said)
+			}
 		})
 	}
 }

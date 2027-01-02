@@ -509,3 +509,98 @@ func TestALiveQuestionOfADeclaredReadStaysUnknownWhenItsAnswerIsRefused(t *testi
 		raw = persisted
 	}
 }
+
+// heldAnswer holds a call at the question that reached it, and returns its journal and a person's reply.
+func heldAnswer(t *testing.T, e *capEnv, pending mcpwire.Pending) (journal, reply []byte) {
+	t.Helper()
+	flow := &core.ServiceCall{Journal: core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)}
+	if _, err := e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow); !errors.Is(err, core.ErrJournalWaiting) {
+		t.Fatal(err)
+	}
+	journal, err := flow.Journal.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := 0
+	reply, err = (mcpwire.Reply{V: 1, Mode: "answer", Continuation: pending.Continuation, QuestionDigest: pending.QuestionDigest, Answers: []mcpwire.Answer{{Action: "accept", Choice: &index}}}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return journal, reply
+}
+
+// A broker that refuses a person's answer didn't send it, whatever its reason; one that doesn't know, or was given the
+// grant before, may have. A later run finds only what became of the answer, and never says that none was sent.
+func TestARefusedAnswerWasNotSent(t *testing.T) {
+	const unsent, stays = "No response to the service's question was sent", "What it did before the question stays done."
+	refused, unknown := brokerv1.ExecResult_REFUSED, brokerv1.ExecResult_UNKNOWN_OUTCOME
+	for _, tc := range []struct {
+		code   string
+		status brokerv1.ExecResult_Status
+		says   string // "": the answer may have been sent
+	}{
+		{grant.RefusalUseNotPermitted, refused, "The broker doesn't permit this use"},
+		{grant.RefusalCredentialMissing, refused, "credential was removed or replaced"},
+		{grant.RefusalDefinitionChanged, refused, "changed the tool after it asked"},
+		{grant.RefusalServiceQuestionExpired, refused, "time to answer had run out"},
+		{grant.RefusalServiceQuestionClosed, refused, "no longer holds this question"},
+		{grant.RefusalOAuthRefreshRejected, refused, "no longer accepts the connection's sign-in"},
+		{grant.RefusalStoreUnavailable, refused, "can't read its store"},
+		{grant.RefusalRequestMismatch, refused, "(request_mismatch)"},
+		{grant.RefusalGrantReplayed, refused, ""},
+		{grant.RefusalCredentialMissing, unknown, ""},
+		{grant.RefusalUpstreamError, unknown, ""},
+	} {
+		for _, read := range []bool{false, true} {
+			for _, recovery := range []bool{false, true} {
+				var e *capEnv
+				pending := mcpwire.Pending{}
+				if read {
+					e, _ = declaredReadRuntime(t)
+					pending = mcpwire.Pending{V: 1, Continuation: "12345678901234567890123456789012", QuestionDigest: "1234567890123456789012345678901234567890123456789012345678901234", Deadline: time.Now().Add(time.Hour).UnixMilli(),
+						Questions: []mcpwire.Question{{Message: "Allow?", Choices: []mcpwire.Choice{{Label: "This time", Lifetime: "once"}}}}}
+					question, _ := pending.Encode()
+					e.router.Func = func(core.ExecRequest) (core.ExecResult, error) {
+						return core.ExecResult{Result: &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: question}}}, nil
+					}
+				} else {
+					e, _, pending = questionRuntime(t, false)
+				}
+				raw, reply := heldAnswer(t, e, pending)
+				answers := 0
+				e.router.Func = func(core.ExecRequest) (core.ExecResult, error) {
+					if answers++; recovery && answers == 1 { // the first run's answer is lost
+						return core.ExecResult{Result: &brokerv1.ExecResult{Status: unknown}}, nil
+					}
+					return core.ExecResult{Result: &brokerv1.ExecResult{Status: tc.status, Refusal: tc.code}}, nil
+				}
+				answer := func(recovering bool) error {
+					held, err := core.RestoreCallJournal(raw, core.ServiceCallJournalMaxBytes, func(_ context.Context, b []byte) error { raw = bytes.Clone(b); return nil })
+					if err != nil {
+						t.Fatal(err)
+					}
+					if held.AnswerReady(); recovering {
+						held.RecoveryReady()
+					}
+					_, err = e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: held, Reply: reply, Approval: "appr_service"}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+					return err
+				}
+				err := answer(false)
+				if recovery {
+					err = answer(true)
+				}
+				ke, _ := errors.AsType[*kelso.Error](err)
+				if ke == nil {
+					t.Fatalf("%s read %v recovery %v: %v", tc.code, read, recovery, err)
+				}
+				if want := tc.says != "" && !recovery; ke.Unanswered != want || strings.Contains(ke.Detail, unsent) != want ||
+					want && (!strings.Contains(ke.Detail, tc.says) || ke.Code == problem.UnknownOutcome || strings.Contains(ke.Detail, stays) == read) {
+					t.Errorf("%s %s read %v recovery %v: %+v", tc.code, tc.status, read, recovery, ke)
+				}
+				if tc.says == "" && ke.Code != problem.UnknownOutcome {
+					t.Errorf("%s %s: an answer that may have been sent ended as %s", tc.code, tc.status, ke.Code)
+				}
+			}
+		}
+	}
+}

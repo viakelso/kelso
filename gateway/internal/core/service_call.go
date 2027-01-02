@@ -8,6 +8,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/mcpwire"
 )
 
@@ -67,6 +68,10 @@ func CanHoldQuestion(ctx context.Context) bool {
 // ErrOutcomeExplained marks an unknown outcome whose Detail already tells the person why and not to repeat the call.
 var ErrOutcomeExplained = errors.New("explained")
 
+// ErrNothingAllowed is the cause of refusing an access that hasn't ended but reaches nothing for now. It works again once it
+// is given something.
+var ErrNothingAllowed = errors.New("nothing allowed")
+
 // Unanswered is err for a question whose response was refused before it was sent, in sentences a person can read. earlier
 // says that the call sent other requests before the service asked.
 func Unanswered(err error, earlier bool) error {
@@ -108,6 +113,18 @@ func sentence(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:] + ". "
 }
 
+// brokerRefusals are the broker's codes for a response it didn't send, in words.
+var brokerRefusals = map[string]string{
+	grant.RefusalConnectionUnknown:      "the broker doesn't know this connection any more",
+	grant.RefusalCredentialMissing:      "the connection's credential was removed or replaced after the service asked",
+	grant.RefusalEndpointUnreachable:    "the service could not be reached",
+	grant.RefusalOAuthClientRejected:    "the service no longer accepts the app that the connection signs in with",
+	grant.RefusalOAuthRefreshRejected:   "the service no longer accepts the connection's sign-in, so an admin has to sign in to it again",
+	grant.RefusalServiceQuestionClosed:  "the broker no longer holds this question",
+	grant.RefusalServiceQuestionExpired: "the time to answer had run out",
+	grant.RefusalUpstreamError:          "the connection to the service failed",
+}
+
 // WhyRefused says in words why kelso or the broker refused to go on with a call that a person had answered. An error's detail may be
 // a bare rule, right or code, which tells that person nothing.
 func WhyRefused(ke *kelso.Error) string {
@@ -135,8 +152,15 @@ func WhyRefused(ke *kelso.Error) string {
 		if !words {
 			return "the connection or the operation is no longer available to the one who made the call"
 		}
+	case problem.DefinitionChanged:
+		if !words {
+			return "the service changed the tool after it asked"
+		}
 	case problem.BrokerRefused:
 		if !words {
+			if why, ok := brokerRefusals[ke.Refusal]; ok {
+				return why
+			}
 			return strings.TrimSuffix("the broker refused to send the response ("+ke.Refusal+")", " ()")
 		}
 	case problem.BrokerUnavailable, problem.BrokerStoreUnavailable:

@@ -461,7 +461,11 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 			spec = *rec.ctx.Rule
 		}
 		if err := s.approvalsHold(ctx, rec, core.Decision{Approvers: spec}); err != nil {
-			return d, core.Decision{}, refuseRun(string(kelso.CodeOf(err)), "the person who answered is no longer eligible to decide this service question", err)
+			const why = "the person who answered is no longer eligible to decide this service question"
+			if kelso.CodeOf(err) == problem.PolicyDenied {
+				err = kelso.New(problem.PolicyDenied, why)
+			}
+			return d, core.Decision{}, refuseRun(string(kelso.CodeOf(err)), why, err)
 		}
 		if err := s.serviceAuthority(ctx, rec); err != nil {
 			return d, core.Decision{}, refuseRun(string(kelso.CodeOf(err)), "the chosen service response no longer has the person's permission", err)

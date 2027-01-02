@@ -69,8 +69,11 @@ type servicePipelineOutput struct {
 }
 
 const (
-	noBroker    = "no broker to send the answer"
-	notAnswered = "No response to the service's question was sent, so the call stopped there."
+	noBroker       = "no broker to send the answer"
+	brokerRefuses  = "a broker that refuses the answer"
+	otherConnector = "a connector changed before the answer"
+	serviceRefuses = "a service that takes the answer and refuses"
+	notAnswered    = "No response to the service's question was sent, so the call stopped there."
 )
 
 func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *testing.T) {
@@ -84,7 +87,8 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 		{false, 1, false, false, "answered"}, {true, 2, false, false, "answered"}, {true, 1, true, false, "withdrawn"}, {false, 1, false, false, "ended"}, {true, 1, false, false, "ended"}, {false, 1, false, false, "refused"}, {false, 1, false, false, "offline"}, {false, 1, false, false, "not held"},
 		{true, 1, false, false, "noticed"}, {true, 1, false, false, "restarted"}, {true, 1, false, false, "expired"},
 		{true, 1, false, false, "cancelled"}, {true, 1, false, true, "recovered without consent"}, {true, 1, false, true, "recovered past its rule"}, {true, 1, false, true, "recovered from a broker that refuses"}, {false, 1, false, true, "recovered by a changed connector"},
-		{false, 1, false, true, "recovered by a connector that stops early"}, {true, 1, false, true, "recovered to a refusal"}, {false, 1, false, true, "recovered to a saved refusal"}, {true, 1, false, false, noBroker}} {
+		{false, 1, false, true, "recovered by a connector that stops early"}, {true, 1, false, true, "recovered to a refusal"}, {false, 1, false, true, "recovered to a saved refusal"}, {true, 1, false, false, noBroker},
+		{true, 1, false, false, brokerRefuses}, {false, 1, false, false, otherConnector}, {false, 1, false, false, serviceRefuses}} {
 		ownApproval := tc.own
 		name := "allowed by kelso"
 		if ownApproval {
@@ -99,7 +103,7 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 		if tc.endFails {
 			name += " with a failed closing write"
 		}
-		onSession := tc.live != "" && tc.live != noBroker
+		onSession := tc.live != "" && !slices.Contains([]string{noBroker, brokerRefuses, otherConnector, serviceRefuses}, tc.live)
 		if onSession {
 			name += " on a live session, " + tc.live
 		} else if tc.live != "" {
@@ -169,6 +173,9 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				if refusesLookup {
 					return core.ExecResult{Run: run, Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), CredentialSlot: "default", Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCredentialMissing}}, nil
 				}
+				if len(req.Exec.GetMcp().GetReply()) != 0 && tc.live == brokerRefuses {
+					return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), CredentialSlot: "default", Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalDefinitionChanged}}, nil
+				}
 				if raw := req.Exec.GetMcp().GetReply(); len(raw) != 0 && (tc.live == "offline" || tc.live == noBroker || tc.live == "recovered from a broker that refuses" || tc.live == "recovered to a refusal" && len(w.broker.Requests) == 2) {
 					return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "no broker")
 				} else if len(raw) != 0 && (tc.live == "ended" || tc.live == "refused") {
@@ -190,7 +197,7 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 					}
 					responses++
 					body = []byte(`{"result":{"structuredContent":{"id":"created"}}}`)
-					if strings.HasSuffix(tc.live, "refusal") {
+					if strings.HasSuffix(tc.live, "refusal") || tc.live == serviceRefuses {
 						body = []byte(`{"error":{"code":-32602,"message":"no such repository"}}`)
 					}
 					if tc.rounds == 2 && responses == 1 {
@@ -389,7 +396,23 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				return
 			}
 			closingAudit.fail.Store(tc.endFails)
+			if tc.live == otherConnector {
+				changed = " again"
+			}
 			result, err = pl.ExecuteApproved(w.ctx, w.wsp, id)
+			if why, ok := map[string]string{brokerRefuses: "The service changed the tool after it asked. ", otherConnector: "The call no longer takes the same steps as when the service asked. "}[tc.live]; ok {
+				var ke *kelso.Error
+				if !errors.As(err, &ke) || !ke.Unanswered || ke.Detail != why+notAnswered || responses != 0 {
+					t.Fatal("the agent does not read that no answer was sent", err)
+				}
+				return
+			}
+			if tc.live == serviceRefuses {
+				if err == nil || strings.Contains(err.Error(), "No response to") || responses != 1 {
+					t.Fatal("an answer the service refused is called unsent", err)
+				}
+				return
+			}
 			if tc.live == noBroker {
 				var ke *kelso.Error
 				if !errors.As(err, &ke) || ke.Code != problem.BrokerUnavailable || !ke.Unanswered || ke.Detail != "No broker. "+notAnswered || responses != 0 {
