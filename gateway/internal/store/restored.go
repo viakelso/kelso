@@ -62,10 +62,32 @@ func RestoreManagedDSN(ctx context.Context, dsn string, opts Options, home ids.W
 	if !applied {
 		return Restored{}, restoreClockError(out.At, recorded)
 	}
+	if err := restoreWork(ctx, tx, workspaces, out.At); err != nil {
+		return Restored{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Restored{}, fmt.Errorf("store: commit managed restore: %w", redact(err))
 	}
 	return out, nil
+}
+
+// restoreWork makes every work key answer "new" again (37 After a restore): what was read under it since the backup is lost, so its
+// app has to name a starting taint. The taint of the backup stays, and so does each key: when it was last used is lost as
+// well, so its time begins anew, and that of unknown keys that begin at high.
+func restoreWork(ctx context.Context, tx pgx.Tx, workspaces []ids.WorkspaceID, at time.Time) error {
+	for _, wsp := range workspaces {
+		if _, err := tx.Exec(ctx, `SELECT set_config('kelso.workspace', $1, true)`, string(wsp)); err != nil {
+			return fmt.Errorf("store: set restore workspace: %w", redact(err))
+		}
+		if _, err := tx.Exec(ctx, `UPDATE managed_work SET agents_begun = false, last_used_at = greatest(last_used_at, $2) WHERE workspace_id = $1`, string(wsp), at); err != nil {
+			return fmt.Errorf("store: reset work keys after restore: %w", redact(err))
+		}
+		if _, err := tx.Exec(ctx, `UPDATE managed_work_users SET unknown_until = greatest(unknown_until, $2::timestamptz + interval '90 days')
+			WHERE workspace_id = $1 AND unknown_until IS NOT NULL`, string(wsp), at); err != nil {
+			return fmt.Errorf("store: reset work keys after restore: %w", redact(err))
+		}
+	}
+	return nil
 }
 
 // Roll back the inventory savepoint before runtime cleanup: FORCE RLS and every table lock must be restored,

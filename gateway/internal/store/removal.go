@@ -30,7 +30,7 @@ var (
 		confirm_challenges connect_sessions connection_activity connection_budget_shares connection_members connection_policies
 		content_releases content_session_events credential_consents credentials_sealed device_authorizations devices enrol_codes
 		event_dead_letters event_queue file_handles file_stage_chunks gateway_instances idempotency_keys invites
-		kept_items key_rewrap_jobs managed_work mcp_usage notify_settings notify_staged oauth_client_jtis oauth_clients oauth_flows
+		kept_items key_rewrap_jobs managed_work managed_work_users mcp_usage notify_settings notify_staged oauth_client_jtis oauth_clients oauth_flows
 		oidc_links owner_offers passkey_enrolments pats policy_active read_taints refresh_tokens role_bindings token_family_bundles
 		services setup_modes taint_reader_sessions upstream_consumed_tokens upstream_events upstream_keys
 		upstream_requests upstream_sessions watch_batches watches workspace_key_material workspace_keys

@@ -399,6 +399,9 @@ func (s *Service) Token(ctx context.Context, home core.WorkspaceID, req core.Tok
 	if ids.Check(ids.PrefixWorkspace, string(home)) != nil {
 		return core.TokenResult{}, oauthInternal(errors.New("tokens: malformed workspace"))
 	}
+	if req.KelsoWork != "" && req.GrantType != GrantUserAssertion { // ignored, it would promise a separation that isn't there
+		return core.TokenResult{}, refusedParameter(kelso.New(problem.InvalidInput, "kelso_work"))
+	}
 	if req.GrantType == GrantClientCredentials && s.managing != nil {
 		return s.grantManaging(ctx, home, req)
 	}

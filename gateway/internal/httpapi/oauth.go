@@ -159,7 +159,7 @@ func (s *Server) OauthToken(ctx context.Context, req gen.OauthTokenRequestObject
 		ActorToken: str(b.ActorToken), ActorTokenType: str(b.ActorTokenType), Resource: str(b.Resource),
 		Scope: str(b.Scope), ClientAssertion: str(b.ClientAssertion), ClientAssertionType: str(b.ClientAssertionType),
 		KelsoConstraints: str(b.KelsoConstraints), KelsoSession: str(b.KelsoSession),
-		KelsoTaintFrom: str(b.KelsoTaintFrom), Method: http.MethodPost, URL: s.requestURL(ctx)}
+		KelsoTaintFrom: str(b.KelsoTaintFrom), KelsoWork: str(b.KelsoWork), Method: http.MethodPost, URL: s.requestURL(ctx)}
 	if b.KelsoSessionTaint != nil {
 		tr.KelsoSessionTaint = string(*b.KelsoSessionTaint)
 	}
@@ -193,6 +193,10 @@ func (s *Server) OauthToken(ctx context.Context, req gen.OauthTokenRequestObject
 		ExpiresIn: res.ExpiresIn, RefreshToken: nonEmpty(res.RefreshToken), Scope: nonEmpty(res.Scope),
 		IssuedTokenType: nonEmpty(res.IssuedTokenType), KelsoSession: nonEmpty(string(res.Session)), AuthorizationExpiresAt: timeOrNil(res.AccessEnds),
 		History: nonEmpty(res.History)}
+	if res.WorkState != "" {
+		state := gen.TokenResponseKelsoWorkState(res.WorkState)
+		out.KelsoWorkState = &state
+	}
 	return gen.OauthToken200JSONResponse(out), nil
 }
 

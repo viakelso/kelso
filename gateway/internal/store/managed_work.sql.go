@@ -7,7 +7,19 @@ package store
 
 import (
 	"context"
+	"time"
 )
+
+const clearOwnWork = `-- name: ClearOwnWork :exec
+UPDATE managed_work SET own_session = NULL, own_taint = 'none', own_conf = 'public'
+WHERE workspace_id = $1 AND user_id = $2 AND app_id = $3 AND work_key = ''::bytea
+`
+
+// The work without a key forgets what the own tokens had read. Its session is set with SetManagedOwnSession.
+func (q *Queries) ClearOwnWork(ctx context.Context, workspaceID string, userID string, appID string) error {
+	_, err := q.db.Exec(ctx, clearOwnWork, workspaceID, userID, appID)
+	return err
+}
 
 const continueManagedWorkSession = `-- name: ContinueManagedWorkSession :execrows
 UPDATE work_sessions SET continued_by = $1::text
@@ -21,6 +33,152 @@ func (q *Queries) ContinueManagedWorkSession(ctx context.Context, next string, w
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const countWork = `-- name: CountWork :one
+SELECT count(*)::bigint FROM managed_work
+WHERE workspace_id = $1 AND user_id = $2 AND app_id = $3 AND octet_length(work_key) = 32
+`
+
+// The user's keys that kelso remembers.
+func (q *Queries) CountWork(ctx context.Context, workspaceID string, userID string, appID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countWork, workspaceID, userID, appID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const deleteLeftWorkUsers = `-- name: DeleteLeftWorkUsers :exec
+DELETE FROM managed_work_users p USING users u
+WHERE p.workspace_id = $1 AND u.workspace_id = p.workspace_id AND u.id = p.user_id AND u.status = 'left'
+  AND NOT EXISTS (SELECT 1 FROM managed_work w WHERE w.workspace_id = p.workspace_id AND w.user_id = p.user_id AND w.app_id = p.app_id)
+`
+
+func (q *Queries) DeleteLeftWorkUsers(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, deleteLeftWorkUsers, workspaceID)
+	return err
+}
+
+const deleteSessions = `-- name: DeleteSessions :execrows
+DELETE FROM work_sessions WHERE workspace_id = $1 AND id = ANY ($2::text[])
+`
+
+func (q *Queries) DeleteSessions(ctx context.Context, workspaceID string, sessions []string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSessions, workspaceID, sessions)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteWithheldOfSessions = `-- name: DeleteWithheldOfSessions :exec
+DELETE FROM withheld_items WHERE workspace_id = $1 AND session_id = ANY ($2::text[])
+`
+
+func (q *Queries) DeleteWithheldOfSessions(ctx context.Context, workspaceID string, sessions []string) error {
+	_, err := q.db.Exec(ctx, deleteWithheldOfSessions, workspaceID, sessions)
+	return err
+}
+
+const deleteWorkOfLeftUsers = `-- name: DeleteWorkOfLeftUsers :execrows
+
+DELETE FROM managed_work m WHERE m.workspace_id = $1 AND (m.user_id, m.app_id, m.work_key) IN (
+  SELECT w.user_id, w.app_id, w.work_key FROM managed_work w JOIN users u ON u.workspace_id = w.workspace_id AND u.id = w.user_id
+  WHERE w.workspace_id = $1 AND u.status = 'left' ORDER BY w.user_id, w.app_id, w.work_key LIMIT $2)
+`
+
+// The sweep. A time has passed only when it has by the database's clock and by this process's (@now): one that is fast forgets
+// nothing.
+func (q *Queries) DeleteWorkOfLeftUsers(ctx context.Context, workspaceID string, lim int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteWorkOfLeftUsers, workspaceID, lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const endUnknownWork = `-- name: EndUnknownWork :execrows
+UPDATE managed_work_users SET unknown_until = NULL
+WHERE workspace_id = $1 AND user_id = $2 AND app_id = $3 AND unknown_until < least(clock_timestamp(), $4::timestamptz)
+`
+
+func (q *Queries) EndUnknownWork(ctx context.Context, workspaceID string, userID string, appID string, now time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, endUnknownWork,
+		workspaceID,
+		userID,
+		appID,
+		now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const endUnknownWorkNow = `-- name: EndUnknownWorkNow :execrows
+
+UPDATE managed_work_users SET unknown_until = NULL
+WHERE workspace_id = $1 AND user_id = $2 AND app_id = $3 AND unknown_until IS NOT NULL
+`
+
+// What the operator clears.
+func (q *Queries) EndUnknownWorkNow(ctx context.Context, workspaceID string, userID string, appID string) (int64, error) {
+	result, err := q.db.Exec(ctx, endUnknownWorkNow, workspaceID, userID, appID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const endedWorkSessions = `-- name: EndedWorkSessions :many
+SELECT s.id FROM work_sessions s
+WHERE s.workspace_id = $1 AND (cardinality($2::text[]) = 0 OR s.id = ANY ($2::text[]))
+  AND s.last_active_at < least(clock_timestamp(), $3::timestamptz) - make_interval(secs => $4::integer)
+  AND least(s.closed_at, s.expires_at, s.last_active_at + make_interval(secs => $5::integer))
+      < least(clock_timestamp(), $3::timestamptz) - make_interval(secs => $4::integer)
+  AND NOT EXISTS (SELECT 1 FROM work_sessions p WHERE p.workspace_id = s.workspace_id AND p.continued_by = s.id)
+  AND NOT EXISTS (SELECT 1 FROM subscriptions q WHERE q.workspace_id = s.workspace_id AND q.reader_session_id = s.id)
+  AND NOT EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = s.workspace_id AND f.wsid = s.id
+    AND coalesce(least(f.revoked_at, f.not_after), 'infinity') >= least(clock_timestamp(), $3::timestamptz) - make_interval(secs => $4::integer))
+ORDER BY s.last_active_at, s.id LIMIT $6
+`
+
+type EndedWorkSessionsParams struct {
+	WorkspaceID string
+	Among       []string
+	Now         time.Time
+	KeepS       int32
+	IdleS       int32
+	Lim         int32
+}
+
+// Sessions that ended @keep_s ago or earlier (closed, past their age, or idle for @idle_s), and that nothing needs: no session went
+// on in one, no queue reads under it, and every token made for it is dead just as long. among narrows to these (none: all).
+func (q *Queries) EndedWorkSessions(ctx context.Context, arg EndedWorkSessionsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, endedWorkSessions,
+		arg.WorkspaceID,
+		arg.Among,
+		arg.Now,
+		arg.KeepS,
+		arg.IdleS,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const ensureManagedApp = `-- name: EnsureManagedApp :exec
@@ -63,52 +221,270 @@ func (q *Queries) EnsureManagedClient(ctx context.Context, arg EnsureManagedClie
 	return err
 }
 
-const ensureManagedWork = `-- name: EnsureManagedWork :exec
-INSERT INTO managed_work (workspace_id, user_id, app_id, kind)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT DO NOTHING
+const forgetCleanWork = `-- name: ForgetCleanWork :execrows
+DELETE FROM managed_work m WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.app_id = $3 AND m.work_key IN (
+  SELECT w.work_key FROM managed_work w WHERE w.workspace_id = $1 AND w.user_id = $2 AND w.app_id = $3
+    AND w.own_session IS NULL AND w.agents_session IS NULL AND octet_length(w.work_key) = 32
+    AND w.own_taint = 'none' AND w.agents_taint = 'none'
+  ORDER BY w.last_used_at DESC, w.work_key OFFSET $4::integer LIMIT $5)
 `
 
-func (q *Queries) EnsureManagedWork(ctx context.Context, workspaceID string, userID string, appID string, kind string) error {
-	_, err := q.db.Exec(ctx, ensureManagedWork,
-		workspaceID,
-		userID,
-		appID,
-		kind,
+type ForgetCleanWorkParams struct {
+	WorkspaceID string
+	UserID      string
+	AppID       string
+	Most        int32
+	Lim         int32
+}
+
+// Of the keys without taint the newest @most stay.
+func (q *Queries) ForgetCleanWork(ctx context.Context, arg ForgetCleanWorkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetCleanWork,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AppID,
+		arg.Most,
+		arg.Lim,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const forgetEndedWork = `-- name: ForgetEndedWork :execrows
+DELETE FROM managed_work m WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.app_id = $3 AND m.work_key IN (
+  SELECT w.work_key FROM managed_work w WHERE w.workspace_id = $1 AND w.user_id = $2 AND w.app_id = $3
+    AND octet_length(w.work_key) = 32 AND NOT EXISTS (
+      SELECT 1 FROM work_sessions s WHERE s.workspace_id = w.workspace_id AND s.id IN (w.own_session, w.agents_session)
+        AND least(s.closed_at, s.expires_at, s.last_active_at + make_interval(secs => $4::integer))
+            >= least(clock_timestamp(), $5::timestamptz) - make_interval(secs => $6::integer))
+  LIMIT $7)
+`
+
+type ForgetEndedWorkParams struct {
+	WorkspaceID string
+	UserID      string
+	AppID       string
+	IdleS       int32
+	Now         time.Time
+	MarginS     int32
+	Lim         int32
+}
+
+// A user's keys whose sessions have ended @margin_s ago or earlier. The time is for calls that began in them: they still read, and
+// what they read would be lost with the key.
+func (q *Queries) ForgetEndedWork(ctx context.Context, arg ForgetEndedWorkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetEndedWork,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AppID,
+		arg.IdleS,
+		arg.Now,
+		arg.MarginS,
+		arg.Lim,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const forgetOldWork = `-- name: ForgetOldWork :execrows
+DELETE FROM managed_work m WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.app_id = $3 AND m.work_key IN (
+  SELECT w.work_key FROM managed_work w WHERE w.workspace_id = $1 AND w.user_id = $2 AND w.app_id = $3
+    AND w.own_session IS NULL AND w.agents_session IS NULL AND octet_length(w.work_key) = 32
+    AND w.last_used_at < least(clock_timestamp(), $4::timestamptz) - make_interval(secs => $5::integer)
+  ORDER BY w.last_used_at LIMIT $6)
+`
+
+type ForgetOldWorkParams struct {
+	WorkspaceID string
+	UserID      string
+	AppID       string
+	Now         time.Time
+	KeepS       int32
+	Lim         int32
+}
+
+func (q *Queries) ForgetOldWork(ctx context.Context, arg ForgetOldWorkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetOldWork,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AppID,
+		arg.Now,
+		arg.KeepS,
+		arg.Lim,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const forgetTaintedWork = `-- name: ForgetTaintedWork :one
+WITH gone AS (
+  DELETE FROM managed_work m WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.app_id = $3 AND m.work_key IN (
+    SELECT w.work_key FROM managed_work w WHERE w.workspace_id = $1 AND w.user_id = $2 AND w.app_id = $3
+      AND w.own_session IS NULL AND w.agents_session IS NULL AND octet_length(w.work_key) = 32
+      AND NOT (w.own_taint = 'none' AND w.agents_taint = 'none')
+    ORDER BY w.last_used_at, w.work_key OFFSET $4::integer LIMIT $5)
+  RETURNING m.last_used_at)
+SELECT count(*)::bigint AS n, coalesce(max(last_used_at), 'epoch')::timestamptz AS last_used_at FROM gone
+`
+
+type ForgetTaintedWorkParams struct {
+	WorkspaceID string
+	UserID      string
+	AppID       string
+	Most        int32
+	Lim         int32
+}
+
+type ForgetTaintedWorkRow struct {
+	N          int64
+	LastUsedAt time.Time
+}
+
+// Of the keys with taint the oldest @most stay, so that those who add more push out none. Returns how many went and the last use of one.
+func (q *Queries) ForgetTaintedWork(ctx context.Context, arg ForgetTaintedWorkParams) (ForgetTaintedWorkRow, error) {
+	row := q.db.QueryRow(ctx, forgetTaintedWork,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AppID,
+		arg.Most,
+		arg.Lim,
+	)
+	var i ForgetTaintedWorkRow
+	err := row.Scan(&i.N, &i.LastUsedAt)
+	return i, err
+}
+
+const keepAgentsSessionState = `-- name: KeepAgentsSessionState :exec
+UPDATE managed_work m SET agents_session = NULL, agents_taint = kelso_taint_max(m.agents_taint, s.taint), agents_conf = kelso_conf_max(m.agents_conf, s.conf_max),
+  last_used_at = greatest(m.last_used_at, s.last_active_at)
+FROM work_sessions s
+WHERE m.workspace_id = $1 AND m.agents_session = ANY ($2::text[]) AND s.workspace_id = m.workspace_id AND s.id = m.agents_session
+`
+
+func (q *Queries) KeepAgentsSessionState(ctx context.Context, workspaceID string, sessions []string) error {
+	_, err := q.db.Exec(ctx, keepAgentsSessionState, workspaceID, sessions)
+	return err
+}
+
+const keepOwnSessionState = `-- name: KeepOwnSessionState :exec
+UPDATE managed_work m SET own_session = NULL, own_taint = kelso_taint_max(m.own_taint, s.taint), own_conf = kelso_conf_max(m.own_conf, s.conf_max),
+  last_used_at = greatest(m.last_used_at, s.last_active_at)
+FROM work_sessions s
+WHERE m.workspace_id = $1 AND m.own_session = ANY ($2::text[]) AND s.workspace_id = m.workspace_id AND s.id = m.own_session
+`
+
+// What an own session had read stays with its work once its row goes.
+func (q *Queries) KeepOwnSessionState(ctx context.Context, workspaceID string, sessions []string) error {
+	_, err := q.db.Exec(ctx, keepOwnSessionState, workspaceID, sessions)
+	return err
+}
+
+const leaveSessions = `-- name: LeaveSessions :exec
+UPDATE token_families SET wsid = NULL WHERE workspace_id = $1 AND wsid = ANY ($2::text[])
+`
+
+// Dead tokens no longer name the session.
+func (q *Queries) LeaveSessions(ctx context.Context, workspaceID string, sessions []string) error {
+	_, err := q.db.Exec(ctx, leaveSessions, workspaceID, sessions)
 	return err
 }
 
 const lockManagedWork = `-- name: LockManagedWork :one
-SELECT workspace_id, user_id, app_id, kind, session_id FROM managed_work WHERE workspace_id = $1 AND user_id = $2 AND app_id = $3 AND kind = $4
-FOR UPDATE
+INSERT INTO managed_work (workspace_id, user_id, app_id, work_key, own_taint, agents_taint, last_used_at)
+VALUES ($1, $2, $3, $4, $5, $5, greatest(clock_timestamp(), $6::timestamptz))
+ON CONFLICT (workspace_id, user_id, app_id, work_key) DO UPDATE
+  SET last_used_at = greatest(managed_work.last_used_at, clock_timestamp(), $6::timestamptz)
+RETURNING workspace_id, user_id, app_id, work_key, own_session, agents_session, own_taint, agents_taint, own_conf, agents_conf, agents_begun, created_at, last_used_at
 `
 
-func (q *Queries) LockManagedWork(ctx context.Context, workspaceID string, userID string, appID string, kind string) (ManagedWork, error) {
+type LockManagedWorkParams struct {
+	WorkspaceID string
+	UserID      string
+	AppID       string
+	WorkKey     []byte
+	Begins      string
+	Now         time.Time
+}
+
+// Makes a piece of work, which then begins with the taint begins, or locks the one that is there, whose taint stays. The later
+// of two clocks counts as its last use: one that is slow makes no key look old.
+func (q *Queries) LockManagedWork(ctx context.Context, arg LockManagedWorkParams) (ManagedWork, error) {
 	row := q.db.QueryRow(ctx, lockManagedWork,
-		workspaceID,
-		userID,
-		appID,
-		kind,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AppID,
+		arg.WorkKey,
+		arg.Begins,
+		arg.Now,
 	)
 	var i ManagedWork
 	err := row.Scan(
 		&i.WorkspaceID,
 		&i.UserID,
 		&i.AppID,
-		&i.Kind,
-		&i.SessionID,
+		&i.WorkKey,
+		&i.OwnSession,
+		&i.AgentsSession,
+		&i.OwnTaint,
+		&i.AgentsTaint,
+		&i.OwnConf,
+		&i.AgentsConf,
+		&i.AgentsBegun,
+		&i.CreatedAt,
+		&i.LastUsedAt,
 	)
 	return i, err
 }
 
+const lockManagedWorkUser = `-- name: LockManagedWorkUser :one
+
+INSERT INTO managed_work_users (workspace_id, user_id, app_id) VALUES ($1, $2, $3)
+ON CONFLICT (workspace_id, user_id, app_id) DO UPDATE SET unknown_until = managed_work_users.unknown_until
+RETURNING workspace_id, user_id, app_id, unknown_until
+`
+
+// Work keys (37 Which work session a token has). Locks are taken in this order everywhere: the user's row
+// (managed_work_users), the work without a key, the work of a key, the shared own session, the other sessions.
+// Makes the user's row, or locks it.
+func (q *Queries) LockManagedWorkUser(ctx context.Context, workspaceID string, userID string, appID string) (ManagedWorkUser, error) {
+	row := q.db.QueryRow(ctx, lockManagedWorkUser, workspaceID, userID, appID)
+	var i ManagedWorkUser
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.UserID,
+		&i.AppID,
+		&i.UnknownUntil,
+	)
+	return i, err
+}
+
+const lockSessions = `-- name: LockSessions :exec
+SELECT 1 FROM work_sessions WHERE workspace_id = $1 AND id = ANY ($2::text[]) ORDER BY id FOR UPDATE
+`
+
+func (q *Queries) LockSessions(ctx context.Context, workspaceID string, sessions []string) error {
+	_, err := q.db.Exec(ctx, lockSessions, workspaceID, sessions)
+	return err
+}
+
+const lockWorkOfSessions = `-- name: LockWorkOfSessions :exec
+SELECT 1 FROM managed_work WHERE workspace_id = $1 AND (own_session = ANY ($2::text[]) OR agents_session = ANY ($2::text[]))
+ORDER BY user_id, app_id, work_key FOR UPDATE
+`
+
+func (q *Queries) LockWorkOfSessions(ctx context.Context, workspaceID string, sessions []string) error {
+	_, err := q.db.Exec(ctx, lockWorkOfSessions, workspaceID, sessions)
+	return err
+}
+
 const mergeManagedSessionState = `-- name: MergeManagedSessionState :one
-UPDATE work_sessions SET
-  taint = CASE WHEN taint = 'high' OR $1::text = 'high' THEN 'high'
-               WHEN taint = 'base' OR $1::text = 'base' THEN 'base' ELSE 'none' END,
-  conf_max = CASE WHEN array_position(ARRAY['public','org','private','restricted'], conf_max) >=
-                      array_position(ARRAY['public','org','private','restricted'], $2::text)
-                  THEN conf_max ELSE $2::text END
+UPDATE work_sessions SET taint = kelso_taint_max(taint, $1), conf_max = kelso_conf_max(conf_max, $2)
 WHERE workspace_id = $3 AND id = $4
 RETURNING workspace_id, id, root_principal_id, creator_family_id, parent_session_id, taint, conf_max, created_at, last_active_at, expires_at, closed_at, creator_principal_id, continued_by
 `
@@ -139,39 +515,178 @@ func (q *Queries) MergeManagedSessionState(ctx context.Context, taint string, co
 	return i, err
 }
 
-const setManagedFamilyKey = `-- name: SetManagedFamilyKey :execrows
-UPDATE token_families SET managed_kid = $1::text
-WHERE workspace_id = $2 AND id = $3 AND parent_family_id IS NULL
+const raiseSharedWork = `-- name: RaiseSharedWork :many
+INSERT INTO managed_work (workspace_id, user_id, app_id, work_key, own_taint)
+SELECT k.workspace_id, k.user_id, k.app_id, ''::bytea, $1 FROM managed_work k
+WHERE k.workspace_id = $2 AND k.own_session = $3::text AND octet_length(k.work_key) = 32
+ON CONFLICT (workspace_id, user_id, app_id, work_key) DO UPDATE SET own_taint = kelso_taint_max(managed_work.own_taint, EXCLUDED.own_taint)
+RETURNING own_session
 `
 
-func (q *Queries) SetManagedFamilyKey(ctx context.Context, kid string, workspaceID string, iD string) (int64, error) {
-	result, err := q.db.Exec(ctx, setManagedFamilyKey, kid, workspaceID, iD)
+// The user's own token read under the session of a key after its app became automated: the session that such an app's own tokens
+// share takes the taint too. Returns that session, NULL when there is none yet; no row for every other session.
+func (q *Queries) RaiseSharedWork(ctx context.Context, taint string, workspaceID string, sessionID string) ([]*string, error) {
+	rows, err := q.db.Query(ctx, raiseSharedWork, taint, workspaceID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*string{}
+	for rows.Next() {
+		var own_session *string
+		if err := rows.Scan(&own_session); err != nil {
+			return nil, err
+		}
+		items = append(items, own_session)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setManagedAgentsSession = `-- name: SetManagedAgentsSession :exec
+UPDATE managed_work SET agents_session = $1::text, agents_begun = true
+WHERE workspace_id = $2 AND user_id = $3 AND app_id = $4 AND work_key = $5
+`
+
+type SetManagedAgentsSessionParams struct {
+	SessionID   string
+	WorkspaceID string
+	UserID      string
+	AppID       string
+	WorkKey     []byte
+}
+
+// An agent's token is derived in it, so the work is continued from now on.
+func (q *Queries) SetManagedAgentsSession(ctx context.Context, arg SetManagedAgentsSessionParams) error {
+	_, err := q.db.Exec(ctx, setManagedAgentsSession,
+		arg.SessionID,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AppID,
+		arg.WorkKey,
+	)
+	return err
+}
+
+const setManagedFamily = `-- name: SetManagedFamily :execrows
+UPDATE token_families SET managed_kid = $1::text, managed_work = $2
+WHERE workspace_id = $3 AND id = $4 AND parent_family_id IS NULL
+`
+
+// The act key the assertion was signed with, and the piece of work it named (NULL without a key).
+func (q *Queries) SetManagedFamily(ctx context.Context, kid string, work []byte, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, setManagedFamily,
+		kid,
+		work,
+		workspaceID,
+		iD,
+	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
-const setManagedWorkSession = `-- name: SetManagedWorkSession :exec
-UPDATE managed_work SET session_id = $1::text
-WHERE workspace_id = $2 AND user_id = $3 AND app_id = $4 AND kind = $5
+const setManagedOwnSession = `-- name: SetManagedOwnSession :exec
+UPDATE managed_work SET own_session = $1::text
+WHERE workspace_id = $2 AND user_id = $3 AND app_id = $4 AND work_key = $5
 `
 
-type SetManagedWorkSessionParams struct {
+type SetManagedOwnSessionParams struct {
 	SessionID   string
 	WorkspaceID string
 	UserID      string
 	AppID       string
-	Kind        string
+	WorkKey     []byte
 }
 
-func (q *Queries) SetManagedWorkSession(ctx context.Context, arg SetManagedWorkSessionParams) error {
-	_, err := q.db.Exec(ctx, setManagedWorkSession,
+func (q *Queries) SetManagedOwnSession(ctx context.Context, arg SetManagedOwnSessionParams) error {
+	_, err := q.db.Exec(ctx, setManagedOwnSession,
 		arg.SessionID,
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.AppID,
-		arg.Kind,
+		arg.WorkKey,
 	)
 	return err
+}
+
+const unknownWorkIsTainted = `-- name: UnknownWorkIsTainted :exec
+UPDATE managed_work_users SET unknown_until = greatest(unknown_until, $1::timestamptz)
+WHERE workspace_id = $2 AND user_id = $3 AND app_id = $4
+`
+
+// A key that kelso doesn't know may be one of those just forgotten: it begins at high until they would have been forgotten anyway.
+func (q *Queries) UnknownWorkIsTainted(ctx context.Context, until time.Time, workspaceID string, userID string, appID string) error {
+	_, err := q.db.Exec(ctx, unknownWorkIsTainted,
+		until,
+		workspaceID,
+		userID,
+		appID,
+	)
+	return err
+}
+
+const workUsersToSweep = `-- name: WorkUsersToSweep :many
+SELECT p.user_id, p.app_id FROM managed_work_users p
+WHERE p.workspace_id = $1 AND (p.user_id, p.app_id) > ($2::text, $3::text) AND (
+  p.unknown_until < least(clock_timestamp(), $4::timestamptz)
+  OR EXISTS (SELECT 1 FROM managed_work w WHERE w.workspace_id = p.workspace_id AND w.user_id = p.user_id AND w.app_id = p.app_id
+    AND w.own_session IS NULL AND w.agents_session IS NULL AND octet_length(w.work_key) = 32
+    AND w.last_used_at < least(clock_timestamp(), $4::timestamptz) - make_interval(secs => $5::integer))
+  OR EXISTS (SELECT 1 FROM managed_work w WHERE w.workspace_id = p.workspace_id AND w.user_id = p.user_id AND w.app_id = p.app_id
+    AND w.own_session IS NULL AND w.agents_session IS NULL AND octet_length(w.work_key) = 32
+    AND w.own_taint = 'none' AND w.agents_taint = 'none' OFFSET $6::integer)
+  OR EXISTS (SELECT 1 FROM managed_work w WHERE w.workspace_id = p.workspace_id AND w.user_id = p.user_id AND w.app_id = p.app_id
+    AND w.own_session IS NULL AND w.agents_session IS NULL AND octet_length(w.work_key) = 32
+    AND NOT (w.own_taint = 'none' AND w.agents_taint = 'none') OFFSET $7::integer))
+ORDER BY p.user_id, p.app_id LIMIT $8
+`
+
+type WorkUsersToSweepParams struct {
+	WorkspaceID string
+	AfterUser   string
+	AfterApp    string
+	Now         time.Time
+	KeepS       int32
+	Clean       int32
+	Tainted     int32
+	Lim         int32
+}
+
+type WorkUsersToSweepRow struct {
+	UserID string
+	AppID  string
+}
+
+// The users some of whose keys may have to be forgotten, by user and app. The limits are looked at with one key more than they allow.
+func (q *Queries) WorkUsersToSweep(ctx context.Context, arg WorkUsersToSweepParams) ([]WorkUsersToSweepRow, error) {
+	rows, err := q.db.Query(ctx, workUsersToSweep,
+		arg.WorkspaceID,
+		arg.AfterUser,
+		arg.AfterApp,
+		arg.Now,
+		arg.KeepS,
+		arg.Clean,
+		arg.Tainted,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkUsersToSweepRow{}
+	for rows.Next() {
+		var i WorkUsersToSweepRow
+		if err := rows.Scan(&i.UserID, &i.AppID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

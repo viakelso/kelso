@@ -65,6 +65,7 @@ var notDue = map[string]string{
 	"managed_workspaces.restorable_until":       "identity side; only shown so far; whoever lets a deletion end adds its job",
 	"managed_workspaces.job_waits_since":        "identity side; the time a wait began, no time to come",
 	"managed_workspaces.next_settle":            "identity side; the job managed workspaces asks for it",
+	"managed_work_users.unknown_until":          "an unknown work key begins at the taint high while it is set; the hourly round clears it once over",
 	"managing_app_jtis.expires_at":              "a used signature's id; its own exp refuses it later; pruned with the next one",
 	"notify_settings.ends_sent_at":              "a day later the next message about ends may go; the dispatch says so, and runs each hour",
 	"notify_settings.ends_retry_at":             "as ends_sent_at",

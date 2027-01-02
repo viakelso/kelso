@@ -745,7 +745,7 @@ type ChildSessions interface {
 
 // ChildRequest is a child session request.
 type ChildRequest struct {
-	// Existing and Floor are selected by the gateway for unkeyed managed work, never by a token request.
+	// Existing and Floor are selected by the gateway for the work of a managed workspace, never by a token request.
 	Existing  SessionID
 	Floor     Taint
 	Parent    SessionID
