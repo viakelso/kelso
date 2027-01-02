@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -131,7 +130,7 @@ func TestSampleProductMain(t *testing.T) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // pnpm starts a shell, and that the product
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
-	var out bytes.Buffer
+	var out stack.SyncBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -155,10 +154,43 @@ func TestSampleProductMain(t *testing.T) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	order := func(body string) {
+		t.Helper()
+		res, err := http.Post(s.Info.Control, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode >= 300 {
+			t.Fatalf("%s: %s", body, res.Status)
+		}
+	}
+	says := func(want string) {
+		t.Helper()
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the product's log doesn't say %q", want)
+		}
+	}
+	order(`{"do":"hold"}`)
+	me.post(product+"/sign-in", product, nil, http.StatusServiceUnavailable, "isn't ready yet")
+	says("waits for its store in the pool")
+	order(`{"do":"release"}`)
 	me.post(product+"/sign-in", "https://elsewhere.test", nil, http.StatusForbidden, "didn't come from")
 	me.post(product+"/connect", product, nil, http.StatusForbidden, "Sign in first")
 	me.post(product+"/sign-in", product, nil, http.StatusOK, "Connect GitHub")
+	order(`{"do":"answer","answer":{"operation":"createConnectSession","code":"ceiling_denied","detail":"github"}}`)
+	me.post(product+"/connect", product, nil, http.StatusOK, "can't be connected at the moment")
+	says("ceiling_denied (github)")
+	says("oauth-app list")
+
+	// The person declines: kelso gives no code, and the address is taken away all the same.
 	page := me.post(product+"/connect", product, nil, http.StatusOK, "Connect GitHub")
+	order(`{"do":"sign_in","sign_in":{"result":"declined"}}`)
+	if at := me.post(page.String(), s.Info.Gateway, url.Values{"do": {"start"}}, http.StatusOK, "Not connected: failed"); at.Path != "/" || at.RawQuery != "" {
+		t.Errorf("after declining the browser is at %s", at)
+	}
+
+	page = me.post(product+"/connect", product, nil, http.StatusOK, "Connect GitHub")
 	service := me.post(page.String(), s.Info.Gateway, url.Values{"do": {"start"}}, http.StatusOK, "Fake service")
 	me.stopAt = "/connected"
 	back := me.post(service.String(), s.Info.Gateway, url.Values{"do": {"ok"}, "account": {"583231"}, "label": {"octocat"}}, http.StatusSeeOther, "")
@@ -166,11 +198,47 @@ func TestSampleProductMain(t *testing.T) {
 	if code = back.Query().Get("code"); code == "" {
 		t.Fatal("no code in the return address")
 	}
-	stranger.get(back.String(), http.StatusForbidden, "Sign in first")
+	get := func(v *visitor, says string) {
+		t.Helper()
+		if at := v.get(back.String(), http.StatusOK, says); at.Path != "/" || at.RawQuery != "" {
+			t.Errorf("after coming back the browser is at %s", at)
+		}
+	}
+	get(stranger, "Sign in as person-1")
 	stranger.post(product+"/sign-in", product, nil, http.StatusOK, "")
-	stranger.get(back.String(), http.StatusInternalServerError, "didn't begin the session")
-	me.get(back.String(), http.StatusOK, "Connected: octocat")
+	get(stranger, "That didn't work")
+	says("didn't begin the session")
+	order(`{"do":"answer","answer":{"operation":"completeConnectSession","lost":true}}`)
+	get(me, "That didn't work")
+	get(me, "Connected: octocat") // the same address again repeats what was lost
+
+	// A new sign-in ends the old cookie.
+	at, _ := url.Parse(product)
+	old := me.hc.Jar.Cookies(at)
+	me.post(product+"/sign-in", product, nil, http.StatusOK, "Connected: octocat")
+	stranger.hc.Jar.SetCookies(at, []*http.Cookie{{Name: old[0].Name, Value: old[0].Value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}})
+	stranger.get(product, http.StatusOK, "Sign in as person-1")
+
+	order(`{"do":"answer","answer":{"operation":"callOp","lost":true}}`)
+	me.post(product+"/call", product, url.Values{"owner": {"octocat"}, "name": {"hello"}, "number": {"7"}}, http.StatusOK, "No answer came.")
+	me.post(product+"/outcome", product, nil, http.StatusOK, `"done"`)
 	me.post(product+"/call", product, url.Values{"owner": {"octocat"}, "name": {"hello"}, "number": {"7"}}, http.StatusOK, "An issue of the fake")
+}
+
+// An info.json that can't be read holds private keys all the same, and a parser's error quotes what it read.
+func TestSampleProductKeepsABrokenKeyToItself(t *testing.T) {
+	for _, text := range []string{`{"manage_key": KELSOCANARY-key}`, `{"gateway": "https://localhost", "return_url": "https://localhost/c", "manage_key": {"kty": "EC", "crv": "P-256", "d": "KELSOCANARY-key"}}`} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "info.json"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "pnpm", "sample-product", dir) //nolint:gosec // a fixed program, and a folder of the test
+		cmd.Dir = filepath.Join("..", "..", "..", "web", "packages", "sdk-ts")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "can't be used") || strings.Contains(string(out), "KELSOCANARY") {
+			t.Errorf("%v\n%s", err, out)
+		}
+	}
 }
 
 // visitor is a browser at the product and the gateway.
@@ -208,9 +276,9 @@ func (v *visitor) try(ctx context.Context, address string) error {
 	return res.Body.Close()
 }
 
-func (v *visitor) get(address string, status int, says string) {
+func (v *visitor) get(address string, status int, says string) *url.URL {
 	v.t.Helper()
-	v.do(http.MethodGet, address, "", nil, status, says)
+	return v.do(http.MethodGet, address, "", nil, status, says)
 }
 
 // post sends a form of a page at origin, and returns where the browser is then, or would go next.
