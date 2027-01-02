@@ -50,6 +50,12 @@ export function fenceFields(templates: readonly string[]): string[] {
   return [...out].sort();
 }
 
+/** advanced reports whether a field can be left alone and doesn't decide where the credential goes: the form folds it
+ * away, and its default applies, or nothing. */
+export function advanced(f: ConfigField, templates: readonly string[]): boolean {
+  return !needed(f) && !fenceFields(templates).includes(f.name);
+}
+
 /** statement reports whether a field can only be stated or left out (its one value is "yes"): a checkbox, not a text. */
 export function statement(f: ConfigField): boolean {
   return !!f.optional && f.pattern === "yes";

@@ -6,6 +6,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A new connection asks less: you choose the service yourself, the label is suggested, and what has a default is folded under
+  "Advanced settings". Where a service takes a token, its page starts with that; an OAuth app of your own is the other way,
+  folded below.
+
 - Signing in again to a browser profile no longer clears its other sign-ins unasked. Once a browser has run on the profile,
   the page asks whether to start empty or to keep what is there, says what each does, and waits for the answer. So does
   `kelso browser profiles sign-in`, which takes `--start-empty` or `--keep-sign-ins` and needs one of them in scripts.

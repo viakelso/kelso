@@ -621,7 +621,7 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       const enrolURL = (await installer.waitFor(copied("Open:")))[1]!;
       expect(enrolURL).toBe(`${origin}/enrol`);
       const enrolCode = (await installer.waitFor(copiedAfter(/Enrol code \(single use[^)]*\):/)))[1]!;
-      // The code is printed before the gateway starts: open the page once the gateway answers.
+      // The code is printed once the gateway answers the installer; the browser may still have to wait for it.
       await gatewayAnswers();
       ({ browser, page, errors } = await openAdmin());
       await page.goto(enrolURL);
@@ -713,7 +713,6 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       await expect.poll(async () => (await asRootResult("kelso-broker connection list")).out, { timeout: 60_000 }).toContain(con);
       // GitHub has an OAuth app wizard, so the page leads with the sign-in and folds the token form, with its host
       // command, under a disclosure.
-      await page.getByText("Or paste a token instead").click();
       const credential = await shownCommand(page, /^kelso-broker credential set (?!.*--slot app)/);
       expect(credential).toBe(`kelso-broker credential set --connection ${con} --slot default`);
       // The broker checks the account with the token at the (fake) service before it stores it.
