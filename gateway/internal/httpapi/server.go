@@ -142,9 +142,11 @@ type Config struct {
 	Content      ContentReleases // content release (content.go)
 	CLIDownloads *downloads.Set  // optional: the CLI builds served under /downloads/cli/
 	// Compose says that the host's commands are only in containers. PrivateCA reports whether the certificate served
-	// here is one that no public authority vouches for; optional. Web sessions learn both (Me.install).
+	// here is one that no public authority vouches for; optional. CLI is where the host has the kelso CLI, for the pages'
+	// commands, or empty. Web sessions learn all three (Me.install).
 	Compose   bool
 	PrivateCA func() bool
+	CLI       string
 
 	// Ready reports readiness checks by name (database, keys, audit); a non-nil error fails that check. Only the names
 	// and ok/failing reach the response. Optional.
