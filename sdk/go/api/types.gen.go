@@ -4646,6 +4646,24 @@ func (e TeamUserPatchStatus) Valid() bool {
 	}
 }
 
+// Defines values for TokenResponseKelsoWorkState.
+const (
+	WorkContinued TokenResponseKelsoWorkState = "continued"
+	WorkNew       TokenResponseKelsoWorkState = "new"
+)
+
+// Valid indicates whether the value is a known member of the TokenResponseKelsoWorkState enum.
+func (e TokenResponseKelsoWorkState) Valid() bool {
+	switch e {
+	case WorkContinued:
+		return true
+	case WorkNew:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TokenResponseTokenType.
 const (
 	Bearer TokenResponseTokenType = "Bearer"
@@ -11156,7 +11174,10 @@ type TokenForm struct {
 	KelsoSessionTaint *Taint  `json:"kelso_session_taint,omitempty"`
 
 	// KelsoTaintFrom With kelso_session=child: space-separated evt_ and itm_ references and fh_ file handles (at most 100) the agent is handed. Each must have been delivered to or read by the same chain within 7 days (taint_source_unknown); a handle counts once its file was fetched, also after it expired.
-	KelsoTaintFrom   *string `json:"kelso_taint_from,omitempty"`
+	KelsoTaintFrom *string `json:"kelso_taint_from,omitempty"`
+
+	// KelsoWork Only with the jwt-bearer grant's user assertion: the managing app's own key for a piece of work, such as a conversation's id. What agents read under one key doesn't taint the agents of another; the same user and key go on where they were, also after the work session ended. kelso keeps a hash of it. Malformed, or with another grant, it is invalid_input.
+	KelsoWork        *string `json:"kelso_work,omitempty"`
 	RedirectUri      *string `json:"redirect_uri,omitempty"`
 	RefreshToken     *string `json:"refresh_token,omitempty"`
 	Resource         *string `json:"resource,omitempty"`
@@ -11174,13 +11195,19 @@ type TokenResponse struct {
 	ExpiresIn              int   `json:"expires_in"`
 
 	// History Only to a managing app: the history the answer was read from.
-	History         *HistoryId             `json:"history,omitempty"`
-	IssuedTokenType *string                `json:"issued_token_type,omitempty"`
-	KelsoSession    *string                `json:"kelso_session,omitempty"`
-	RefreshToken    *string                `json:"refresh_token,omitempty"`
-	Scope           *string                `json:"scope,omitempty"`
-	TokenType       TokenResponseTokenType `json:"token_type"`
+	History         *HistoryId `json:"history,omitempty"`
+	IssuedTokenType *string    `json:"issued_token_type,omitempty"`
+	KelsoSession    *string    `json:"kelso_session,omitempty"`
+
+	// KelsoWorkState Only for a request with kelso_work. new: no agent's token has been derived under the key yet, or kelso has forgotten the key. An app that already had this conversation then names a starting taint for its agents.
+	KelsoWorkState *TokenResponseKelsoWorkState `json:"kelso_work_state,omitempty"`
+	RefreshToken   *string                      `json:"refresh_token,omitempty"`
+	Scope          *string                      `json:"scope,omitempty"`
+	TokenType      TokenResponseTokenType       `json:"token_type"`
 }
+
+// TokenResponseKelsoWorkState Only for a request with kelso_work. new: no agent's token has been derived under the key yet, or kelso has forgotten the key. An app that already had this conversation then names a starting taint for its agents.
+type TokenResponseKelsoWorkState string
 
 // TokenResponseTokenType defines model for TokenResponse.TokenType.
 type TokenResponseTokenType string

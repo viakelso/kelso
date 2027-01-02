@@ -509,6 +509,24 @@ func (e TeamUserPatchStatus) Valid() bool {
 	}
 }
 
+// Defines values for TokenResponseKelsoWorkState.
+const (
+	WorkContinued TokenResponseKelsoWorkState = "continued"
+	WorkNew       TokenResponseKelsoWorkState = "new"
+)
+
+// Valid indicates whether the value is a known member of the TokenResponseKelsoWorkState enum.
+func (e TokenResponseKelsoWorkState) Valid() bool {
+	switch e {
+	case WorkContinued:
+		return true
+	case WorkNew:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecideApprovalBatchJSONBodyVerdict.
 const (
 	DecideApprovalBatchJSONBodyVerdictAnswer  DecideApprovalBatchJSONBodyVerdict = "answer"
@@ -1054,13 +1072,19 @@ type TokenResponse struct {
 	ExpiresIn              int   `json:"expires_in"`
 
 	// History Only to a managing app: the history the answer was read from.
-	History         *HistoryId             `json:"history,omitempty"`
-	IssuedTokenType *string                `json:"issued_token_type,omitempty"`
-	KelsoSession    *string                `json:"kelso_session,omitempty"`
-	RefreshToken    *string                `json:"refresh_token,omitempty"`
-	Scope           *string                `json:"scope,omitempty"`
-	TokenType       TokenResponseTokenType `json:"token_type"`
+	History         *HistoryId `json:"history,omitempty"`
+	IssuedTokenType *string    `json:"issued_token_type,omitempty"`
+	KelsoSession    *string    `json:"kelso_session,omitempty"`
+
+	// KelsoWorkState Only for a request with kelso_work. new: no agent's token has been derived under the key yet, or kelso has forgotten the key. An app that already had this conversation then names a starting taint for its agents.
+	KelsoWorkState *TokenResponseKelsoWorkState `json:"kelso_work_state,omitempty"`
+	RefreshToken   *string                      `json:"refresh_token,omitempty"`
+	Scope          *string                      `json:"scope,omitempty"`
+	TokenType      TokenResponseTokenType       `json:"token_type"`
 }
+
+// TokenResponseKelsoWorkState Only for a request with kelso_work. new: no agent's token has been derived under the key yet, or kelso has forgotten the key. An app that already had this conversation then names a starting taint for its agents.
+type TokenResponseKelsoWorkState string
 
 // WorkspaceLimit defines model for WorkspaceLimit.
 type WorkspaceLimit struct {

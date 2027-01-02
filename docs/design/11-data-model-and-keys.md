@@ -25,7 +25,9 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `refresh_tokens` | family_id, secret_hash, rotated_from, used_at | — |
 | | `pats` | principal_id, secret_hash, constraints, expires_at | — |
 | | `agent_actor_jtis` | agent_id, jti_hash, expires_at: the actor tokens already used for an exchange, until they have expired | — |
-| | `work_sessions` | root principal, creator_family_id (the family that created it; joining checks lineage against it), taint, conf_max, expires_at, continued_by (the session it went on in) | — |
+| | `work_sessions` | root principal, creator_family_id (the family that created it; joining checks lineage against it), taint, conf_max, expires_at, continued_by (the session it went on in); in a managed workspace deleted 7 days after its end | — |
+| | `managed_work` | a user's [work](37-managed-workspaces.md#which-work-session-a-token-has) at a managing app: SHA-256 of the work key with the workspace, app and user, or nothing for the work without one; its own and its agents' session, and their taint and mark once the sessions' rows are gone; last use. Keys are forgotten after 90 days or over the limit | — |
+| | `managed_work_users` | user, managing app, until when a key that kelso doesn't know begins at the taint `high` | — |
 | Brokers | `broker_groups` | name, labels, auto_approve, required assurance | — |
 | | `brokers` | group_id, identity_pub, sealing_pub, status (pending/active/revoked), assurance, version, last_seen, runs (the number of its newest run) | — |
 | | `broker_runs` | broker_id, run_id (what the run named itself), run (its number), seen_at; the newest 100 per broker, and older ones while they are connected | — |

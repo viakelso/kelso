@@ -180,6 +180,7 @@ type TokenRequest struct {
 	KelsoSession        string // "new", a ws_ id to join, or empty to inherit
 	KelsoSessionTaint   string // "", "none", "base" or "high"
 	KelsoTaintFrom      string // with KelsoSession "child": space-separated evt_ and itm_ references and fh_ handles
+	KelsoWork           string // with Assertion: the managing app's key of a piece of work, never logged (37)
 
 	DPoP   string // the DPoP header, empty if none
 	Method string // "POST"
@@ -201,8 +202,18 @@ type TokenResult struct {
 	Session         SessionID
 	AccessEnds      time.Time // when the access ends if nothing more happens; zero for never
 	DPoPNonce       string
-	History         string // only to a managing app: the database's history the answer was read from (37)
+	History         string    // only to a managing app: the database's history the answer was read from (37)
+	WorkState       WorkState // only for a request with KelsoWork
 }
+
+// WorkState says whether kelso knows that an agent has worked under a work key (37 Which work session a token has).
+type WorkState string
+
+// The states of a work key.
+const (
+	WorkNew       WorkState = "new"
+	WorkContinued WorkState = "continued"
+)
 
 // AuthorizeRequest is the authorization request (GET /oauth2/authorize).
 type AuthorizeRequest struct {

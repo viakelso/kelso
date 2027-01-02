@@ -165,7 +165,7 @@ func (p *product) call(user string) bool {
 	t := x.token
 	for attempt := 0; attempt < 2 || (strings.HasPrefix(p.wrong, "never stops") && attempt < 5); attempt++ {
 		if t.status == 0 || (attempt > 0 && p.wrong != "old token") {
-			t = p.r.exchange(p.r.App, x.ws, x.sub, allScopes)
+			t = p.token(x)
 		}
 		x.token = answer{}
 		if p.note(t) {
@@ -204,7 +204,7 @@ func (p *product) call(user string) bool {
 		}
 		if p.wrong == "assertions without end" && a.text("code") == "unauthenticated" {
 			for range 5 {
-				p.r.exchange(p.r.App, x.ws, x.sub, allScopes)
+				p.token(x)
 			}
 		}
 		if strings.HasPrefix(p.wrong, "asks ") && (lost || a.text("code") == "unauthenticated") {
@@ -223,6 +223,18 @@ func (p *product) call(user string) bool {
 	return p.wrong == "says it ran"
 }
 
+// token asks for a person's token. All the product does for one person is one piece of work here, as in one chat.
+func (p *product) token(x *person) answer {
+	key := "chat-" + x.id
+	switch p.wrong {
+	case "names no work":
+		key = ""
+	case "names work badly":
+		key = "chat/" + x.id
+	}
+	return p.r.worked(x.ws, x.sub, allScopes, key)
+}
+
 // outcome asks what became of a call, once more when it is unauthenticated.
 func (p *product) outcome(x *person, key string) bool {
 	tries := 2
@@ -230,7 +242,7 @@ func (p *product) outcome(x *person, key string) bool {
 		tries = 5
 	}
 	for range tries {
-		t := p.r.exchange(p.r.App, x.ws, x.sub, allScopes)
+		t := p.token(x)
 		if t.status != http.StatusOK {
 			return false
 		}
@@ -387,7 +399,7 @@ func (p *product) connected(w http.ResponseWriter, q url.Values, v *visitor) {
 		x := p.people[user]
 		x.connections = append(x.connections, id)
 		if p.keepsToken() {
-			x.token = p.r.exchange(p.r.App, x.ws, x.sub, allScopes)
+			x.token = p.token(x)
 			p.r.api(x.token.text("access_token"), get, "/v1/connections", nil)
 		}
 	}

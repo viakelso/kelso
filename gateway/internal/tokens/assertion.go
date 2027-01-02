@@ -15,7 +15,7 @@ func (s *Service) grantAssertion(ctx context.Context, home core.WorkspaceID, req
 	fail := func(err error) (core.TokenResult, error) {
 		var ke *kelso.Error
 		if errors.As(err, &ke) && ke.Code == problem.InvalidInput {
-			return core.TokenResult{}, refusedOAuth("invalid_request", "The token parameter is not accepted here.", 400, ke)
+			return core.TokenResult{}, refusedParameter(ke)
 		}
 		return core.TokenResult{}, asOAuth(err)
 	}
@@ -42,6 +42,11 @@ func (s *Service) grantAssertion(ctx context.Context, home core.WorkspaceID, req
 	for _, p := range []struct{ name, value string }{{"scope", req.Scope}, {"kelso_session", req.KelsoSession}, {"kelso_session_taint", req.KelsoSessionTaint}, {"kelso_taint_from", req.KelsoTaintFrom}, {"kelso_constraints", req.KelsoConstraints}} {
 		if p.value != "" {
 			return fail(kelso.New(problem.InvalidInput, p.name))
+		}
+	}
+	if req.KelsoWork != "" {
+		if err := checkWorkKey(req.KelsoWork); err != nil {
+			return fail(err)
 		}
 	}
 	aud := req.Resource
@@ -115,6 +120,7 @@ func (s *Service) grantAssertion(ctx context.Context, home core.WorkspaceID, req
 		return fail(err)
 	}
 	var minted minted
+	var state core.WorkState
 	st = s.standing(ctx, a.Workspace)
 	err = s.st.WithWorkspace(ctx, a.Workspace, func(q *store.Queries) error {
 		if err := check(q, st); err != nil {
@@ -129,7 +135,18 @@ func (s *Service) grantAssertion(ctx context.Context, home core.WorkspaceID, req
 		if err := q.EnsureManagedClient(ctx, store.EnsureManagedClientParams{WorkspaceID: string(a.Workspace), AppID: string(c.App), Scopes: AllScopes, Automation: strPtr(string(st.Automation)), Floor: string(st.MintTaintFloor)}); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		session, err := s.managedSession(ctx, q, a.Workspace, core.PrincipalID(user.ID), c.App, "reader", "")
+		var key []byte
+		if req.KelsoWork != "" {
+			key = hashWorkKey(a.Workspace, c.App, core.PrincipalID(user.ID), req.KelsoWork)
+		}
+		work, err := s.lockWork(ctx, q, a.Workspace, core.PrincipalID(user.ID), c.App, key)
+		if err != nil {
+			return err
+		}
+		if state = ""; key != nil {
+			state = work.state()
+		}
+		session, err := s.ownSession(ctx, q, work, st.Automation)
 		if err != nil {
 			return err
 		}
@@ -147,7 +164,7 @@ func (s *Service) grantAssertion(ctx context.Context, home core.WorkspaceID, req
 		if err != nil {
 			return err
 		}
-		n, err := q.SetManagedFamilyKey(ctx, c.Kid, string(a.Workspace), minted.issue.family)
+		n, err := q.SetManagedFamily(ctx, c.Kid, key, string(a.Workspace), minted.issue.family)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
@@ -161,53 +178,6 @@ func (s *Service) grantAssertion(ctx context.Context, home core.WorkspaceID, req
 		return fail(st.Fault(err, true))
 	}
 	out, err := s.finish(ctx, minted, "")
-	out.History = st.History
+	out.History, out.WorkState = st.History, state
 	return out, err
-}
-
-// managedSession serialises a user's unkeyed work. Time or a close starts a new session with the old taint and mark;
-// only the new assertion may use it. The old session's tokens and waiting approvals stay ended.
-func (s *Service) managedSession(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user core.PrincipalID, app core.AppID, kind, parent string) (store.WorkSession, error) {
-	fail := func(err error) (store.WorkSession, error) {
-		return store.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
-	}
-	if err := q.EnsureManagedWork(ctx, string(wsp), string(user), string(app), kind); err != nil {
-		return fail(err)
-	}
-	work, err := q.LockManagedWork(ctx, string(wsp), string(user), string(app), kind)
-	if err != nil {
-		return fail(err)
-	}
-	var old store.WorkSession
-	if work.SessionID != nil {
-		old, err = q.LockWorkSession(ctx, string(wsp), *work.SessionID)
-		if err != nil {
-			return fail(err)
-		}
-		if s.sessionUsable(old, user) && s.lasts(old, s.cfg.AccessTTL) {
-			return old, nil
-		}
-	}
-	taint, mark := "none", "public"
-	if old.ID != "" {
-		taint, mark = old.Taint, old.ConfMax
-	}
-	now := s.now()
-	ws, err := q.InsertWorkSession(ctx, store.InsertWorkSessionParams{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixSession), RootPrincipalID: string(user), CreatorPrincipalID: strPtr(string(user)), ParentSessionID: strPtr(parent), Taint: taint, ConfMax: mark, CreatedAt: now, ExpiresAt: now.Add(s.cfg.SessionMax)})
-	if err != nil {
-		return fail(err)
-	}
-	if old.ID != "" {
-		n, err := q.ContinueManagedWorkSession(ctx, ws.ID, string(wsp), old.ID)
-		if err != nil {
-			return fail(err)
-		}
-		if n != 1 {
-			return store.WorkSession{}, kelso.New(problem.Internal, "")
-		}
-	}
-	if err := q.SetManagedWorkSession(ctx, store.SetManagedWorkSessionParams{SessionID: ws.ID, WorkspaceID: string(wsp), UserID: string(user), AppID: string(app), Kind: kind}); err != nil {
-		return fail(err)
-	}
-	return ws, s.appendAudit(ctx, q, wsp, "session.created", map[string]any{"session": ws.ID, "continues": old.ID, "app": string(app), "user": string(user), "taint": taint, "conf_max": mark, "work": kind})
 }

@@ -867,7 +867,10 @@ content, then trade its token for a clean one and write. So:
 - **Starting tainted.** A family can be minted with `kelso_session_taint=base` or `high`. This is for agents that also
   browse the open web or read files outside kelso ([04](04-threat-model.md#out-of-scope)), whose context kelso can't
   see. The setting can also be a default per agent name or per device. In a managed workspace it is allowed with
-  `kelso_session=child` too ([37](37-managed-workspaces.md#what-the-product-must-do), not built).
+  `kelso_session=child` too ([37](37-managed-workspaces.md#what-the-product-must-do)).
+- **In a managed workspace** the session belongs to a [piece of work](37-managed-workspaces.md#which-work-session-a-token-has)
+  that the product names with `kelso_work`. It outlives the session with its taint and mark, and the session's row is
+  deleted 7 days after its end.
 - Taint never decreases within a session, a session that inherits starts at its parent's taint, and a session that
   goes on ([below](#an-apps-session-goes-on)) hands its taint to the next one.
 - Bearer/PAT clients without token exchange get one implicit session per PAT per day. That is coarse, so the docs

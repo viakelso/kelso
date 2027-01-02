@@ -14,7 +14,7 @@
 > While the grace period of a deletion runs, it can be taken back as described. Afterwards the gateway
 > [deletes the workspace to the end](11-data-model-and-keys.md#deletion-and-crypto-shredding). Access at the services ends with it
 > only for GitHub tokens without a refresh token, which kelso tries to revoke there
-> ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with the simple unkeyed work sessions described below. Client-signed approvals are built; work keys are not built yet.
+> ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with its [work keys](#which-work-session-a-token-has). Client-signed approvals are built.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -338,9 +338,9 @@ The key stands beside the assertion and not in it: the same caller signs both, a
 
 **The answer** names the session in `kelso_session`, and says in `kelso_work_state` whether the work is `new` or
 `continued`. It says `new` until an agent's token has been derived under the key. Using the user's own token doesn't end
-that, so a lost answer or several requests at once hide nothing from the one that starts the agent. A gateway that
-doesn't know the key leaves the field out. **When a conversation the product already had is `new`,** kelso no longer
-knows what it has read: the product names a [starting taint](#what-the-product-must-do) for its agents.
+that, so a lost answer or several requests at once hide nothing from the one that starts the agent. Without a key the
+field is absent. A `kelso_work` that is malformed or beside any other grant is [refused](#refusals), never ignored.
+**When a conversation the product already had is `new`,** kelso no longer knows what it has read: the product names a [starting taint](#what-the-product-must-do) for its agents.
 
 1. **The same workspace, app, user and key is the same session,** whichever token asks. Two requests at once make one
    session. The same key for another user is another session.
@@ -357,17 +357,19 @@ knows what it has read: the product names a [starting taint](#what-the-product-m
 
    | | Remembered | Limit for one user |
    |---|---|---|
-   | a key whose session lives | always | none |
+   | a key whose session lives, or ended less than 7 days ago | always | none |
    | a key with taint, its own or its agents' | until 90 days after its last request | 100,000, see below |
    | a key without taint | until 90 days after its last request | 1000; the one unused for longest is forgotten first |
-   | the work without a key | until 90 days after its last request | doesn't count |
+   | the work without a key | until the user is removed: no answer could say that it was forgotten | doesn't count |
    | the own tokens' shared session of an `automated` product | until the user is removed | doesn't count |
 
-   Of a key whose sessions have ended kelso keeps only a hash and their taint and mark. A key it doesn't know, or has
+   Of a key kelso keeps only a hash, from the first request on, made with the workspace, the app and the user. When the
+   rows of its sessions are deleted, their taint and mark go to the hash. Until then the key doesn't count towards a limit,
+   so a call that still reads finds it. Nobody can change these numbers. A key it doesn't know, or has
    forgotten, begins a new session, and the answer says `new`. That is never an error. A key without taint loses its
    mark when it is forgotten, and the product can't make that good: it can name a starting taint, but no mark.
 
-   **Above 100,000 keys with taint** a further one is remembered only while its session lives. kelso then can't tell
+   **Above 100,000 keys with taint** a further one is remembered only until 7 days after its session. kelso then can't tell
    such a key from one it never saw. So from then until 90 days after the last request with one of them, every key of
    this user that kelso doesn't know begins at the taint `high`:
 
@@ -379,8 +381,10 @@ knows what it has read: the product names a [starting taint](#what-the-product-m
    - Strangers can bring it about where each mail has its own key: with 100,000 mails within 90 days, about 1,100 a
      day. They can't clean a key that way.
    - kelso alerts the operator when it begins, and the workspace's log records its beginning and end. The operator can
-     end it for a user. kelso then forgets this user's keys whose sessions have ended, those with taint too, and keys
+     end it for a user, with `kelso-gateway admin managed-workspaces clear-work --workspace wsp_… --user usr_…`. kelso then
+     forgets this user's keys whose sessions ended more than 25 hours ago, those with taint too, and keys
      it doesn't know begin clean again. Their conversations are `new`, so the product names a starting taint for them.
+     Keys used since then stay as they are, and the command says how many: a call can read for up to 24 hours.
 5. **What a new key begins** depends on `automation`, which the operator stated:
 
 | | A user's own tokens | A new key |
@@ -393,11 +397,18 @@ That is why the key separates nothing for an `automated` product's own tokens. I
 read a stranger's text, every agent of this user starts tainted, under every key.** One hit of a detector makes every
 write of an agent ask and refuses their opaque writes, until the user is removed or the operator turns the protection
 off. A false hit is enough, and so is one mail that a stranger wrote to cause it. So an `automated` product reads with
-agents, one key for each task, and uses the user's own token only for what it writes and for what no stranger wrote. A
-way for the operator to clear this session's taint on purpose must exist before the first `automated` product goes
-live. It doesn't change the contract.
+agents, one key for each task, and uses the user's own token only for what it writes and for what no stranger wrote.
 
-**What is built today:** work keys are not implemented. A sent `kelso_work` is ignored, without a work-state answer. Each user has one session for their own tokens and one for all derived agents. In an `interactive` product what an own token reads raises neither: each token gets a separate session for its reads, under which nothing writes. The two keep their accumulated taint and mark across new assertions, session expiry and closing, until that user is removed. An ended session starts a new one with the old state; its old tokens and waiting approvals stay ended. Several requests at once share the same work.
+The operator can clear this session on purpose, after a false hit for example: `clear-work` with `--shared` closes it and
+begins a clean one. The user's own tokens of that moment end, and what a call that began before still reads counts in the
+new one. Agents keep what they took over from it, until their keys are forgotten. The work without a key has nowhere else
+to keep its agents' taint, so no command clears that: a product that wants it cleared names its work. The workspace's log
+records every clearing.
+
+When an app becomes `interactive`, its agents still start with what its own tokens had read before.
+
+**All of this is built.** In an `interactive` product each of the user's own tokens reads under a reader session of its
+own instead of one for the user. Nothing writes under any of them, so it makes no difference.
 
 **Without keys a product is safe but asks more.** Taint only gathers in the one session. After the first stranger's text
 all agents ask more and their opaque writes are refused, and that doesn't end while the user is active.
@@ -474,23 +485,23 @@ of a session that has ended is deleted 7 days later, with its pseudonyms and wit
 the mark by itself. A row that something else still needs, such as an approval kept for its record, goes with that. The
 log's entries stay as long as [its retention](#lifecycle) says.
 
+An hourly job of each managed workspace deletes them and forgets keys, 1000 in one transaction. A row stays while a
+subscription reads under its session, a session points to it, or the family of one of its tokens ended less than 7 days
+ago. The thief of an act key can still fill about 8 days with sessions; the log shows them, and the operator stops the app.
+
 A restore brings back the taint of the backup, as everything else of that time. A key that got its taint after the
-backup is then clean again, and its answer can say `continued`. So once the [`history`](#after-a-restore) has changed, the
-product names a [starting taint](#what-the-product-must-do) for every conversation it already had.
+backup has lost it then. So [`admin restored`](#after-a-restore) makes the answer for every key `new` again, and keeps the
+taint the backup had. Once the `history` has changed, the product names a [starting taint](#what-the-product-must-do) for
+every conversation it already had.
 
-**Not built:** work keys, and everything above that depends on them. Tokens for users are issued today with [one session
-for a user's own tokens and one for all their agents](#which-work-session-a-token-has). That opens no account to anybody
-else, but a product must know:
+**What a product must still know:**
 
-- **Taint stays.** Once an agent has read a stranger's text, all agents of this user ask before public writes, and their
-  raw, GraphQL and MCP writes are refused. After a detector hit every write asks. That lasts until the user is removed or
-  the operator turns the protection off. Nobody can clear it for one user yet, so an `automated` product should not go
-  live.
+- **Without keys taint stays.** All agents of the user then share one session, as described above, and only the user's
+  removal clears it. An `automated` product names its work, and reads with agents.
 - **In an `interactive` product the user's own reads don't mark the agents.** Name what you hand over in
   `kelso_taint_from`, or the agent starts clean.
-- **Any agent can close the session that all agents of the user share.** That ends their tokens and waiting approvals.
-- **No session's row is deleted before the workspace is.** In an `interactive` product each token that reads adds one, so
-  use a token until it expires.
+- **Any agent can close the session that the agents under its key share.** That ends their tokens and waiting approvals, not
+  the taint.
 
 ## Refusals
 

@@ -102,13 +102,8 @@ func TestAssertionKeepsUnkeyedWorkAndNamesItsUser(t *testing.T) {
 	}
 	fix := team.New(t, p.db)
 	fix.Exec(`UPDATE work_sessions SET taint = 'high', conf_max = 'restricted' WHERE workspace_id = $1 AND id = $2`, wsp, string(first.Session))
-	form := p.assertionForm(p.auth("a1", nil), p.assertion(wsp, "u1", "a1", nil))
-	form.Set("kelso_work", "ignored even when malformed")
-	a := p.form(p.dpop, "/oauth2/token", form)
-	a.is(t, "ignored work key", http.StatusOK, "")
-	var second assertedToken
-	if err := json.Unmarshal(a.body, &second); err != nil || second.Session != first.Session || second.WorkState != "" {
-		t.Fatalf("new assertion changed work: %s", a.body)
+	if second := p.asserted(wsp, "u1"); second.Session != first.Session {
+		t.Fatalf("new assertion changed work: %+v", second)
 	}
 	other := p.asserted(wsp, "u2")
 	if other.Session == first.Session {

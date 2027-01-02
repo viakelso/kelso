@@ -581,6 +581,14 @@ func refusedOAuth(code, desc string, status int, ke *kelso.Error) *core.OAuthErr
 		CanPass: ke.CanPass(), History: ke.History, RetryAfter: ke.RetryAfter, Err: ke}
 }
 
+// refusedParameter refuses a parameter that is malformed or in the wrong place, which ke names (37 Refusals). Only another request
+// can succeed.
+func refusedParameter(ke *kelso.Error) *core.OAuthError {
+	e, no := refusedOAuth("invalid_request", "The token parameter is not accepted here.", 400, ke), false
+	e.CanPass = &no
+	return e
+}
+
 // appendAudit writes an audit entry in the caller's transaction when an AuditLog is configured. Fields hold ids,
 // levels and scopes only.
 func (s *Service) appendAudit(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, event string, fields map[string]any) error {

@@ -1146,11 +1146,26 @@ type KeyRole struct {
 }
 
 type ManagedWork struct {
-	WorkspaceID string
-	UserID      string
-	AppID       string
-	Kind        string
-	SessionID   *string
+	WorkspaceID   string
+	UserID        string
+	AppID         string
+	WorkKey       []byte
+	OwnSession    *string
+	AgentsSession *string
+	OwnTaint      string
+	AgentsTaint   string
+	OwnConf       string
+	AgentsConf    string
+	AgentsBegun   bool
+	CreatedAt     time.Time
+	LastUsedAt    time.Time
+}
+
+type ManagedWorkUser struct {
+	WorkspaceID  string
+	UserID       string
+	AppID        string
+	UnknownUntil *time.Time
 }
 
 type ManagedWorkspace struct {
@@ -1682,6 +1697,7 @@ type TokenFamily struct {
 	ToldIdleS          *int32
 	ToldCount          int32
 	AwaitsKey          bool
+	ManagedWork        []byte
 }
 
 type TokenFamilyBundle struct {

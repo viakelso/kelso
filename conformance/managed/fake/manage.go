@@ -360,6 +360,8 @@ func (g *Gateway) deleteUser(c *call) (int, any, *refusal) {
 			return 0, nil, bad
 		}
 		u.Removed = g.now()
+		c.w.Work = slices.DeleteFunc(c.w.Work, func(x *work) bool { return x.UserID == u.ID })
+		c.w.Agents = slices.DeleteFunc(c.w.Agents, func(x *agent) bool { return x.UserID == u.ID })
 		g.endWork(c.w, u.ExternalID)
 	}
 	for _, k := range c.w.Connections {

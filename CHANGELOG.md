@@ -6,6 +6,15 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- **Work keys for products on managed workspaces.** Send `kelso_work=<the id of the conversation, run or mail>` (16 to 128 of
+  `A-Z a-z 0-9 . _ ~ -`) beside a user's assertion. What agents read then counts for this piece of work only, and no longer
+  for all agents of the person. The answer has `kelso_work_state`: when it says `new` for a conversation you already had,
+  derive its agents with `kelso_session_taint`. A malformed key, or one beside another grant, is refused with
+  `invalid_input`; before, it was ignored. Without a key nothing changes. The fake gateway plays all of it, and agents'
+  tokens too. The operator clears a user's work with `kelso-gateway admin managed-workspaces clear-work`.
+
+- The row of a work session in a managed workspace is deleted 7 days after its end.
+
 - With Docker Compose the broker connects again by itself after the gateway, its container or the computer was restarted.
   Before, an installation on `localhost` lost its broker then: searches worked, calls didn't, until the broker's
   container was made anew. Run the installer again once to get this; data, connections and logins stay. The broker's
@@ -306,7 +315,7 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - Event reads mark only what is handed out, using the session from the last live check. Unread stream buffers and events
   refused by the final live check leave no session mark or read reference. A failed session mark returns no events.
 
-- Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.
+- Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. Calls and approvals identify the user as the product's statement.
 
 - Discovery now advertises `managed_workspaces` with a stable database `history`.
 

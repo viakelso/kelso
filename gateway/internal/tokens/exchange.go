@@ -692,11 +692,15 @@ func (s *Service) childSession(ctx context.Context, q *store.Queries, r sessionR
 		App: string(r.subject.app()), ClientID: deref(leaf.ClientID)})
 	request := core.ChildRequest{Parent: core.SessionID(parent), Owner: owner, Subject: subject, App: r.subject.app(), TaintFrom: from}
 	if r.subject.asserted() {
-		work, err := s.managedSession(ctx, q, r.wsp, r.root, r.subject.app(), "agents", parent)
+		work, err := s.lockWork(ctx, q, r.wsp, r.root, r.subject.app(), r.subject.fams[len(r.subject.fams)-1].ManagedWork)
 		if err != nil {
 			return "", err
 		}
-		request.Existing, request.Floor, request.App = core.SessionID(work.ID), maxTaint(r.subject.floor, taint), ""
+		agents, read, err := s.agentsSession(ctx, q, work, parent)
+		if err != nil {
+			return "", err
+		}
+		request.Existing, request.Floor, request.App = core.SessionID(agents.ID), maxTaint(maxTaint(r.subject.floor, taint), read), ""
 	}
 	ws, err := s.children.Mint(ctx, q, r.wsp, request)
 	if err != nil {

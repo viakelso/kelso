@@ -94,6 +94,25 @@ describe("the sample product", () => {
     expect(kid(manage)).not.toBe(kid(second));
   });
 
+  // A token kept for other work would hide which work it is for, and whether kelso still knows it.
+  it("asks for each piece of work with its key and keeps no token of it", async () => {
+    const forms: URLSearchParams[] = [];
+    const { product } = await setup({
+      "POST /oauth2/token": (s) => {
+        forms.push(new URLSearchParams(s.body));
+        return [200, { access_token: "at", token_type: "DPoP", expires_in: 300, history: h1, kelso_work_state: "new" }];
+      },
+      [op]: () => [200, {}],
+    });
+    const access = { workspace: ws, user: "u_1", id: usr };
+    for (const key of ["chat-0123456789ab", "chat-0123456789ab", "chat-cdefghijklmn"]) {
+      expect((await product.work(access, "ops:read ops:write agents:mint", key)).kelso_work_state).toBe("new");
+    }
+    await call(product);
+    expect(forms.map((f) => f.get("kelso_work"))).toEqual(["chat-0123456789ab", "chat-0123456789ab", "chat-cdefghijklmn", null]);
+    expect(part(forms[0]!.get("assertion")!, 1).scope).toBe("ops:read ops:write agents:mint");
+  });
+
   // An attacker sends their own link, or the address they came back to, to somebody else.
   it("completes nothing for a browser that didn't begin the session", async () => {
     const { product, sent } = await setup({ [sessions]: created });

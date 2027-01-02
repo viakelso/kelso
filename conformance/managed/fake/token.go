@@ -94,8 +94,7 @@ func (g *Gateway) proof(r *http.Request, access string) (string, *refusal) {
 		return "", bad
 	}
 	m, _ := j.Header["jwk"].(map[string]any)
-	text := func(k string) string { s, _ := m[k].(string); return s }
-	k := managed.JWK{Kty: text("kty"), Crv: text("crv"), X: text("x"), Y: text("y")}
+	k := headerKey(j)
 	iat, real := j.Seconds("iat"), g.real().Unix()
 	switch {
 	case j.Header["typ"] != "dpop+jwt", m["d"] != nil,
@@ -112,11 +111,19 @@ func (g *Gateway) proof(r *http.Request, access string) (string, *refusal) {
 	return k.Thumbprint(), nil
 }
 
+// headerKey is the public key a JWS brings along.
+func headerKey(j *managed.JWS) managed.JWK {
+	m, _ := j.Header["jwk"].(map[string]any)
+	text := func(k string) string { s, _ := m[k].(string); return s }
+	return managed.JWK{Kty: text("kty"), Crv: text("crv"), X: text("x"), Y: text("y")}
+}
+
 // tokenRequest is a request whose caller, proof and assertion are good. Whether it gets a token is the live check's.
 type tokenRequest struct {
 	a         *app
 	t         *token
 	assertion *managed.JWS // nil for a management token
+	work      string       // kelso_work
 }
 
 // admit checks what a token request carries, and then uses up its signatures. Nothing it refuses depends on the state of the
@@ -161,6 +168,10 @@ func (g *Gateway) admit(r *http.Request, f url.Values, e *managed.Entry) (*token
 	if detail != "" {
 		return nil, no(problem.AssertionInvalid, detail)
 	}
+	if bad := g.badWork(f); bad != nil {
+		return nil, bad
+	}
+	q.work = f.Get("kelso_work")
 	switch { // both signatures are used up, or none
 	case g.used("client", a.ClientID, jti) && g.has("client replay"):
 		return nil, no(problem.InvalidClient, "")
@@ -174,8 +185,9 @@ func (g *Gateway) admit(r *http.Request, f url.Values, e *managed.Entry) (*token
 }
 
 // issue makes the live check and gives the token.
-func (g *Gateway) issue(q *tokenRequest) (map[string]any, *refusal) {
+func (g *Gateway) issue(q *tokenRequest, e *managed.Entry) (map[string]any, *refusal) {
 	a, t := q.a, q.t
+	m := map[string]any{"history": g.s.History}
 	if j := q.assertion; j == nil {
 		if bad := g.live(a); bad != nil {
 			return nil, bad
@@ -204,11 +216,17 @@ func (g *Gateway) issue(q *tokenRequest) (map[string]any, *refusal) {
 			return nil, no(problem.AppLimitReached, "users")
 		}
 		t.Workspace, t.User = w.ID, u.ID
+		g.startWork(w, u, t, q.work, e, m)
 	}
+	return g.give(t, m), nil
+}
+
+// give makes a token and adds it to the answer.
+func (g *Gateway) give(t *token, m map[string]any) map[string]any {
 	value := canary.New("at") + managed.Random(20)
 	g.s.Tokens[managed.Hash(value)] = t
-	return map[string]any{"access_token": value, "token_type": "DPoP", "expires_in": int(tokenLife.Seconds()),
-		"scope": strings.Join(t.Scopes, " "), "history": g.s.History}, nil
+	m["access_token"], m["token_type"], m["expires_in"], m["scope"] = value, "DPoP", int(tokenLife.Seconds()), strings.Join(t.Scopes, " ")
+	return m
 }
 
 // assertion checks profile v1, except whether it was used before, and names the wrong part, "" for none (37 Acting for a user).

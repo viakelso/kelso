@@ -23,6 +23,8 @@ const (
 	EventResumed   = "managed_workspace.resumed"   // as above
 	// EventUsersLimit is written before the limit changes: app, workspace, from, to (0: the default), via=host.
 	EventUsersLimit = "managed_workspace.users_limit_changed"
+	// EventWorkCleared is written before a user's work is cleared: app, workspace, user, shared, via=host.
+	EventWorkCleared = "managed_workspace.work_cleared"
 )
 
 // Removals deletes workspaces and takes that back (*removal.Remover). It asks again whether the app may order that, in the

@@ -102,6 +102,8 @@ type workspace struct {
 	Requests            []*request
 	Watches             []*watch
 	Queues              []*queue
+	Work                []*work
+	Agents              []*agent
 }
 
 type user struct {
@@ -115,6 +117,8 @@ type token struct {
 	Workspace, User string // empty for a management token; User is the usr_ id
 	Scopes          []string
 	Until           time.Time
+	Work            string // the hash of the work key
+	Agent           string // whose token it is, when it was derived
 }
 
 // Checks are the names Options.Without takes: each a rule a gateway could forget.
@@ -133,6 +137,8 @@ var Checks = []string{
 	"waiting sign-in taken over", "click not taken over", "disconnect ends sign-ins", "disconnect while completing", "named connection",
 	"cancelled by suspension", "destroy order", "backup days", "outcome while suspended", "outcome of another", "idempotency",
 	"key of another request", "ack", "external id forgotten", "external id not found", "deletion by id",
+	"work key form", "work key beside an assertion", "work key of a user", "work key remembered", "work key forgotten", "work state",
+	"work state only with a key", "agents in the work's session", "agents share a session", "work after a restore",
 }
 
 // New makes a gateway. The ceiling of each app allows everything the fake has, outward actions ask.
@@ -157,7 +163,7 @@ func New(o Options) (*Gateway, error) {
 
 // DefaultCeiling is the ceiling an app starts with.
 func DefaultCeiling() managed.Ceiling {
-	return managed.Ceiling{Scopes: []string{"catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "approvals:read"}, Connectors: []string{"github", "slack"},
+	return managed.Ceiling{Scopes: []string{"catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "approvals:read", scopeMint}, Connectors: []string{"github", "slack"},
 		Permissions: map[string]string{"read": "allow", "write": "allow", "outward": "ask", "high_risk": "ask"}}
 }
 
@@ -185,7 +191,7 @@ func (g *Gateway) tick() {
 		g.tickDestruction(w, now)
 		if w.State == "deleting" && !now.Before(w.GraceUntil) && !w.CredentialsGone.IsZero() {
 			w.State, w.RowsGone = "deleted", now
-			w.Users, w.Sessions, w.Connections, w.Requests, w.Queues = nil, nil, nil, nil, nil
+			w.Users, w.Sessions, w.Connections, w.Requests, w.Queues, w.Work, w.Agents = nil, nil, nil, nil, nil, nil, nil
 		}
 	}
 }
@@ -369,6 +375,11 @@ func (g *Gateway) rollback() error {
 	}
 	for _, w := range g.s.Workspaces {
 		g.endWork(w, "")
+		for _, x := range w.Work { // what a key had read since the backup is lost, so its product has to name a taint again
+			if g.has("work after a restore") {
+				x.Begun = false
+			}
+		}
 	}
 	return nil
 }
@@ -551,6 +562,10 @@ func (r *refusal) writeOAuth(w http.ResponseWriter) int {
 		if r.nonce {
 			status = http.StatusUnauthorized
 		}
+	case r.code == problem.InvalidInput:
+		status, name = http.StatusBadRequest, "invalid_request"
+	case r.code == problem.InsufficientScope:
+		status, name = http.StatusBadRequest, "invalid_scope"
 	case name == "": // a code of the future
 		status, name = http.StatusBadRequest, "unauthorized_client"
 	}

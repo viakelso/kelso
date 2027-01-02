@@ -379,7 +379,8 @@ type gateway struct {
 	taint    *taint.Tracker // taint by provenance
 	apps     *apps.Registry // app clients and consent
 	children *tokens.ChildSessions
-	content  *content.Service // withheld values and their release
+	work     *tokens.WorkKeeper // what the work of managed users leaves behind
+	content  *content.Service   // withheld values and their release
 	browsers *browsers.Service
 	files    *files.Wired   // handles, the fleet row, the memory budget
 	keeper   *keeper.Keeper // renews the items kelso keeps alive (pseudo-drafts), in the sweep
@@ -710,6 +711,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	g.managed = managed.NewWorkspaces(managing, st, provisionKeys(km), pstore, g.removal)
 	g.managed.UseStores(hub, g.jobs)
+	if g.work, err = tokens.NewWorkKeeper(tokens.WorkConfig{Store: st, Audit: alog, Clock: clock, Log: log}); err != nil {
+		return err
+	}
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,

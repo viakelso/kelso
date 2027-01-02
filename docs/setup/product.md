@@ -166,9 +166,17 @@ return with. Log the method, the path without its query, and kelso's error code.
 its calls from yours. Derive it from the person's token by a token exchange with `kelso_session=child`; for that the
 person's token needs the scope `agents:mint`, which step 3 doesn't give. Name what you hand it in
 [`kelso_taint_from`](../design/37-managed-workspaces.md#what-the-product-must-do), or kelso takes the agent for clean.
-Once an agent has read a stranger's text, all agents of this person ask before public writes, and their raw, GraphQL and
-MCP writes are refused. Nobody can clear that for one person yet. So don't go live with an `automated` product, whose
-model reads with people's own tokens.
+**Name each piece of work** with `kelso_work`, sent beside the assertion that gets the person's token: the id of the
+conversation, run or mail, 16 to 128 characters, chosen by your code and never by a model. Once an agent has read a
+stranger's text, the agents under this key ask before public writes, and their raw, GraphQL and MCP writes are refused.
+Agents under another key don't. The answer's `kelso_work_state` is `new` or `continued`: if it is `new` for a conversation
+you already had, derive its agent with `kelso_session_taint=base`, or `high` if you don't know what is in it. In the sample
+this is `product.work(access, scope, key)`.
+
+Without a key all agents of the person share what one of them read, until the person is removed. An `automated` product,
+whose model reads with people's own tokens, therefore names its work and lets agents do the reading: what a person's own
+token reads marks all of that person's agents, and only you as the operator can clear it
+([`clear-work`](../design/37-managed-workspaces.md#which-work-session-a-token-has)).
 
 ## Part 2: run it on a gateway of your own
 

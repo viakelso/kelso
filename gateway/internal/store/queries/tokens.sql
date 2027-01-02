@@ -43,7 +43,7 @@ WITH RECURSIVE chain AS (
 )
 SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f.scopes, f.constraints,
        f.constraints_version, f.wsid, f.dpop_jkt, f.client_id, f.depth, f.created_at, f.not_after,
-       f.auth_time, f.refreshable, f.resource, f.revoked_at, f.app_id, f.managed_kid, c.hop::integer AS hop,
+       f.auth_time, f.refreshable, f.resource, f.revoked_at, f.app_id, f.managed_kid, f.managed_work, c.hop::integer AS hop,
        clock_timestamp()::timestamptz AS now,
        coalesce(f.revoked_reason, '')::text AS revoked_reason,
        (kelso_family_end(f, w) <= clock_timestamp())::boolean AS ended,
@@ -790,11 +790,11 @@ ORDER BY f.depth, f.last_used_at DESC NULLS LAST, f.created_at DESC, f.id;
 -- be a family of bearer tokens.
 INSERT INTO token_families (
   workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, constraints_version, wsid,
-  dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable, resource, app_id, managed_kid,
+  dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable, resource, app_id, managed_kid, managed_work,
   idle_lifted, told_end, held_since, told_idle_s, told_count, reach, awaits_key)
 SELECT o.workspace_id, @id::text, principal_id, sqlc.narg(parent)::text, root_principal_id, level, scopes, constraints,
   constraints_version, wsid, dpop_jkt, client_id, depth, created_at, renewed_at, not_before, not_after, auth_time, refreshable,
-  resource, app_id, managed_kid, idle_lifted, told_end, held_since, told_idle_s, told_count, reach, true
+  resource, app_id, managed_kid, managed_work, idle_lifted, told_end, held_since, told_idle_s, told_count, reach, true
 FROM token_families o WHERE o.workspace_id = @workspace_id AND o.id = @was::text;
 
 -- name: FollowUse :exec

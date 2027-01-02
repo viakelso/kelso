@@ -458,6 +458,8 @@ type Querier interface {
 	ChangeSetsInterrupted(ctx context.Context, workspaceID string, before time.Time) ([]ChangeSet, error)
 	// A child session's parent, read FOR SHARE: a taint raise on it waits for the child, or the child sees it.
 	ChildParentSession(ctx context.Context, workspaceID string, iD string) (WorkSession, error)
+	// The work without a key forgets what the own tokens had read. Its session is set with SetManagedOwnSession.
+	ClearOwnWork(ctx context.Context, workspaceID string, userID string, appID string) error
 	CloseWorkSession(ctx context.Context, closedAt *time.Time, workspaceID string, iD string) (WorkSession, error)
 	// A session ends when the family that created it is revoked (05 Work sessions).
 	CloseWorkSessionsOfFamilies(ctx context.Context, closedAt *time.Time, workspaceID string, familyIds []string) error
@@ -764,6 +766,8 @@ type Querier interface {
 	CountDeviceAuthorizations(ctx context.Context, arg CountDeviceAuthorizationsParams) (CountDeviceAuthorizationsRow, error)
 	CountLivingAccesses(ctx context.Context, workspaceID string) (int64, error)
 	CountUnsequencedAuditEntries(ctx context.Context, workspaceID string) (int64, error)
+	// The user's keys that kelso remembers.
+	CountWork(ctx context.Context, workspaceID string, userID string, appID string) (int64, error)
 	// The workspace side of human authentication (05 Human authentication; 29 The identity schema): enrol codes, the
 	// account a membership belongs to, and the owners whose passkeys brokers pin. Passkeys, web sessions and ceremonies are
 	// identity-side rows (queries/identity/accounts.sql). Every query filters by workspace_id explicitly; row-level
@@ -808,8 +812,14 @@ type Querier interface {
 	DeleteAccessBundle(ctx context.Context, workspaceID string, owner string, iD string) (int64, error)
 	// Only undecided ones: a request approved meanwhile stays.
 	DeleteDeviceAuthorizations(ctx context.Context, workspaceID string, ids []string) error
+	DeleteLeftWorkUsers(ctx context.Context, workspaceID string) error
+	DeleteSessions(ctx context.Context, workspaceID string, sessions []string) (int64, error)
 	// Removes every role binding of a user (taking their roles away narrows their tokens on next use). Used by tests only.
 	DeleteUserRoleBindings(ctx context.Context, workspaceID string, userID string) (int64, error)
+	DeleteWithheldOfSessions(ctx context.Context, workspaceID string, sessions []string) error
+	// The sweep. A time has passed only when it has by the database's clock and by this process's (@now): one that is fast forgets
+	// nothing.
+	DeleteWorkOfLeftUsers(ctx context.Context, workspaceID string, lim int32) (int64, error)
 	// Crypto-shredding: the wrapped secrets go, for good.
 	DestroyKeyMaterial(ctx context.Context, workspaceID string) (int64, error)
 	DestroyedConnections(ctx context.Context, workspaceID string) ([]DestroyedConnectionsRow, error)
@@ -835,15 +845,20 @@ type Querier interface {
 	// The same for a sealed workspace, whose rows only this function still changes (migration 0020): disabled, or destroyed. No
 	// row when the workspace isn't sealed.
 	EndKeyMaterial(ctx context.Context, destroy bool, workspaceID string) (int64, error)
+	EndUnknownWork(ctx context.Context, workspaceID string, userID string, appID string, now time.Time) (int64, error)
+	// What the operator clears.
+	EndUnknownWorkNow(ctx context.Context, workspaceID string, userID string, appID string) (int64, error)
 	// The records of a sealed workspace's keys, which only this function still changes (migration 0020). No row when the
 	// workspace isn't sealed.
 	EndWorkspaceKeys(ctx context.Context, destroy bool, workspaceID string) (int64, error)
+	// Sessions that ended @keep_s ago or earlier (closed, past their age, or idle for @idle_s), and that nothing needs: no session went
+	// on in one, no queue reads under it, and every token made for it is dead just as long. among narrows to these (none: all).
+	EndedWorkSessions(ctx context.Context, arg EndedWorkSessionsParams) ([]string, error)
 	EnsureAuditHead(ctx context.Context, workspaceID string, genesis []byte) error
 	// Managed assertion grants (37 Acting for a user). The identity side remains authoritative for keys and the ceiling.
 	EnsureManagedApp(ctx context.Context, workspaceID string, appID string) error
 	// Empty inline keys cannot authenticate: managing apps always use the identity side's act set.
 	EnsureManagedClient(ctx context.Context, arg EnsureManagedClientParams) error
-	EnsureManagedWork(ctx context.Context, workspaceID string, userID string, appID string, kind string) error
 	// Drops the body and salt of one sequenced entry, and with them its content (the trigger audit_entries_guard); the commitment, leaf and chain stay (12 Erasure).
 	EraseAuditEntry(ctx context.Context, arg EraseAuditEntryParams) (int64, error)
 	// Cumulative ack: every event up to @pos goes, except those scoped to a scope the acking reader lacks (@scopes):
@@ -941,6 +956,14 @@ type Querier interface {
 	FollowUse(ctx context.Context, workspaceID string, iD string, was string) error
 	// For an agent whose connections were chosen anew: they are no longer those of the bundles.
 	ForgetAgentBundles(ctx context.Context, workspaceID string, agentID string) error
+	// Of the keys without taint the newest @most stay.
+	ForgetCleanWork(ctx context.Context, arg ForgetCleanWorkParams) (int64, error)
+	// A user's keys whose sessions have ended @margin_s ago or earlier. The time is for calls that began in them: they still read, and
+	// what they read would be lost with the key.
+	ForgetEndedWork(ctx context.Context, arg ForgetEndedWorkParams) (int64, error)
+	ForgetOldWork(ctx context.Context, arg ForgetOldWorkParams) (int64, error)
+	// Of the keys with taint the oldest @most stay, so that those who add more push out none. Returns how many went and the last use of one.
+	ForgetTaintedWork(ctx context.Context, arg ForgetTaintedWorkParams) (ForgetTaintedWorkRow, error)
 	// The lowest file protocol among the instances seen since @since, how many there are, and whether @instance is one.
 	GatewayInstanceFileProtocol(ctx context.Context, instance string, workspaceID string, since time.Time) (GatewayInstanceFileProtocolRow, error)
 	// Forgets instances not seen since @before (a stopped instance stops counting once its row is gone or stale).
@@ -1089,6 +1112,9 @@ type Querier interface {
 	// The tokens a broker can still join with: unused ones until they expire, and one that is bound to a broker waiting for
 	// its approval for as long as that takes.
 	JoinTokensInUse(ctx context.Context, workspaceID string, now time.Time) ([]JoinTokensInUseRow, error)
+	KeepAgentsSessionState(ctx context.Context, workspaceID string, sessions []string) error
+	// What an own session had read stays with its work once its row goes.
+	KeepOwnSessionState(ctx context.Context, workspaceID string, sessions []string) error
 	// Claims a due item for one run: its next_try moves to the lease's end, only if no one moved it since it was read.
 	KeptClaim(ctx context.Context, arg KeptClaimParams) (int64, error)
 	// The items kelso renews, without those of a connection that ends.
@@ -1158,6 +1184,8 @@ type Querier interface {
 	// first.
 	LastAgentAccess(ctx context.Context, workspaceID string, agentID string) ([]LastAgentAccessRow, error)
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)
+	// Dead tokens no longer name the session.
+	LeaveSessions(ctx context.Context, workspaceID string, sessions []string) error
 	// Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
 	// was lent for less keeps its own.
 	LiftChosenEnd(ctx context.Context, workspaceID string, ids []string) (int64, error)
@@ -1288,7 +1316,13 @@ type Querier interface {
 	LockKeyMaterial(ctx context.Context, workspaceID string) error
 	// The living accesses that a user gave to a holder: a device, an agent or an app.
 	LockLivingAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) ([]string, error)
-	LockManagedWork(ctx context.Context, workspaceID string, userID string, appID string, kind string) (ManagedWork, error)
+	// Makes a piece of work, which then begins with the taint begins, or locks the one that is there, whose taint stays. The later
+	// of two clocks counts as its last use: one that is slow makes no key look old.
+	LockManagedWork(ctx context.Context, arg LockManagedWorkParams) (ManagedWork, error)
+	// Work keys (37 Which work session a token has). Locks are taken in this order everywhere: the user's row
+	// (managed_work_users), the work without a key, the work of a key, the shared own session, the other sessions.
+	// Makes the user's row, or locks it.
+	LockManagedWorkUser(ctx context.Context, workspaceID string, userID string, appID string) (ManagedWorkUser, error)
 	// The staged key, locked until the end of the transaction.
 	LockNextWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
 	// A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its renewal read.
@@ -1299,9 +1333,11 @@ type Querier interface {
 	// tokens.sql); these are the reader sessions and the read-taint record.
 	// Serialises the creation of one family's reader session within the transaction (a row lock on the family).
 	LockReaderSession(ctx context.Context, workspaceID string, familyID string) error
+	LockSessions(ctx context.Context, workspaceID string, sessions []string) error
 	LockSources(ctx context.Context, workspaceID string, ids []string) error
 	// Before their watches and sources, and in id order, as whoever queues events for them takes them.
 	LockSubscriptionsOfClients(ctx context.Context, workspaceID string, clients []string) error
+	LockWorkOfSessions(ctx context.Context, workspaceID string, sessions []string) error
 	// The session, with its row locked for the transaction: two renewals that would continue it do so one after the other,
 	// and a concurrent taint raise is either in the row read here or follows continued_by.
 	LockWorkSession(ctx context.Context, workspaceID string, iD string) (WorkSession, error)
@@ -1530,6 +1566,9 @@ type Querier interface {
 	// Handing a person's agent over to the workspace (05 Handing an agent over).
 	// The person's offer, in place of an earlier one of the same agent.
 	PutAgentOffer(ctx context.Context, arg PutAgentOfferParams) (AgentOffer, error)
+	// The user's own token read under the session of a key after its app became automated: the session that such an app's own tokens
+	// share takes the taint too. Returns that session, NULL when there is none yet; no row for every other session.
+	RaiseSharedWork(ctx context.Context, taint string, workspaceID string, sessionID string) ([]*string, error)
 	// Taint never decreases within a session (05 Work sessions): the new value is the higher of the two.
 	RaiseWorkSessionTaint(ctx context.Context, taint string, workspaceID string, iD string) (WorkSession, error)
 	// The live read taints of an owner's references.
@@ -1723,8 +1762,11 @@ type Querier interface {
 	// that the person may give that, and a family without a list reaches later connections again. follows: it goes on following its
 	// bundles, and the constraints have its own list and what was taken from it.
 	SetFamilyLimits(ctx context.Context, arg SetFamilyLimitsParams) (int64, error)
-	SetManagedFamilyKey(ctx context.Context, kid string, workspaceID string, iD string) (int64, error)
-	SetManagedWorkSession(ctx context.Context, arg SetManagedWorkSessionParams) error
+	// An agent's token is derived in it, so the work is continued from now on.
+	SetManagedAgentsSession(ctx context.Context, arg SetManagedAgentsSessionParams) error
+	// The act key the assertion was signed with, and the piece of work it named (NULL without a key).
+	SetManagedFamily(ctx context.Context, kid string, work []byte, workspaceID string, iD string) (int64, error)
+	SetManagedOwnSession(ctx context.Context, arg SetManagedOwnSessionParams) error
 	SetOwnAccessLimits(ctx context.Context, idleMaxS *int32, ageMaxS *int32, workspaceID string) error
 	// Attaches the account a membership belongs to (29 Membership): the workspace side of a membership, written before
 	// the identity side's index row. Only a users row with no account yet.
@@ -1978,6 +2020,8 @@ type Querier interface {
 	TouchDevice(ctx context.Context, arg TouchDeviceParams) error
 	// Records activity at most once per interval: only rows last touched before @before are written.
 	TouchWorkSession(ctx context.Context, now time.Time, workspaceID string, iD string, before time.Time) error
+	// A key that kelso doesn't know may be one of those just forgotten: it begins at high until they would have been forgotten anyway.
+	UnknownWorkIsTainted(ctx context.Context, until time.Time, workspaceID string, userID string, appID string) error
 	// Replaces the version that was read, and no later one (no row then).
 	UpdateAccessBundle(ctx context.Context, arg UpdateAccessBundleParams) (AccessBundle, error)
 	UpdateAuditHead(ctx context.Context, arg UpdateAuditHeadParams) error
@@ -2204,6 +2248,8 @@ type Querier interface {
 	WithheldPurge(ctx context.Context, workspaceID string, before time.Time) (int64, error)
 	// Crypto-shreds expired values: the ciphertext and its wrapped DEK go; the row stays as a tombstone until purged.
 	WithheldShred(ctx context.Context, now time.Time, workspaceID string) (int64, error)
+	// The users some of whose keys may have to be forgotten, by user and app. The limits are looked at with one key more than they allow.
+	WorkUsersToSweep(ctx context.Context, arg WorkUsersToSweepParams) ([]WorkUsersToSweepRow, error)
 	// What the workspace's own agents were given by name, and whether each can use it now: a member list has to name the agent too.
 	WorkspaceAgentConnections(ctx context.Context, workspaceID string, agentID *string) ([]WorkspaceAgentConnectionsRow, error)
 	// The connections on which an agent of the workspace has a limit of what it may do.

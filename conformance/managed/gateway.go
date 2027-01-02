@@ -62,6 +62,7 @@ var GatewayCases = []Case{
 	{"two sign-ins while the broker is away", caseTwoSignInsWait}, {"disconnecting while a sign-in waits", caseDisconnectWhileWaiting},
 	{"catalog and watch kinds", caseCatalog},
 	{"broker away", caseBrokerAway}, {"a suspension ends open work", caseOpenWork}, {"retiring a key", caseRetire},
+	{"work keys", caseWork}, {"work keys over time", caseWorkOverTime}, {"work keys after a restore", caseWorkRestored},
 	{"a restored backup", caseRestored},
 }
 

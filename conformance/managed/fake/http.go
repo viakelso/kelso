@@ -33,7 +33,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"features": []string{"managed_workspaces", "connect_sessions", "user_assertion_v1"}})
 	case p == "/.well-known/oauth-authorization-server" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, "application/json", map[string]any{"issuer": g.origin, "token_endpoint": g.origin + "/oauth2/token",
-			"grant_types_supported": []string{grantUser, grantManage}, "token_endpoint_auth_methods_supported": []string{"private_key_jwt"}})
+			"grant_types_supported": []string{grantUser, grantManage, grantExchange}, "token_endpoint_auth_methods_supported": []string{"private_key_jwt"}})
 	case p == "/oauth2/token" && r.Method == http.MethodPost:
 		g.serveToken(w, r, form())
 	case strings.HasPrefix(p, "/connect/"):
@@ -69,6 +69,23 @@ func (g *Gateway) serveToken(w http.ResponseWriter, r *http.Request, f url.Value
 		return
 	}
 	w.Header().Set("DPoP-Nonce", g.nonce)
+	if grant := f.Get("grant_type"); grant == grantExchange || grant != grantUser && g.badWork(f) != nil {
+		bad := g.badWork(f)
+		var m map[string]any
+		if bad == nil {
+			m, bad = g.derive(r, f, e)
+		}
+		if bad != nil {
+			if bad.oauth == "" {
+				bad = g.finish(bad)
+			}
+			g.note(e, bad.writeOAuth(w), bad)
+			return
+		}
+		g.note(e, http.StatusOK, nil)
+		writeJSON(w, http.StatusOK, "application/json", m)
+		return
+	}
 	q, bad := g.admit(r, f, e)
 	var script *managed.Answer
 	if bad == nil {
@@ -76,7 +93,7 @@ func (g *Gateway) serveToken(w http.ResponseWriter, r *http.Request, f url.Value
 	}
 	var m map[string]any
 	if bad == nil && (script == nil || script.Lost) {
-		m, bad = g.issue(q)
+		m, bad = g.issue(q, e)
 	}
 	if bad != nil && bad.oauth == "" {
 		bad = g.finish(bad)

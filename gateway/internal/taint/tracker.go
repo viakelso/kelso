@@ -198,6 +198,9 @@ func (t *Tracker) Observe(ctx context.Context, p core.Principal, session core.Se
 	}
 	err = t.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) error {
 		if target != "" && taint != core.TaintNone {
+			if err := t.raiseShared(ctx, q, p.Workspace, target, taint, "read", refs); err != nil {
+				return err
+			}
 			if err := t.raise(ctx, q, p.Workspace, target, taint, "read", refs); err != nil {
 				return err
 			}
@@ -267,6 +270,9 @@ func (t *Tracker) RaiseTo(ctx context.Context, wsp core.WorkspaceID, session cor
 		return nil
 	}
 	return t.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		if err := t.raiseShared(ctx, q, wsp, session, to, "raise", nil); err != nil {
+			return err
+		}
 		return t.raise(ctx, q, wsp, session, to, "raise", nil)
 	})
 }
@@ -297,6 +303,26 @@ func (t *Tracker) raise(ctx context.Context, q *store.Queries, wsp core.Workspac
 		next = ""
 		if before.ContinuedBy != nil {
 			next = *before.ContinuedBy
+		}
+	}
+	return nil
+}
+
+// raiseShared raises the session that all own tokens of an automated app share, when a user's own token reads under that of a work
+// key (37 Which work session a token has). Only a token from before the app became automated does: an interactive app's own
+// reads go to its reader session. The shared session's taint meets every agent of the user. It is called before raise, in the
+// order in which every request locks these rows.
+func (t *Tracker) raiseShared(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, session core.SessionID, to core.Taint,
+	cause string, refs []string) error {
+	shared, err := q.RaiseSharedWork(ctx, string(normal(to)), string(wsp), string(session))
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "raise taint")
+	}
+	for _, s := range shared {
+		if s != nil {
+			if err := t.raise(ctx, q, wsp, core.SessionID(*s), to, cause, refs); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

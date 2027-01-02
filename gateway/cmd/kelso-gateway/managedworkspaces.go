@@ -20,6 +20,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/removal"
 	"viakelso.com/kelso/gateway/internal/team"
+	"viakelso.com/kelso/gateway/internal/tokens"
 )
 
 // kelso-gateway admin managed-workspaces: what the operator does with the workspaces of managing apps (37 Lifecycle).
@@ -32,13 +33,18 @@ const managedWorkspacesUsage = `usage: kelso-gateway admin managed-workspaces <c
   resume   lift that (--workspace); a suspension by the app itself stays
   delete   delete it (--workspace); it can be restored for 7 days, by you alone. With --without-grace --yes it can't be
   restore  take a deletion back while it can be restored, also the app's own (--workspace)
-  limit    set how many users it may hold (--workspace, --users); 0 is the default, 1000. Who is there already stays`
+  limit    set how many users it may hold (--workspace, --users); 0 is the default, 1000. Who is there already stays
+  clear-work
+           let a user's work begin clean again (--workspace, --user: a usr_… id, or the app's own id for them). kelso forgets
+           the work keys whose sessions ended more than a day ago, and what their agents have read with them: the app is told
+           that such work is new. With --shared it clears instead what the user's own tokens have read, which every agent of
+           an automated app starts with; that ends those tokens, and the agents' own taint stays`
 
 var managedStates = []string{"creating", "active", managed.StateSuspended, "deleting", "deleted"}
 
 type managedWorkspacesCommand struct {
 	dir string
-	run func(ctx context.Context, o managed.Operator, stdout io.Writer) error
+	run func(ctx context.Context, o managed.Operator, k *tokens.WorkKeeper, stdout io.Writer) error
 }
 
 func parseManagedWorkspaces(args []string, stderr io.Writer) (c managedWorkspacesCommand, err error) {
@@ -66,7 +72,7 @@ func parseManagedWorkspaces(args []string, stderr io.Writer) (c managedWorkspace
 		if *state != "" && !slices.Contains(managedStates, *state) {
 			return c, fmt.Errorf("--state must be one of %v", managedStates)
 		}
-		c.run = func(ctx context.Context, o managed.Operator, stdout io.Writer) error {
+		c.run = func(ctx context.Context, o managed.Operator, _ *tokens.WorkKeeper, stdout io.Writer) error {
 			list, err := o.List(ctx, core.AppID(*app), *state)
 			if err != nil {
 				return err
@@ -77,6 +83,23 @@ func parseManagedWorkspaces(args []string, stderr io.Writer) (c managedWorkspace
 	}
 	wsp := fs.String("workspace", "", "the workspace's id (wsp_…)")
 	var do func(ctx context.Context, o managed.Operator, id core.WorkspaceID) (managed.Workspace, error)
+	if args[0] == "clear-work" {
+		user := fs.String("user", "", "whose work: a user id (usr_…), or the app's own id for them")
+		shared := fs.Bool("shared", false, "what the user's own tokens have read, instead of their work keys")
+		if err := parse(); err != nil {
+			return c, err
+		}
+		if ids.Check(ids.PrefixWorkspace, *wsp) != nil {
+			return c, errors.New("--workspace must be a workspace id (wsp_…)")
+		}
+		if *user == "" {
+			return c, errors.New("--user must say whose work it is")
+		}
+		c.run = func(ctx context.Context, o managed.Operator, k *tokens.WorkKeeper, stdout io.Writer) error {
+			return clearWork(ctx, o, k, core.WorkspaceID(*wsp), *user, *shared, stdout)
+		}
+		return c, nil
+	}
 	noGrace, yes, users := new(bool), new(bool), new(int)
 	switch args[0] {
 	case "show":
@@ -122,7 +145,7 @@ func parseManagedWorkspaces(args []string, stderr io.Writer) (c managedWorkspace
 	if *noGrace && !*yes {
 		return c, errors.New("--without-grace deletes the workspace for good, and nobody can restore it: add --yes")
 	}
-	c.run = func(ctx context.Context, o managed.Operator, stdout io.Writer) error {
+	c.run = func(ctx context.Context, o managed.Operator, _ *tokens.WorkKeeper, stdout io.Writer) error {
 		w, err := do(ctx, o, core.WorkspaceID(*wsp))
 		if err != nil {
 			return err
@@ -140,6 +163,36 @@ func parseManagedWorkspaces(args []string, stderr io.Writer) (c managedWorkspace
 		return printManagedWorkspace(stdout, w, users)
 	}
 	return c, nil
+}
+
+func clearWork(ctx context.Context, o managed.Operator, k *tokens.WorkKeeper, wsp core.WorkspaceID, name string, shared bool, stdout io.Writer) error {
+	if _, err := o.Get(ctx, wsp); err != nil {
+		return err
+	}
+	user, err := k.User(ctx, wsp, name)
+	if err != nil {
+		return err
+	}
+	return o.ClearWork(ctx, wsp, user, shared, func() error {
+		if shared {
+			cleared, err := k.ClearShared(ctx, wsp, user)
+			if err != nil {
+				return err
+			}
+			if !cleared {
+				_, err = fmt.Fprintf(stdout, "The own tokens of %s have read nothing that taints; nothing was changed.\n", user)
+				return err
+			}
+			_, err = fmt.Fprintf(stdout, "The own tokens of %s begin clean again. The ones in use have ended. Agents keep what they took over: clear-work without --shared forgets that.\n", user)
+			return err
+		}
+		done, err := k.ForgetKeys(ctx, wsp, user)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "Forgotten work keys of %s: %d. Still remembered, because their sessions live or ended less than a day ago: %d.\n", user, done.Keys, done.Left)
+		return err
+	})
 }
 
 func cmdManagedWorkspaces(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -190,7 +243,11 @@ func cmdManagedWorkspaces(ctx context.Context, args []string, stdout, stderr io.
 	if err != nil {
 		return err
 	}
-	if err := c.run(ctx, managed.NewWorkspaces(reg, h.db, provisionKeys(h.km), nil, rem).Operator(), stdout); err != nil {
+	work, err := tokens.NewWorkKeeper(tokens.WorkConfig{Store: h.db, Audit: h.alog, Log: log})
+	if err != nil {
+		return err
+	}
+	if err := c.run(ctx, managed.NewWorkspaces(reg, h.db, provisionKeys(h.km), nil, rem).Operator(), work, stdout); err != nil {
 		return err
 	}
 	return deliverAudit(ctx, h, idn, stderr)

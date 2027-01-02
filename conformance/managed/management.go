@@ -14,14 +14,14 @@ func Management(ctx context.Context, t Target) ([]Failure, error) {
 	return management(ctx, t, []Case{{"management discovery", managementDiscovery}, {"client authentication", caseClient}, {"proof", caseProof}, {"workspace management", managementWorkspaces}})
 }
 
-// Assertions checks the assertion grant independently of account-connection support.
+// Assertions checks the assertion grant and its work keys independently of account-connection support.
 func Assertions(ctx context.Context, t Target) ([]Failure, error) {
 	return management(ctx, t, []Case{{"assertion discovery", func(r *run) {
 		managementDiscovery(r)
 		a := r.is(r.send("discovery", "getDiscovery", get, r.url("/.well-known/kelso"), func(string) (http.Header, []byte) { return nil, nil }), http.StatusOK)
 		features, _ := a.body["features"].([]any)
 		r.check(slices.Contains(features, any("user_assertion_v1")), "discovery does not advertise user_assertion_v1")
-	}}, {"key sets", caseKeySets}, {"assertion", caseAssertion}, {"stop", caseStop}})
+	}}, {"key sets", caseKeySets}, {"assertion", caseAssertion}, {"stop", caseStop}, {"work keys", caseWork}})
 }
 
 func management(ctx context.Context, t Target, cases []Case) ([]Failure, error) {
@@ -89,7 +89,12 @@ func managementWorkspaces(r *run) {
 // Restart checks the state a restart must preserve, with one workspace rather than repeating the profile and lifecycle cases.
 func Restart(ctx context.Context, t Target, restart func() error) ([]Failure, error) {
 	return management(ctx, t, []Case{{"restart", func(r *run) {
+		r.workCeiling()
 		ws := r.workspace()
+		chat := "chat-" + Random(20)
+		access, _ := r.working(ws, "u1", chat, "new")
+		h := r.helper(access)
+		agents := r.agents(access, h)
 		once := r.assertion(r.App, r.App.Act, ws, "u1", "catalog:read", nil)
 		form := func() url.Values { return r.userForm(r.App, r.App.Act, once) }
 		before := r.is(r.token("assertion before restart", form), http.StatusOK)
@@ -102,5 +107,7 @@ func Restart(ctx context.Context, t Target, restart func() error) ([]Failure, er
 		after := r.is(r.exchange(r.App, ws, "u1", "catalog:read"), http.StatusOK)
 		r.check(after.text("history") == before.text("history"), "restart changed the history")
 		r.check(after.text("kelso_session") == before.text("kelso_session"), "restart changed the user's work session")
+		access, _ = r.working(ws, "u1", chat, "continued")
+		r.check(r.agents(access, h) == agents, "restart changed the session of a work key")
 	}}})
 }
