@@ -39,6 +39,8 @@ type joinArgs struct {
 	// AllowChanges raises the creation cap (allowChanges) once the broker has joined. Without it a join leaves the cap
 	// as it is: the default, or what this host set before.
 	AllowChanges bool
+	// KMSKey seals the keyring that this join makes; "" for a plain one.
+	KMSKey string
 }
 
 // registration is what join --register-only prints, as one line of JSON: the broker as the gateway knows it now.
@@ -110,6 +112,11 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 	}
 	if _, err := os.Stat(filepath.Join(dir, configFile)); err == nil && !in.Rejoin {
 		return fmt.Errorf("%s already holds a joined broker; pass --rejoin to enrol it again (keeps its identity and state)", dir)
+	}
+	if in.KMSKey != "" {
+		if err := sealedFromTheStart(ctx, dir, in.KMSKey); err != nil {
+			return err
+		}
 	}
 	id, err := loadOrCreateIdentity(filepath.Join(dir, identityFile))
 	if err != nil {
@@ -371,12 +378,12 @@ func initStore(ctx context.Context, dir string, cfg *config, id *tunnel.Identity
 			return err
 		}
 	}
-	kr, err := localfile.New(kp)
-	if err != nil {
-		return err
-	}
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	kr, err := openKeyring(ctx, dir, options{log: log})
+	if err != nil {
+		return err
 	}
 	st, err := openStore(ctx, dir, log, store.Options{KeyWrapper: kr, Workspace: cfg.Workspace, BrokerGroup: cfg.Group})
 	if err != nil {

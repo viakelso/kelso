@@ -2,7 +2,8 @@
 
 kelso keeps its most important keys in one file, the keyring. By default that is a plain file that only the service's user can
 read. If you run kelso on AWS, a KMS key can seal it: then a copy of the file opens only for a machine that may use that key.
-You don't need this to run kelso, and you can go back at any time. Today it works for the gateway, not for the broker.
+You don't need this to run kelso, and you can go back at any time. The steps below are for the gateway; a
+[broker or a broker pool](#a-broker-or-a-broker-pool) has a keyring of its own.
 
 ## What it protects, and what not
 
@@ -64,22 +65,55 @@ Whoever administers your AWS account can change who may use the key, and can dis
 
 A new gateway can begin sealed: `kelso-gateway init --kms-key …`. Then no plain file ever exists.
 
+## A broker or a broker pool
+
+A broker's keyring opens the credentials stored on it, and a pool's keyring those of all its stores. It is set up like the
+gateway's, with these differences:
+
+1. Use **another KMS key and another role** than the gateway's, with `"kms:EncryptionContext:kelso:role": "broker"` in the policy. If
+   both run on one machine they share its role, and the gateway's user can then ask KMS for the broker's key too; it still has to
+   get the broker's file.
+2. Stop the broker or the pool, seal as its user or as root, and start it again:
+
+   ```sh
+   kelso-broker keys seal --kms-key arn:aws:kms:REGION:ACCOUNT:key/ID
+   ```
+
+   For a pool, name the pool's folder with `--state-dir`. Its stores have no keyrings of their own, so a start of the pool asks KMS
+   once, however many stores it has.
+3. A new one can begin sealed: `kelso-broker join --kms-key …` or `kelso-broker pool setup --kms-key …`. The KMS key is tried
+   before the join token is used.
+
+What is different from the gateway:
+
+- **There is no export.** A copy of the folder works only together with the KMS key. If that key is lost, every account on the
+  broker has to be connected again.
+- **The broker's identity isn't sealed.** Whoever has a copy of the folder can't open its credentials, but can still
+  [connect as that broker](../design/04-threat-model.md#tb2--tb3-gateway-to-broker). Revoke the broker when a disk or a backup is lost.
+- **Older copies of the plain file** still open the credentials stored until then. Delete them. If somebody else may have one,
+  end those credentials at their services and connect the accounts again.
+- **A destroyed credential** is destroyed at once, also while KMS is away. An older copy of a pool's folder still opens what it held,
+  for whoever may use the KMS key. So [keep a pool's keyring out of its stores' backup](../design/37-managed-workspaces.md#after-a-restore),
+  sealed or not.
+
 ## Who else on the machine can use the role
 
 Every program that reaches the instance metadata service gets the role's credentials. They open nothing without the file, but
-keep others away from them: run nothing else on the machine, or let your firewall pass `169.254.169.254` only for the gateway's
-user.
+keep others away from them: run nothing else on the machine, or let your firewall pass `169.254.169.254` only for the users of
+the gateway and the broker.
 
 ## When KMS doesn't answer
 
-- A running gateway goes on. It doesn't ask KMS again until its next start.
-- At a start the gateway tries for two minutes and then ends, and your service manager starts it again. A host command
+- A running gateway, broker or pool goes on. It doesn't ask KMS again until its next start.
+- At a start it tries for two minutes and then ends, and your service manager starts it again. A host command
   tries for 15 seconds.
 - If KMS refuses (the key is disabled, the role may not use it), both end at once and name KMS's error.
 
-Disabling the key therefore doesn't stop a running gateway. Stop the gateway itself.
+Disabling the key therefore doesn't stop a running program. Stop the program itself.
 
 ## Changing and leaving
+
+The same commands exist as `kelso-broker keys …`, for a stopped broker.
 
 - **Another KMS key:** `kelso-gateway keys seal --kms-key` with the new ARN.
 - **Rotation in KMS** needs nothing from kelso. It doesn't change the keys in the keyring; `keys rotate-root` does.

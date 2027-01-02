@@ -141,6 +141,40 @@ func TestSealAndUnseal(t *testing.T) {
 	}
 }
 
+// A process that read the plain file before another one sealed it must not write it back: the keys would be on the disk in the
+// clear again, and nobody would know. The same the other way round.
+func TestSealIsNotUndoneByAnOlderReader(t *testing.T) {
+	awskmstest.Start(t)
+	ctx := context.Background()
+	path, _, secret := keyringWith(t)
+	older, err := localfile.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := localfile.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Seal(ctx, "broker", kms(t, awskmstest.BrokerKey)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := older.Rotate(ctx, "wsp_a", keywrap.PurposeMAC); !errors.Is(err, localfile.ErrSealChanged) {
+		t.Fatalf("a change by a reader of the plain file: %v", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || bytes.Contains(b, []byte(secret)) {
+		t.Fatalf("the keys are in the clear again (%v)", err)
+	}
+	if older, err = localfile.Open(ctx, path, "broker", findKMS); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Unseal(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := older.Rotate(ctx, "wsp_a", keywrap.PurposeMAC); !errors.Is(err, localfile.ErrSealChanged) {
+		t.Fatalf("a change by a reader of the sealed file: %v", err)
+	}
+}
+
 // Another program's file, a changed one, and a key that this machine may not open with.
 func TestSealRefusals(t *testing.T) {
 	f := awskmstest.Start(t)

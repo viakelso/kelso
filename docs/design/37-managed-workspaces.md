@@ -1877,7 +1877,7 @@ the other way round:
   pool was off, its stores connect but refuse every call. A store can't join again, so `pool repin --grant-keys` has every store take
   the keys that the gateway's next binding brings. The gateway proves its identity to the pool for that, as at the first binding; if
   the identity may be stolen too, it is replaced first. Credentials, consents and keys that the host revoked stay as they are.
-- Whoever reads the pool's folder has every credential in it. Its key file must not be in the same backup as the stores
+- Whoever reads the pool's folder has every credential in it, unless [a KMS key seals the keyring](../setup/aws-kms.md#a-broker-or-a-broker-pool). Its key file must not be in the same backup as the stores
   ([After a restore](#after-a-restore)).
 
 ### The creation cap of an app

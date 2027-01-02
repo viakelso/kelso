@@ -662,29 +662,37 @@ func newKeyID() (string, error) {
 }
 
 // commit writes next atomically and, on success, makes it the in-memory keyring. Called with mu held.
-func (k *Keyring) commit(next file) error {
+func (k *Keyring) commit(next file) error { return k.commitAs(next, k.seal) }
+
+// commitAs is commit with the seal that the file has from now on, nil for none.
+func (k *Keyring) commitAs(next file, s *seal) error {
+	if err := k.checkSeal(); err != nil {
+		return err
+	}
 	b, err := encode(next)
 	if err != nil {
 		return err
 	}
-	if k.seal != nil {
-		if b, err = k.seal.encode(b); err != nil {
+	check := decode
+	if s != nil {
+		if b, err = s.encode(b); err != nil {
 			return err
 		}
+		check = s.decode
 	}
-	if err := k.replace(b); err != nil {
+	if err := k.replace(b, check); err != nil {
 		return err
 	}
-	k.f = next
+	k.f, k.seal = next, s
 	return nil
 }
 
 // tmpSuffixLen is the length of the random part of a replacement's name, in bytes.
 const tmpSuffixLen = 6
 
-// replace writes b to a fresh 0600 sibling, flushes it, reads it back, renames it over the keyring and flushes the
+// replace writes b to a fresh 0600 sibling, flushes it, reads it back with check, renames it over the keyring and flushes the
 // directory. On any error the old keyring is untouched and the sibling is removed.
-func (k *Keyring) replace(b []byte) (err error) {
+func (k *Keyring) replace(b []byte, check func([]byte) (file, error)) (err error) {
 	dir := filepath.Dir(k.path)
 	suffix := make([]byte, tmpSuffixLen)
 	if _, err := rand.Read(suffix); err != nil {
@@ -729,10 +737,6 @@ func (k *Keyring) replace(b []byte) (err error) {
 	}
 	if !bytes.Equal(back, b) {
 		return errors.New("localfile: keyring read back differs from what was written; keeping the old keyring")
-	}
-	check := decode
-	if k.seal != nil {
-		check = k.seal.decode
 	}
 	if _, err = check(back); err != nil {
 		return err

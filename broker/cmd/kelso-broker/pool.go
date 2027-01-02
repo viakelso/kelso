@@ -123,9 +123,10 @@ func initPool(ctx context.Context, dir string, id *tunnel.Identity, opts options
 			return err
 		}
 	}
-	kr, err := localfile.New(kp)
+	opts.log = poolLog(opts)
+	kr, err := openKeyring(ctx, dir, opts)
 	if err != nil {
-		return fmt.Errorf("keyring: %w", err)
+		return err
 	}
 	lo := store.LimitsOptions{Path: filepath.Join(dir, limitsFile), KeyWrapper: kr}
 	limits, err := store.OpenLimits(ctx, lo)
@@ -195,7 +196,8 @@ func openPool(ctx context.Context, dir string, opts options) (*poolHost, error) 
 	if !cfg.Pool {
 		return nil, errNoPool
 	}
-	h := &poolHost{dir: dir, opts: opts, log: poolLog(opts), id: id, cfg: cfg, apps: map[string]*app{}}
+	opts.log = poolLog(opts)
+	h := &poolHost{dir: dir, opts: opts, log: opts.log, id: id, cfg: cfg, apps: map[string]*app{}}
 	if h.unlock, err = lockPool(ctx, dir, h.log); err != nil {
 		return nil, err
 	}
@@ -217,13 +219,13 @@ func (h *poolHost) close() {
 // open opens what the running pool needs besides.
 func (h *poolHost) open(ctx context.Context) error {
 	var err error
-	if h.kr, err = localfile.New(filepath.Join(h.dir, keyringFile)); err != nil {
-		return fmt.Errorf("keyring: %w", err)
+	if h.kr, err = openKeyring(ctx, h.dir, h.opts); err != nil {
+		return err
 	}
 	if h.limits, err = store.OpenLimits(ctx, store.LimitsOptions{Path: filepath.Join(h.dir, limitsFile), KeyWrapper: h.kr}); err != nil {
 		return fmt.Errorf("limits: %w", err)
 	}
-	if err := h.needOAuthApps(); err != nil {
+	if err := h.needOAuthApps(ctx); err != nil {
 		return err
 	}
 	if err := h.signIn.EndKeys(ctx); err != nil { // the next start or change tries again

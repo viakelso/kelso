@@ -111,6 +111,8 @@ const HOST_COMMANDS = [
   "kelso-broker manage reset", // back to remote with no locks
   "kelso-broker lock set", // the host-created connection, at most read-only, then fully
   "kelso-broker lock clear",
+  "kelso-broker keys seal", // as for the gateway: no AWS role, refused
+  "kelso-broker keys unseal", // the keyring is a plain file already
   "kelso-broker limit reset", // refused: this broker's store is not a pool's
 ] as const;
 
@@ -1044,6 +1046,12 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect(sealed.out).toContain("must be an https:// address or one of this machine");
       expect(await asRoot("kelso-gateway keys unseal")).toContain("plain file already");
       await expectStat(`${DIR}/gateway/keyring.json`, "600", GW_USER, GW_USER);
+      const brokerSealed = await asRootResult(
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI=http://192.0.2.1/ kelso-broker keys seal --kms-key arn:aws:kms:eu-central-1:111122223333:key/none",
+      );
+      expect(brokerSealed.code).not.toBe(0);
+      expect(brokerSealed.out).toContain("must be an https:// address or one of this machine");
+      expect(await asRoot("kelso-broker keys unseal")).toContain("plain file already");
       const gw = host.spawn(["bash", "-lc", "exec kelso-gateway serve"]);
       note("kelso-gateway serve");
       procs.push(gw);

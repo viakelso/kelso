@@ -1,6 +1,6 @@
 # ADR-0069: Seal the keyring file with a KMS key
 
-- Status: proposed; built for the gateway, the broker follows
+- Status: proposed; built for the gateway, the broker and the broker pool
 - Date: 2027-01-02
 - Deciders: maintainers
 - Related: [ADR-0012](0012-envelope-encryption-keywrapper.md), [ADR-0045](0045-recovery-key-handover-in-the-web-admin.md),
@@ -22,18 +22,18 @@
 
 1. **The keyring file can be sealed.** Its content is encrypted (AES-256-GCM) with a data key of its own, and a symmetric KMS
    key wraps that data key. The file names the KMS key, so there is no second setting that could disagree with it.
-2. **The plain file stays the default.** Sealing is a command (`keys seal --kms-key ARN`) or an option of `init` and
-   `keys restore`; `keys unseal` goes back. The keys inside don't change by it.
+2. **The plain file stays the default.** Sealing is a command (`keys seal --kms-key ARN`) or an option of `init`,
+   `keys restore`, `join` and `pool setup`; `keys unseal` goes back. The keys inside don't change by it.
 3. **KMS is asked once, when the file is opened.** The keyring then works from memory as before, and changes are written under
    the same data key. A KMS that is away doesn't touch a running program. At a start, `serve` repeats the request for up to
    two minutes if KMS is unreachable or busy, and ends at once if KMS refuses.
-4. **The seal is bound to the program and the file** by the encryption context: `kelso:role` (`gateway`) and `kelso:keyring` (a
+4. **The seal is bound to the program and the file** by the encryption context: `kelso:role` (`gateway` or `broker`) and `kelso:keyring` (a
    random id). KMS writes the context into its log in the clear, so it names no workspace and no address. Use one KMS key
    for each program.
 5. **Credentials are the machine's own**: the role of an EC2 instance (IMDSv2 only) or of a container. There is no setting for
    an access key, since that would be a second secret lying beside the first.
 6. **The recovery export holds the keys, not the sealed file.** It opens with the recovery key alone, also when the KMS key is
-   lost.
+   lost. A broker has no export, as before: a lost KMS key means connecting its accounts again.
 7. **kelso sends the two requests itself** (`pkg/keywrap/awskms`: `Encrypt` and `Decrypt`, Signature Version 4, standard library).
 
 ## Consequences
@@ -46,6 +46,10 @@
   copy from before they open that one and the workspace keys in it for good.
 - Disabling the KMS key doesn't stop a running program; stop the program for that.
 - A start depends on KMS, and so does every host command that opens the keyring.
+- A pool deletes a key version from the file at once, also while KMS is away. As with a plain file, an older copy of the file
+  still has that version, for whoever may use the KMS key.
+- A broker's identity keys lie in a file of their own and aren't sealed: a copy of its folder opens no credential, but still
+  connects as that broker until it is revoked.
 - Losing the KMS key without a keyring export loses the gateway's keys, and with them everything sealed in its database.
 
 ## Alternatives considered
