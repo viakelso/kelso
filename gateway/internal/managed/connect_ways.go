@@ -12,8 +12,8 @@ type SignInWay struct {
 }
 
 const (
-	gitHubRepos  = "Read and change all your repositories, private ones included, with their code, settings and webhooks"
-	gitHubOrgs   = "Manage projects, invitations, team memberships and webhooks of your organisations"
+	gitHubRepos  = "Read and change all your repositories, private ones included, with their code, settings, webhooks and who has access"
+	gitHubOrgs   = "Manage your own projects, and the projects, invitations, team memberships and webhooks of your organisations"
 	googleWho    = "See your email address and the personal info that you made public"
 	googleMail   = "Read, write, send and delete your mail, and see your mail settings"
 	googleEvents = "See and change the events in all your calendars, and see the list of your calendars"

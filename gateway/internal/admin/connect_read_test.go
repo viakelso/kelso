@@ -3,6 +3,7 @@ package admin_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"viakelso.com/kelso/conformance/testkit/canary"
@@ -31,7 +32,10 @@ func TestConnectPortKeepsAReadOnlyChoice(t *testing.T) {
 		{"oauth_user", brokerlocal.AccessReadWrite, []string{"im:read", "chat:write"}, false},
 	} {
 		w := newPortWorldFor(t, "slack", c.authorization)
-		var ceiling struct{ Access string }
+		var ceiling struct {
+			Access string
+			Roots  []string `json:"root_principals"`
+		}
 		w.q(func(q *store.Queries) error {
 			rows, err := q.ConnectionGet(w.ctx, string(w.wsp), string(w.binding.Connection))
 			if err != nil || len(rows) != 1 {
@@ -41,6 +45,9 @@ func TestConnectPortKeepsAReadOnlyChoice(t *testing.T) {
 		})
 		if ceiling.Access != c.access {
 			t.Errorf("%s: the session is created with %q access, want %q", c.authorization, ceiling.Access, c.access)
+		}
+		if !slices.Equal(ceiling.Roots, []string{string(w.binding.Owner)}) {
+			t.Errorf("%s: the personal connection is for %v, not for its owner", c.authorization, ceiling.Roots)
 		}
 		if err := storetest.Exec(t, w.db, `UPDATE connect_sessions SET state = 'started', action = 'stage', generation = '1' WHERE workspace_id = $1 AND id = $2`, string(w.wsp), w.binding.Session); err != nil {
 			t.Fatal(err)

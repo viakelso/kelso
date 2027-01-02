@@ -329,12 +329,12 @@ func (s *ConnectSessions) Back(ctx context.Context, wsp core.WorkspaceID, id, li
 // nor a caller that goes away stops an order on its way to the broker.
 func (s *ConnectSessions) Settle(ctx context.Context, wsp core.WorkspaceID, id string, wait time.Duration) {
 	ctx = context.WithoutCancel(ctx)
-	until := time.NewTimer(wait)
-	defer until.Stop()
+	waiting, done := context.WithTimeout(ctx, wait)
+	defer done()
 	for {
 		ran := make(chan error, 1)
 		s.running.Go(func() {
-			ctx, cancel := context.WithTimeout(ctx, connectTryTime)
+			ctx, cancel := context.WithTimeout(ctx, connectTryTime+connectReportTime) // a try that took all its time is still recorded
 			defer cancel()
 			ran <- s.Run(ctx, wsp, id)
 		})
@@ -343,12 +343,12 @@ func (s *ConnectSessions) Settle(ctx context.Context, wsp core.WorkspaceID, id s
 			if err != nil { // kept with the session, and reported by the round
 				return
 			}
-		case <-until.C:
+		case <-waiting.Done():
 			return
 		}
 		var action string
-		err := s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-			r, e := q.ConnectSessionGet(ctx, string(wsp), id)
+		err := s.cfg.Workspaces.st.WithWorkspace(waiting, wsp, func(q *store.Queries) error {
+			r, e := q.ConnectSessionGet(waiting, string(wsp), id)
 			action = r.Action
 			return e
 		})
@@ -357,7 +357,7 @@ func (s *ConnectSessions) Settle(ctx context.Context, wsp core.WorkspaceID, id s
 		}
 		// The round or another request has the order.
 		select {
-		case <-until.C:
+		case <-waiting.Done():
 			return
 		case <-time.After(100 * time.Millisecond):
 		}

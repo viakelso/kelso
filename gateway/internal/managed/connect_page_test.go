@@ -835,6 +835,53 @@ func TestConnectSettleOutlivesItsCaller(t *testing.T) {
 	}
 }
 
+// A broker that never answers takes the order's whole time. That it failed is still recorded, or the next try wouldn't wait longer.
+func TestConnectSettleRecordsATryThatTookAllItsTime(t *testing.T) {
+	t.Parallel()
+	w := newConnectWorld(t)
+	c := w.create()
+	if err := w.engine.Start(t.Context(), w.workspace.ID, c.ID, c.URL[strings.LastIndex(c.URL, "/")+1:], browserCookie()); err != nil {
+		t.Fatal(err)
+	}
+	w.pool.blockedContext = func(ctx context.Context, _ managed.StagingAction) { <-ctx.Done() }
+	w.engine.Settle(t.Context(), w.workspace.ID, c.ID, time.Millisecond)
+	w.engine.Wait()
+	if n := w.fix.Scalar(`SELECT failures::bigint FROM connect_sessions WHERE id = $1`, c.ID); n != int64(1) {
+		t.Errorf("%v failures recorded", n)
+	}
+}
+
+// A database that stops answering between an order and the look at what came of it doesn't keep the caller longer than they were to
+// wait.
+func TestConnectSettleEndsWhileTheDatabaseIsStuck(t *testing.T) {
+	w := newConnectWorld(t)
+	c := w.create()
+	cookie, state := w.start(c)
+	code := w.stage(c, cookie, state)
+	if _, err := w.engine.Complete(t.Context(), w.by, w.workspace.ID, c.ID, code, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	stuck := make(chan struct{})
+	w.pool.activating = func() { // the order's transaction has the table: whoever waits for it now gets it next
+		go func() {
+			defer close(stuck)
+			w.fix.Exec(`DO $$ BEGIN LOCK TABLE connect_sessions IN ACCESS EXCLUSIVE MODE; PERFORM pg_sleep(8); END $$`)
+		}()
+		for w.fix.Count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	began := time.Now()
+	w.engine.Settle(t.Context(), w.workspace.ID, c.ID, 2*time.Second)
+	if took := time.Since(began); took > 6*time.Second {
+		t.Errorf("waited %s", took)
+	}
+	<-stuck
+	if got := w.get(c.ID); got.State != "completed" {
+		t.Errorf("the session is %s", got.State)
+	}
+}
+
 // A product that completes a session while the broker is slow learns soon that it is completing. Its order goes on and is sent
 // once, however often the call is repeated.
 func TestConnectCompletionAnswersBeforeASlowBroker(t *testing.T) {

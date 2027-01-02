@@ -54,6 +54,7 @@ type connectPool struct {
 	blockedContext     func(context.Context, managed.StagingAction)
 	answer             func(*managed.StagingResult)
 	published, retired int
+	activating         func() // in the transaction that records an activation
 }
 
 func (p *connectPool) Offers(context.Context, core.WorkspaceID) (managed.SignInOffers, error) {
@@ -74,7 +75,11 @@ func (p *connectPool) Activated(ctx context.Context, q *store.Queries, wsp core.
 	p.published++
 	unreported := p.unreported > 0
 	p.unreported--
+	activating := p.activating
 	p.mu.Unlock()
+	if activating != nil {
+		activating()
+	}
 	if unreported {
 		return managed.ErrUnreported
 	}

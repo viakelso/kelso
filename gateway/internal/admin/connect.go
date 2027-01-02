@@ -156,7 +156,9 @@ func (p connectPort) spec(ctx context.Context, wsp core.WorkspaceID, b managed.S
 	s, err := p.a.newSpec(ctx, connectPrincipal(wsp, b), &gen.ConnectionCreate{Label: "account-" + strings.TrimPrefix(b.Session, string(ids.PrefixConnectSession)), Connector: b.Connector, Major: &major, BrokerGroup: group, Scope: &scope}, false)
 	if err == nil && readOnlyChoice(b) {
 		// The service may grant more than it was asked for.
+		roots := s.ceiling.RootPrincipals
 		s.ceiling = presetCeiling("read-only", s.m)
+		s.ceiling.RootPrincipals = roots
 	}
 	return s, err
 }
