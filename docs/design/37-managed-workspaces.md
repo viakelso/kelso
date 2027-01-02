@@ -505,7 +505,7 @@ request. `can_pass` stands beside it and says whether the same request may succe
 | `workspace_deleted` | gone for good | no | 400 `invalid_grant` | 403 |
 | `user_unknown` | the workspace never had such a user, or removed them | no | 400 `invalid_grant` | 403 |
 | `user_disabled` | the user is there but disabled; the same code and answer as for [every other token](05-identity-and-tokens.md) | yes | 400 `unauthorized_client` | 403 |
-| `ceiling_denied` | outside the ceiling, or a connector that [isn't offered](#oauth-apps); `detail` names the scope, connector, operation or permission, or `grace` | yes | 400 `invalid_scope` | 403 |
+| `ceiling_denied` | outside the ceiling, or a connector or a [way to sign in](#choosing-how-a-person-signs-in) that [isn't offered](#oauth-apps); `detail` names the scope, connector, operation or permission, the connector and the way, or `grace` | yes | 400 `invalid_scope` | 403 |
 | `app_limit_reached` | an hourly limit; `detail`: `users` or `destructions` | yes | 429 `temporarily_unavailable` | 429 |
 | `check_unavailable` | the live check can't read what it needs | yes | 503 `temporarily_unavailable` | 503 |
 | `internal` | an error of kelso | yes | 500 `server_error` | 500 |
@@ -696,14 +696,60 @@ product must do the same. A direct call isn't proof that a person confirmed anyt
 ## Connecting an account
 
 ```
-product server → POST …/connect-sessions {user, connector, return_url, state[, connection]} → a session, with its url
+product server → POST …/connect-sessions {user, connector, return_url, state[, sign_in, connection]} → a session, with its url
 browser        → url → page in the product's style → provider → kelso's callback → return_url?session&state[&code]
 product server → POST …/connect-sessions/{id}/complete {code, user}             → the session, completed
 ```
 
 `connection` names the connection to sign in to again; then only the same account will do. Without it any account is
 taken, and one the user has connected already is [reconnected](#two-sign-ins-to-one-account). `state` is the product's own random
-value for this browser and has nothing to do with the session's `state`, which says how far it is.
+value for this browser and has nothing to do with the session's `state`, which says how far it is. `sign_in` is
+[the way to sign in](#choosing-how-a-person-signs-in); a product that has no wish leaves it out.
+
+### Choosing how a person signs in
+
+Some services know several ways to sign in: Slack connects the person or the app's bot, and some have one only to read. The
+product's list of connectors names those that the pool offers, and a session takes one of them:
+
+```
+GET /v1/managed-workspaces/connectors?workspace=wsp_…
+
+200 {"new_accounts": "changes_allowed", "items": [{"connector": "slack", "name": "Slack", "offered": true, "oauth_app": "host", "sign_ins": [
+      {"id": "oauth_app", "description": "As the app's bot, in the channels it is added to", "signs_in_as": "bot",
+       "asks_for": ["Read the channels that the bot is in, …", "Send, change and delete messages, …", …], "asks_to_write": true, "default": true},
+      {"id": "oauth_user_read", "description": "As yourself, only to read", "signs_in_as": "person",
+       "asks_for": ["Read all public channels, and the private channels and direct messages that you are in, …", …], "asks_to_write": false, "default": false}, …]}, …]}
+
+POST /v1/managed-workspaces/{ws}/connect-sessions
+{"user": "u_81…", "connector": "slack", "sign_in": "oauth_user_read", "return_url": "https://app.example/connected", "state": "…"}
+
+201 {"id": "cse_…", "state": "created", "user": "u_81…", "connector": "slack", "sign_in": "oauth_user_read", "new_accounts": "changes_allowed", …}
+```
+
+- **The id is the connector's own name for the way** (its manifest's authorization) and never changes its meaning. The texts are
+  English words for people and may change. They say what the services' documentation says of the rights that kelso asks for, and rather
+  too much than too little; the service words its own page. Notion is asked for no rights: what its app may do is set at Notion, so its
+  words name the most that can be.
+- **What each way asks for is known without a workspace too,** so a product can explain it to somebody new. The list then has all ways
+  of each connector that the app may use, without `offered`; a workspace's pool may offer fewer.
+- **A wrong choice is refused before there is a link:** an id that the connector doesn't have with `invalid_input`, one that isn't
+  offered in this workspace with `ceiling_denied`. If it stops being offered later, the link doesn't work any more; no other way takes
+  its place.
+- **The choice is bound to the session.** kelso's page says which one it is, and the broker signs in with exactly that one.
+- **Without a choice** the one marked `default` is taken, and the session names none. When `connection` is given, its own way is
+  kept where kelso knows it, and the session names it: signing in as the bot instead would end with `other_account`.
+- **Only to read** holds whatever the service grants. A new connection gets a ceiling that only reads, and that becomes
+  [the account's limit](#the-account-keeps-its-limit): who later connects the same account with a way that writes still only reads, with
+  `limited: true`, until the pool's host opens it. An account that is connected already and is signed in to again only to read keeps its
+  ceiling; the broker refuses writes because the person didn't agree to them, and signing in again with the other way brings them back.
+- **Slack has one bot for each of its workspaces.** If another user has it connected, the session fails with `bot_already_connected`, and
+  the product can offer a way with `signs_in_as: person`.
+
+`new_accounts` says what the pool's host lets an account do that is connected from now on
+([the creation cap](#the-creation-cap-of-an-app)): `read_only`, or `changes_allowed`. Absent means not known, and a product treats it so and
+not as a permission. It is information for the person and no promise: the broker decides when the account is connected, and the
+connection's `limited` says what came of it. With `read_only` the page says it in a sentence. A session for a connected account doesn't
+have it, because that account keeps what it may do.
 
 ### What each side must do
 
@@ -758,6 +804,8 @@ completing a session all answer with the same object:
 | `id` | always | `cse_…`; no secret, and proves nothing |
 | `state` | always | one of the [states](#states) |
 | `user`, `connector` | always | as given at creation; `user` is the product's `external_id` |
+| `sign_in` | when one was chosen, or kept with `connection` | the [way to sign in](#choosing-how-a-person-signs-in) that the session is bound to |
+| `new_accounts` | only in the answer that creates the session, for a new account, when it is known | `read_only` or `changes_allowed` |
 | `deadline` | in `created`, `started`, `awaiting_completion` | when this state expires |
 | `url` | only in the answer that creates the session | the link for the browser. It is given once; a lost one means a new session |
 | `reason` | in `failed`, `cancelled` | from the list below |
@@ -797,6 +845,7 @@ read names it: no session, list of connections, event, log entry or error.
 | `failed` | `declined` | the person said no at the service |
 | `failed` | `other_account` | reconnecting, but another account was chosen |
 | `failed` | `already_connected` | the account belongs to another user's connection in this workspace; neither is named |
+| `failed` | `bot_already_connected` | the same for the app's bot, which a service's workspace has once: another user has it connected. Signing in as a person can work |
 | `failed` | `account_busy` | the account's old credential couldn't be destroyed yet; trying again later can work |
 | `failed` | `account_limited` | the operator has [blocked or limited this account](#an-account-the-operator-has-limited); trying again doesn't help |
 | `failed` | `other_person` | the product completed the session for another user than the one it was made for |
@@ -828,13 +877,17 @@ is **accepted**: in one transaction it fixes the code and the user of that call 
 
 - *The session as it is now* is `200`, or `202` while it is `completing`. It works as long as the session can be read,
   also after the code has run out, and never starts or changes anything.
+- `complete` answers after **5 seconds** at most, and a moment for kelso's own work: with `202` when the broker hasn't decided by then.
+  The order to the broker goes on, and no repeat sends a second one. So a product gives the call 10 seconds or more, and reads the
+  session, or repeats the call, until it is final. There is no `wait=none` as for
+  [disconnecting](#destroying-a-credential): there it means that nothing may be waited for, not how soon the answer comes.
 - *Refused* is always `403` with the code `connect_code_invalid`, and changes nothing. This includes the right code with
   another user than the accepted call named.
 - With `other_person` the staged credential can't be used from that moment, and its destruction is ordered. The state
   doesn't say that the broker has confirmed it.
 
 **Cancelling** answers with the session too: `200` in its final state, which may be one it had before, or `202` while
-the broker decides whether an activation came first.
+the broker decides whether an activation came first. It waits for that for 5 seconds at most too.
 
 ### Staged credentials
 
@@ -1153,7 +1206,7 @@ kelso.
 
 - **The reason says no more than that:** not which limit it is, who set it, or whether somebody else has the account
   connected. So the broker looks at the operator's limits before it looks for another connection to the account, and a
-  limited account never gives `already_connected`, `account_busy` or `superseded`. Only `other_account` comes first: it is
+  limited account never gives `already_connected`, `bot_already_connected`, `account_busy` or `superseded`. Only `other_account` comes first: it is
   about the account the person chose.
 - The broker checks at staging and again at activation, so `complete` can answer it too.
 - A connection to the account that works already stays, within [the account's limit](#the-account-keeps-its-limit), and
@@ -1180,8 +1233,8 @@ connection and the newer one reconnects it. Completed the other way round, the n
 older one is superseded. Both orders leave one connection, with the newer credential. If both activations wait for the
 broker, their order is open: the older session may end either way, and one connection stays, with the newer credential.
 If the newer one is cancelled or runs out before there is any connection, the older one still makes it.
-If the connection belongs to another user, the session ends `failed` with `already_connected`, at staging or at
-activation.
+If the connection belongs to another user, the session ends `failed` with `already_connected`
+(`bot_already_connected` for the app's bot), at staging or at activation.
 
 A sign-in may have been staged before the connection existed, in a slot of its own. When an activation makes the
 connection, sign-ins of the same user to the same account that are still staged count as staged for it: the broker
@@ -1813,7 +1866,10 @@ flag new accounts are read only, and the command says so and names the flag.
   goes through and ends with a connection within the present cap.
   An account that is connected goes on as it is until it is disconnected, or until the host narrows it.
 - **The product sees it.** What a product can ask for isn't refused but cut, and the connection says `limited: true`, when it is connected and
-  in the list. A size of files that the connector wouldn't exceed anyway is no such cut. Before anybody connects, the list of connectors doesn't say it yet.
+  in the list. A size of files that the connector wouldn't exceed anyway is no such cut.
+  Before anybody connects, `new_accounts` in [the list of connectors and in a new session](#choosing-how-a-person-signs-in) says whether
+  new accounts are read only, and the connect page tells the person. The broker reports it with its offers, by the cap that counts for
+  the store. Nothing is decided by that report.
 - A pool from before this setting has none, so its apps are read only, as they were. A store whose cap was changed there keeps it.
 
 ### After a restore
@@ -1932,7 +1988,7 @@ not acquire independent service budgets.
 Slack offers bot, read-only person, full person and person without search authorizations. Only the selected
 token is retained when one install returns both bot and person tokens. Identity is `auth.test`'s team and user:
 for the bot this is the bot user, not its installer. Another person's connection to that bot in the same managed
-workspace returns `already_connected` without account metadata: "This Slack bot is already connected by somebody
+workspace returns `already_connected` without account metadata, which the session calls `bot_already_connected`. The page says: "This Slack bot is already connected by somebody
 else in this workspace." Separate stores can retain the same installation;
 ending one destroys only its local copies, reports `not_ended`, and does not revoke or uninstall it at Slack.
 The service may still list the app. A pool does not infer exclusive ownership from an installation.
@@ -1973,12 +2029,16 @@ so later changes are reported too. Host-list changes use their existing notifica
 availability; the slot consents and [abilities](40-oauth-app-use.md#permitted-use) still decide permitted use.
 `listManagedConnectors` reads them.
 
+Beside the offers, `SignInOffers.new_accounts` says what the [creation cap](#the-creation-cap-of-an-app) that counts for the store lets a new
+account do: `read_only` or `changes_allowed`. An empty one, as from a broker before this field, or a word that the gateway doesn't know
+means not known. A change of the cap is reported like a change of the offers. The gateway only passes it on.
+
 Which app may be used for whom, and what a shared app is closed to, is in [40](40-oauth-app-use.md#permitted-use): for some
 services the host's app isn't available to outside products unless the operator permits it.
 
-The same list says, in words for people, what the service will ask the person for, and whether that includes writing, so
-that a product can explain it before. Choosing between reading and writing per session comes with the first offered
-connector whose service has a narrower form; GitHub's OAuth apps have none for private repositories.
+The same list says for each way to sign in, in words for people, what the service will ask the person for, and whether that
+includes writing, so that a product can explain it before and [let the person choose](#choosing-how-a-person-signs-in). GitHub has
+one way: its OAuth apps have no narrower form for private repositories.
 
 - The secret is set on the pool host and stays in the pool. Setting it through the API, sealed to the pool, comes later.
   The commands are `kelso-broker pool oauth-app set`, `allow`, `refuse`, `forget-previous`, `remove` and `list`. An app set
@@ -2260,7 +2320,7 @@ of `. ~ : |`; there is no `@`, so an e-mail address isn't taken.
 | `POST /{ws}/connect-sessions`, `GET`, `DELETE /{ws}/connect-sessions/{id}` | start, read, cancel |
 | `POST /{ws}/connect-sessions/{id}/complete` | activate |
 | `GET /{ws}/connections`, `DELETE /{ws}/connections/{id}` | read, with their health and the [state of a destruction](#destroying-a-credential) (`active` before one); disconnect with destruction |
-| `GET /connectors` | what can be offered, with whose OAuth app, and what the service asks for |
+| `GET /connectors` | what can be offered, with whose OAuth app, in which [ways to sign in](#choosing-how-a-person-signs-in), and what new accounts may do |
 | `GET /v1/managing-app/keys`, `DELETE /v1/managing-app/keys/{kid}` | the app's own keys; retire one |
 
 Operations, watches and events are the existing API, with the user's token. Counts of use per workspace are added
@@ -2365,8 +2425,8 @@ reading. An account already connected by somebody else is refused on the page wi
 `GET /v1/managed-workspaces/connectors?workspace=wsp_…` says what can be connected in that workspace. The OAuth apps are
 known only to its pool: without the parameter, and until the pool has reported, `offered` is absent instead of guessed.
 A session can be created before that report too; its page waits, and the link isn't used up until the pool offers the service.
-Somebody else's workspace is answered like an unknown one. The page signs in to what the pool offers with OAuth. Where a
-pool offers several sign-ins for a service, a session takes the first; a product can't choose between them yet.
+Somebody else's workspace is answered like an unknown one. The page signs in to what the pool offers with OAuth, in
+[the way the product chose](#choosing-how-a-person-signs-in).
 
 ## Branding
 

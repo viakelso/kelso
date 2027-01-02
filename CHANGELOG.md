@@ -51,6 +51,25 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   connector operations answer, and discovery names `connect_sessions`. `listManagedConnectors` takes an optional `workspace`;
   without it `offered` is absent where only a workspace's pool knows. A session can fail with `refresh_required`.
 
+- A product can choose how its customer signs in: at Slack as the person, only to read or also to write, or as the app's bot; at
+  GitLab and Linear only to read; at Google narrower sets. `listManagedConnectors` names the offered ways in `sign_ins`, and
+  `createConnectSession` takes one as `sign_in`. Without it the default is used, as before; signing in to a connection again keeps
+  its way. kelso's page says what was chosen. An account that is first connected only to read stays so in that workspace until the
+  pool's host opens it.
+
+- `listManagedConnectors` says for every way to sign in what the service asks the person for, also at Slack, GitLab, Linear, Notion
+  and Google, and without a `workspace` too, so that a product can explain it to somebody new.
+
+- Completing or cancelling a connect session answers after about 5 seconds at most, with 202 when the broker hasn't decided yet.
+  Before, it could take 20, and callers that gave up earlier never saw the 202. The work goes on, and repeating the call is safe.
+
+- A product and its customer learn before connecting that the pool's host allows new accounts only to be read: `new_accounts` in
+  the list of connectors and in a new connect session, and a sentence on kelso's page. Absent means not known, as with a broker
+  that doesn't report it yet.
+
+- Changed contract: `asks_for` and `asks_to_write` of `listManagedConnectors` are now in each entry of `sign_ins`. A connect session
+  for an app's bot that another user has connected fails with `bot_already_connected` instead of `already_connected`.
+
 - A managed user's token and its derived agents can read their identity and their own accepted personal accounts
   in the authenticated workspace, without what concerns only the operator. Reads follow token constraints and the host's
   connector ceiling; ordinary apps keep their existing consent checks.
