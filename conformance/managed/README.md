@@ -2,6 +2,7 @@
 
 For whoever builds a product on managed workspaces, or the gateway's side of them. The rules are in
 [design 37](../../docs/design/37-managed-workspaces.md), the shapes in [the OpenAPI document](../../api/openapi/kelso.v1.yaml).
+New to kelso? [Build a product on kelso](../../docs/setup/product.md) comes first.
 
 - `fake`: a gateway in memory, with the broker and the service it needs. It speaks HTTPS on loopback and follows the
   contract: DPoP with a nonce each time, assertions, the refusals, both state machines, one event queue.
@@ -102,6 +103,10 @@ counts only their requests. Other customers may connect, call and delete at the 
   through its page while the suite runs.
 
 ## Using the TypeScript sample
+
+[Build a product on kelso](../../docs/setup/product.md) starts a small product made of the sample, with one command:
+[managed-product-main.ts](../../web/packages/sdk-ts/examples/managed-product-main.ts) adds the HTTPS server, a test
+sign-in and the store for tests. This section is for a program of your own.
 
 The sample and the fragments below are TypeScript modules, not a complete `main.ts` that `node main.ts` starts.
 The SDK is not published: use the source checkout, preserving the sample's relative imports, or link the local

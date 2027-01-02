@@ -161,6 +161,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   to, it refuses with `check_unavailable`, and with `invalid_input` where there is no way to keep, as with a pasted token. The broker refuses too.
   A session that names no `connection` takes the default, also for an account that is connected already.
 
+- [Build a product on kelso](docs/setup/product.md) is a guide from nothing to the first customer's call. Its small product starts with
+  `pnpm sample-product FOLDER` in `web/packages/sdk-ts`. The buttons of the fake gateway's pages now work in a real browser.
 - The fake gateway for products (`kelso-fake-managed`) offers Slack beside GitHub, with the bot and the person, also only to read, and
   can play a host that lets new accounts only be read. Its README says how to reach each case.
 

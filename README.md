@@ -127,20 +127,20 @@ own login. [Claude Code's MCP guide](https://code.claude.com/docs/en/mcp) and
 
 ## Building a product on kelso
 
-A [registered app](docs/adr/0031-registered-app-clients.md) can ask an existing kelso user for access to their
-workspace's connections today. An administrator registers the app and its public key; the user signs in and approves
-its access. The app uses PKCE, key authentication and DPoP, and calls stay within what the user and the broker allow.
+Your product can let its own customers connect their accounts through kelso, without giving them kelso accounts: it gets
+a [managed workspace](docs/design/37-managed-workspaces.md) for each customer, and the people sign in at the service from
+a page in the product's style. This works for GitHub, GitLab.com, Google, Linear, Notion and Slack.
+**[Build a product on kelso](docs/setup/product.md)** goes step by step from a fake gateway on your computer to the first
+customer's call on a gateway of your own, and says what is not there yet.
 
-A product that creates a workspace for each customer and connects accounts without giving those customers kelso
-accounts needs [managed workspaces](docs/design/37-managed-workspaces.md). The gateway keeps managing apps and keys,
-creates workspaces and users, sets their policy within the app's limits, and lets their people connect accounts on a page
-in the product's style. A workspace is deleted after its grace period; revoking its access at the services is not
-implemented yet. A product can be built and tested against a [fake gateway and a suite](conformance/managed/README.md).
+kelso destroys the credentials when a connection, a person or a workspace is removed. It ends the access at the service
+itself only for some GitHub tokens, when the whole workspace is deleted.
 
-The TypeScript SDK is source in this repository, not a published package. The sample needs your own store and HTTPS
-return handler; its [guide](conformance/managed/README.md#using-the-typescript-sample) names the test-only memory store
-and how to run TypeScript. `make sdk-ts-dev` runs the existing sample's conformance tests against the fake. It does not
-install kelso or connect real accounts.
+For people who already use kelso there is the [registered app](docs/setup/product.md#the-other-kind-a-registered-app): an
+administrator registers it, and each user approves its access to their own connections.
+
+The TypeScript SDK is source in this repository, not a published package. `make sdk-ts-dev` runs its conformance tests
+against the [fake gateway](conformance/managed/README.md).
 
 ## How it works
 
