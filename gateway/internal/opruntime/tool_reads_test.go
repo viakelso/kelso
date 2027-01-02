@@ -29,7 +29,14 @@ func toolReadEnv(t *testing.T, clock core.Clock, log opruntime.MCPUsage, sink *a
 		kit.Op[toolIn, toolOut]{ID: "demo.page.get", Version: 1, Title: "Get", Summary: "Get {title}",
 			Run: func(ctx kit.Ctx, in toolIn) (out toolOut, err error) {
 				if kit.ByTool(ctx) {
-					return out, kit.CallTool(ctx, "docs/get", map[string]any{"name": in.Title}, &out)
+					err := kit.CallTool(ctx, "docs/get", map[string]any{"name": in.Title}, &out)
+					switch se := (*kit.Error)(nil); {
+					case errors.As(err, &se) && se.Message == "too long":
+						return out, kit.CallTool(ctx, "docs/get", map[string]any{"name": in.Title, "short": true}, &out)
+					case errors.As(err, &se) && se.Message == "locked":
+						return out, &kit.CallError{Code: problem.Conflict, Reason: "the page is locked"}
+					}
+					return out, err
 				}
 				return out, ctx.Do(&kit.Request{Method: "GET", PathTemplate: "/pages/{title}", PathParams: map[string]string{"title": in.Title}}, &out)
 			}},
@@ -256,5 +263,38 @@ func TestReadWithoutAWayNamesTheRule(t *testing.T) {
 	var ke *kelso.Error
 	if !errors.As(err, &ke) || ke.Code != problem.ProviderRule || !strings.Contains(ke.Detail, "Demo's rule") || e.sent() != 0 {
 		t.Errorf("%v, %d sent", err, e.sent())
+	}
+}
+
+// A tool that refuses one form of a page may give another: then the read has succeeded, and so do the preview and the write. If the
+// read op refuses the page for what the tool said, that is the call's error, with its reason.
+func TestReadThatGoesOnAfterItsToolRefuses(t *testing.T) {
+	for says, want := range map[string]problem.Code{"too long": "", "locked": problem.Conflict} {
+		wrong := func(err error) bool { return (err != nil) != (want != "") || err != nil && kelso.CodeOf(err) != want }
+		e := toolReadEnv(t, testkit.NewClock(ruleStart), nil, &auditSink{})
+		next := e.router.Func
+		e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			if call := req.Exec.GetMcp(); call.GetTool() == "get" && !strings.Contains(string(call.GetArguments()), "short") {
+				r := toolResult(`{"result":{"isError":true,"content":[{"type":"text","text":"` + says + `"}]}}`)
+				r.ExecId = req.Exec.GetExecId()
+				return core.ExecResult{Result: r}, nil
+			}
+			return next(req)
+		}
+		ctx := context.Background()
+		def, op, err := e.cat.Resolve(ctx, principal, e.conn, "demo.page.set", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := e.rt.Preview(ctx, principal, def, op, json.RawMessage(`{"title":"a"}`))
+		if wrong(err) || want == "" && p.Text != "now screened" || want != "" && !strings.Contains(err.Error(), "the page is locked") {
+			t.Errorf("%s: preview %q, %v", says, p.Text, err)
+		}
+		if _, err := e.rt.Plan(ctx, principal, def, op, json.RawMessage(`{"title":"a"}`)); wrong(err) {
+			t.Errorf("%s: plan %v", says, err)
+		}
+		if _, err := e.run(t, "demo.page.set", `{"title":"a"}`, core.OutcomeAllow); wrong(err) {
+			t.Errorf("%s: run %v", says, err)
+		}
 	}
 }

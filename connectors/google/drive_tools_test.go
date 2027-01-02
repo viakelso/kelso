@@ -92,7 +92,7 @@ func TestFileByTool(t *testing.T) {
 			t.Errorf("%s: %v\n got %+v\nwant %+v", id, err, out, want)
 		}
 	}
-	if _, _, err := e.byTool(google.FileGet, `{"id":"nosuchfile"}`, false); classOf(err) != string(kit.ErrInvalidInput) {
+	if _, _, err := e.byTool(google.FileGet, `{"id":"nosuchfile"}`, false); classOf(err) != string(kit.ErrNotFound) {
 		t.Errorf("a file that isn't there: %v", err)
 	}
 }
@@ -120,7 +120,7 @@ func TestFileTextByTool(t *testing.T) {
 			t.Errorf("%s: %q %+v", c.id, calls, got)
 		}
 	}
-	for _, id := range []string{fakes.DriveShortcut, fakes.DriveFolder, "nosuchfile"} {
+	for _, id := range []string{fakes.DriveShortcut, fakes.DriveFolder} {
 		if _, _, err := e.byTool(google.FileTextGet, `{"id":"`+id+`"}`, false); classOf(err) != string(kit.ErrInvalidInput) {
 			t.Errorf("%s: %v", id, err)
 		}

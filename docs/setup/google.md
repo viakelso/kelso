@@ -103,7 +103,8 @@ If you don't need two apps, the full sign-in on one connection avoids it.
   Keep the op scope: a call without the target counts as every value, so an unscoped recipient deny would refuse
   every Google op that names no recipient (`google.draft.list`, the reads).
 - *Trash, never delete:* `google.message.trash` and `google.message.untrash` (risk 3, like a label change) move a
-  message to the trash and back; Gmail deletes mail in the trash after 30 days. No op deletes mail permanently
+  message to the trash and back; Gmail deletes mail in the trash after 30 days. Out of the trash, a message isn't in the
+  inbox again: adding the label `INBOX` puts it there. No op deletes mail permanently
   (that would need the full `https://mail.google.com/` scope).
 - *Deleting events:* `google.calendar.event.delete` is a floor op (a person approves it, seeing the event's title
   and time). It mails nobody by default (`send_updates` `none`); to mail a cancellation, set `send_updates` and
@@ -166,11 +167,11 @@ calls go there, before that day too; until then they go by the API.
 
 | | What changes |
 | --- | --- |
-| An agent, the CLI, `kelso mcp`, and every login or app of which nobody said otherwise | needs one of the two ways below; from that day on it reads mail, calendars and files by Google's MCP servers |
+| An agent, the CLI, `kelso mcp`, and every login or app of which nobody said otherwise | needs one of the two ways below; from that day on it reads mail, drafts, calendars and files and changes labels by Google's MCP servers |
 | A login or app whose person or an admin stated that no AI agent or model is behind it | nothing: it stays with Google's API. kelso can't check the statement |
 | A click in kelso's own pages | nothing |
 
-Agents lose that day what kelso has only by the API: sending, drafts, labels, the trash, changes of events, attachments of a
+Agents lose that day what kelso has only by the API: sending, writing drafts, changes of events, attachments of a
 mail, the mailbox history, watches for new mail and changed events, and raw requests. The connection's page and `kelso connections show` list it, and
 say what is still to do. There are two ways to get the connection ready:
 

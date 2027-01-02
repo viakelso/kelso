@@ -40,7 +40,7 @@ func trashPreview(ctx kit.Ctx, in MessageTrashIn, trash bool) (kit.Preview, erro
 	before := validLabels(m.Labels, nil)
 	var after []string
 	if trash {
-		after = labelsAfter(before, []string{"TRASH"}, nil)
+		after = labelsAfter(before, []string{"TRASH"}, []string{"INBOX"})
 	} else {
 		after = labelsAfter(before, nil, []string{"TRASH"})
 	}
@@ -65,7 +65,7 @@ func trashPreview(ctx kit.Ctx, in MessageTrashIn, trash bool) (kit.Preview, erro
 		}
 	} else {
 		b.WriteString("Change: move out of the trash\n")
-		notes = []string{"Moves the message out of the trash, back to its labels; rules for those labels apply to it again."}
+		notes = []string{"Moves the message out of the trash; rules for its other labels apply to it again. It isn't back in the inbox by that: adding the label INBOX puts it there."}
 		if !slices.Contains(before, "TRASH") {
 			notes = append(notes, "The message is not in the trash.")
 		}
@@ -81,9 +81,15 @@ func trashPreview(ctx kit.Ctx, in MessageTrashIn, trash bool) (kit.Preview, erro
 // screens for items the content filter withholds whole. A sign-in message under a never-pass lock is refused
 // withheld_by_filter, so a write never trashes, restores or relabels a message an agent may not read, whether the
 // call was asked or allowed.
-func screenMessage(ctx kit.Ctx, id string) error {
+func screenMessage(ctx kit.Ctx, id string) (Message, error) {
 	var m Message
-	return kit.ReadOp(ctx, MessageGet.ID, screenIn(ctx, id), &m)
+	if err := kit.ReadOp(ctx, MessageGet.ID, screenIn(ctx, id), &m); err != nil {
+		return Message{}, err
+	}
+	if m.ID != id {
+		return Message{}, kit.ErrUpstreamBody
+	}
+	return m, nil
 }
 
 // screenIn is the input of a screening read of message id (a write's, or a download's metadata read): the whole
@@ -99,12 +105,16 @@ func screenIn(ctx kit.Ctx, id string) MessageGetIn {
 }
 
 // trashRun sends the trash or untrash request, the call's whole plan, after the message's screened read.
-func trashRun(ctx kit.Ctx, in MessageTrashIn, route string) (LabelsUpdated, error) {
+func trashRun(ctx kit.Ctx, in MessageTrashIn, route, tool string) (LabelsUpdated, error) {
 	if !validID(in.ID) {
 		return LabelsUpdated{}, invalidInput("input.id: not a message id")
 	}
-	if err := screenMessage(ctx, in.ID); err != nil {
+	now, err := screenMessage(ctx, in.ID)
+	if err != nil {
 		return LabelsUpdated{}, err
+	}
+	if kit.ByTool(ctx) {
+		return trashByTool(ctx, now, tool)
 	}
 	var m gmailMessage
 	if err := do(ctx, ctx.Request("POST", route, kit.Path(in.ID)), &m); err != nil {
@@ -127,7 +137,9 @@ var MessageTrash = kit.Op[MessageTrashIn, LabelsUpdated]{
 	Summary: "Move mail message {id} in {connection} to the trash",
 	Targets: kit.Targets{"id": messageID},
 	Preview: func(ctx kit.Ctx, in MessageTrashIn) (kit.Preview, error) { return trashPreview(ctx, in, true) },
-	Run:     func(ctx kit.Ctx, in MessageTrashIn) (LabelsUpdated, error) { return trashRun(ctx, in, routeTrash) },
+	Run: func(ctx kit.Ctx, in MessageTrashIn) (LabelsUpdated, error) {
+		return trashRun(ctx, in, routeTrash, toolTrash)
+	},
 }
 
 // MessageUntrash moves a message out of the trash (users.messages.untrash), as google.message.trash does the other
@@ -137,5 +149,7 @@ var MessageUntrash = kit.Op[MessageTrashIn, LabelsUpdated]{
 	Summary: "Move mail message {id} in {connection} out of the trash",
 	Targets: kit.Targets{"id": messageID},
 	Preview: func(ctx kit.Ctx, in MessageTrashIn) (kit.Preview, error) { return trashPreview(ctx, in, false) },
-	Run:     func(ctx kit.Ctx, in MessageTrashIn) (LabelsUpdated, error) { return trashRun(ctx, in, routeUntrash) },
+	Run: func(ctx kit.Ctx, in MessageTrashIn) (LabelsUpdated, error) {
+		return trashRun(ctx, in, routeUntrash, toolUntrash)
+	},
 }

@@ -111,7 +111,7 @@ type MessageLabelsUpdateIn struct {
 type LabelsUpdated struct {
 	ID        string        `json:"id"`
 	ThreadID  string        `json:"thread_id"`
-	Labels    []string      `json:"labels"`
+	Labels    []string      `json:"labels" doc:"The message's labels afterwards. Google's MCP server doesn't say them for the trash: then truncated names them."`
 	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
@@ -264,8 +264,12 @@ var MessageLabelsUpdate = kit.Op[MessageLabelsUpdateIn, LabelsUpdated]{
 		if !validID(in.ID) {
 			return LabelsUpdated{}, invalidInput("input.id: not a message id")
 		}
-		if err := screenMessage(ctx, in.ID); err != nil {
+		now, err := screenMessage(ctx, in.ID)
+		if err != nil {
 			return LabelsUpdated{}, err
+		}
+		if kit.ByTool(ctx) {
+			return relabelByTool(ctx, now, add, remove)
 		}
 		body := map[string][]string{"addLabelIds": add, "removeLabelIds": remove}
 		var m gmailMessage

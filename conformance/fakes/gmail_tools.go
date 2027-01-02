@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-// The Gmail fake's MCP side: the reading tools of Google's Gmail MCP server over the same mailbox, by the definitions the
+// The Gmail fake's MCP side: the tools of Google's Gmail MCP server that kelso uses over the same mailbox, by the definitions the
 // real one lists (without their descriptions). A search finds conversations and shows up to five messages of each; no answer
-// but a raw one has the mail's headers; drafts and spam aren't shown.
+// but a raw one has the mail's headers; drafts and spam aren't shown among the mail.
 
 //go:embed gmail_tools.json
 var gmailToolDefs []byte
@@ -34,6 +34,8 @@ func (g *Gmail) CallTool(_, tool string, args json.RawMessage) json.RawMessage {
 		Query, PageToken, ThreadID, MessageID, MessageFormat string
 		PageSize                                             int
 		IncludeTrash                                         bool
+		DraftID, View                                        string
+		AddLabelIDs, RemoveLabelIDs                          []string
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return toolError(err.Error())
@@ -47,6 +49,9 @@ func (g *Gmail) CallTool(_, tool string, args json.RawMessage) json.RawMessage {
 		}
 		return toolError("Requested entity was not found.")
 	case "get_message":
+		if g.isDraft(in.MessageID) {
+			return toolError("I can't use this email message because it's a draft.")
+		}
 		m, ok := g.message(in.MessageID)
 		if !ok {
 			return toolError("Requested entity was not found.")
@@ -61,6 +66,42 @@ func (g *Gmail) CallTool(_, tool string, args json.RawMessage) json.RawMessage {
 			ls = append(ls, map[string]string{"labelId": l["id"], "name": l["name"], "labelType": strings.ToUpper(l["type"])})
 		}
 		return toolResult(map[string]any{"labels": ls})
+	case "list_drafts":
+		return toolResult(g.toolDrafts(in.PageToken, in.PageSize, in.View))
+	case "get_draft":
+		s := g.st()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_, d := s.findDraft(in.DraftID)
+		if d == nil {
+			return toolError("The requested draft could not be found.")
+		}
+		if in.MessageFormat == "RAW" && strings.Contains(d.Raw, "multipart/") {
+			return toolError("RAW format is not supported for drafts with attachments or non-body parts. Use PLAIN_TEXT or FULL_CONTENT format instead.")
+		}
+		return toolResult(d.toolWire(in.MessageFormat))
+	case "update_message_labels":
+		for _, l := range append(slices.Clone(in.AddLabelIDs), in.RemoveLabelIDs...) {
+			if l == "TRASH" || l == "SPAM" {
+				return toolError("TRASH and SPAM can't be changed with this tool.")
+			}
+		}
+		if _, ok := g.message(in.MessageID); !ok {
+			return toolError("Requested entity was not found.")
+		}
+		g.apply(Change{Kind: ChangeUpdate, ID: in.MessageID, Data: map[string]any{"add": in.AddLabelIDs, "remove": in.RemoveLabelIDs}})
+		m, _ := g.message(in.MessageID)
+		return toolResult(map[string]any{"messageId": m.ID, "labelIds": m.Labels})
+	case "trash_message", "untrash_message":
+		if _, ok := g.message(in.MessageID); !ok {
+			return toolError("Requested entity was not found.")
+		}
+		change := map[string]any{"add": []string{"TRASH"}, "remove": []string{"INBOX"}}
+		if tool == "untrash_message" {
+			change = map[string]any{"remove": []string{"TRASH"}}
+		}
+		g.apply(Change{Kind: ChangeUpdate, ID: in.MessageID, Data: change})
+		return toolResult(map[string]any{})
 	}
 	return toolError("Unknown tool " + tool)
 }
@@ -156,4 +197,91 @@ func (m GmailMessage) toolWire(format string) map[string]any {
 	}
 	out["attachments"] = as
 	return out
+}
+
+// toolDrafts lists the drafts, newest first. As at Google, only the full view has the subject and the text.
+func (g *Gmail) toolDrafts(token string, size int, view string) map[string]any {
+	s := g.st()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if size <= 0 {
+		size = 20
+	}
+	n := len(s.drafts)
+	off, _ := strconv.Atoi(token)
+	off = min(max(off, 0), n)
+	end := min(off+min(size, 50), n)
+	format := "METADATA_ONLY"
+	if view == "DRAFT_VIEW_FULL" {
+		format = "PLAIN_TEXT"
+	}
+	out := map[string]any{}
+	var drafts []map[string]any
+	for i := off; i < end; i++ {
+		d := s.drafts[n-1-i].toolWire(format)
+		delete(d, "snippet")
+		drafts = append(drafts, d)
+	}
+	if drafts != nil {
+		out["drafts"] = drafts
+	}
+	if end < n {
+		out["nextPageToken"] = strconv.Itoa(end)
+	}
+	return out
+}
+
+// toolWire is the draft as the tools give it: no display names, no reply headers, and no sign of an attachment.
+func (d *gmailDraftRec) toolWire(format string) map[string]any {
+	out := map[string]any{"id": d.ID, "messageId": d.MsgID, "threadId": d.ThreadID, "labelIds": []string{"DRAFT"}}
+	if format == "RAW" {
+		out["raw"] = base64.URLEncoding.EncodeToString([]byte(d.Raw))
+		return out
+	}
+	m, err := mail.ReadMessage(strings.NewReader(d.Raw))
+	if err != nil {
+		return out
+	}
+	for header, field := range map[string]string{"To": "toRecipients", "Cc": "ccRecipients", "Bcc": "bccRecipients"} {
+		as, _ := mail.ParseAddressList(m.Header.Get(header))
+		for _, a := range as {
+			list, _ := out[field].([]string)
+			out[field] = append(list, a.Address)
+		}
+	}
+	if format == "METADATA_ONLY" {
+		return out
+	}
+	out["subject"] = m.Header.Get("Subject")
+	wire, _ := d.wire("full")["message"].(map[string]any)
+	out["snippet"] = wire["snippet"]
+	if payload, ok := wire["payload"].(map[string]any); ok && format != "MINIMAL" {
+		out["plaintextBody"] = gmailPlainText(payload)
+	}
+	return out
+}
+
+// gmailPlainText is the first plain text of a part tree.
+func gmailPlainText(part map[string]any) string {
+	if body, ok := part["body"].(map[string]any); ok && part["mimeType"] == "text/plain" {
+		if data, ok := body["data"].(string); ok {
+			b, _ := base64.URLEncoding.DecodeString(data)
+			return string(b)
+		}
+	}
+	parts, _ := part["parts"].([]map[string]any)
+	for _, p := range parts {
+		if text := gmailPlainText(p); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// isDraft reports whether id is the message of a draft, which Google's tools for messages refuse.
+func (g *Gmail) isDraft(id string) bool {
+	s := g.st()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.drafts, func(d *gmailDraftRec) bool { return d.MsgID == id })
 }

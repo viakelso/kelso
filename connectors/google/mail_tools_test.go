@@ -58,7 +58,7 @@ func TestMessageByTool(t *testing.T) {
 			t.Errorf("%s:\n got %+v\nwant %+v", c.name, got, want)
 		}
 	}
-	if _, calls, err := e.byTool(google.MessageGet, `{"id":"nosuchmessage"}`, false); classOf(err) != string(kit.ErrInvalidInput) || len(calls) != 1 {
+	if _, calls, err := e.byTool(google.MessageGet, `{"id":"nosuchmessage"}`, false); classOf(err) != string(kit.ErrNotFound) || len(calls) != 1 {
 		t.Errorf("a mail that isn't there: %v, %q", err, calls)
 	}
 }
@@ -112,7 +112,7 @@ func TestOnlyAMissingRawFormIsReadAgain(t *testing.T) {
 		"a failure that names the form": {failed("Internal error while reading the RAW format"), 1, "invalid_input"},
 		"a protocol error":              {`{"error":{"code":-32603,"message":"Internal error"}}`, 1, "invalid_input"},
 		"a protocol error about both":   {`{"error":{"code":-32603,"message":"Internal error processing RAW and FULL_CONTENT"}}`, 1, "invalid_input"},
-		"no such mail":                  {failed("Requested entity was not found."), 1, "invalid_input"},
+		"no such mail":                  {failed("Requested entity was not found."), 1, "not_found"},
 		"no boundary":                   {raw("Subject: x\r\nContent-Type: multipart/mixed\r\n\r\nhello"), 2, ""},
 		"a line that is no header":      {raw("Subject: x\r\nno header\r\n\r\nhello"), 2, ""},
 		"no content":                    {`{"result":{"structuredContent":{"id":"` + fakes.GmailInvoice + `"}}}`, 1, "upstream_error"},

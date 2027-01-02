@@ -26,7 +26,7 @@ func TestCalendarByTool(t *testing.T) {
 			t.Errorf("%s:\n got %+v\nwant %+v", id, out, want)
 		}
 	}
-	if _, _, err := e.byTool(google.EventGet, `{"calendar":"primary","event":"nosuchevent"}`, false); classOf(err) != string(kit.ErrInvalidInput) {
+	if _, _, err := e.byTool(google.EventGet, `{"calendar":"primary","event":"nosuchevent"}`, false); classOf(err) != string(kit.ErrNotFound) {
 		t.Errorf("an event that isn't there: %v", err)
 	}
 	out, _, err := e.byTool(google.CalendarList, `{}`, false)
@@ -79,7 +79,7 @@ func TestEventsByTool(t *testing.T) {
 	if len(rest.Items) != 22 && len(rest.Items) != 23 || rest.Next != "" || rest.Complete || *rest.Range != *first.Range || rest.Items[0].ID == first.Items[0].ID {
 		t.Errorf("the second page: %d events, %+v, next %q", len(rest.Items), rest.Range, rest.Next)
 	}
-	if _, _, err := e.byTool(google.EventList, `{"calendar":"other@example.com"}`, false); classOf(err) != string(kit.ErrInvalidInput) {
+	if _, _, err := e.byTool(google.EventList, `{"calendar":"other@example.com"}`, false); classOf(err) != string(kit.ErrNotFound) {
 		t.Errorf("a calendar that isn't there: %v", err)
 	}
 }

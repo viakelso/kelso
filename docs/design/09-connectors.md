@@ -648,7 +648,7 @@ time as in RFC 3339, `provider` a short plain name and `url` an https address of
 
 Nor does it cover what an approver sees of a held call or a withheld value: a person looks at it to decide, not an agent.
 
-Google has such a rule ([below](#google-reading-by-its-mcp-servers)).
+Google has such a rule ([below](#google-its-mcp-servers)).
 
 **Not built yet:** the service's MCP servers for an account that is connected through an app
 ([37](37-managed-workspaces.md)), where agents therefore have nothing from the date on.
@@ -849,7 +849,7 @@ the event description read were lower, and rise to its 200000:
 | `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), the longest text `google.drive.file.text.get` returns (on the same terms) and a file's name, an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts. It saves 8192 characters of a description and 1024 of a title and of a location, and cuts a longer text without saying so (measured in December 2026 with a test account, by the API and by Google's MCP server; counted in UTF-16 units, so most emoji are two). So the typed operations refuse to write a longer one (`invalid_input`), and a read names a text of that length, or one unit less, in `truncated` with `null`: it may be a part. A raw request to Calendar isn't checked for this |
 | `max_recipients` | 100 | the recipients of one message, `to`, `cc` and `bcc` together (send, draft create, update and send), and the addresses a read lists per header (more are named in `truncated`) |
 | `max_attendees` | 200 | the attendees an event write names (create, update, delete) and an event read lists (more are named in `truncated`) |
-| `one_app` (1.26.0) | none | nothing: it states that the connection's one OAuth app is marked for AI agents ([below](#google-reading-by-its-mcp-servers)) |
+| `one_app` (1.26.0) | none | nothing: it states that the connection's one OAuth app is marked for AI agents ([below](#google-its-mcp-servers)) |
 
 What 1.10.0 dropped without a setting: the 10 labels of one `google.message.labels.update` and of a list filter
 (Google refuses a label update it won't take, as `invalid_input`; the request size bounds the rest), and the
@@ -887,14 +887,15 @@ spreadsheet as CSV, which `truncated` names with `null` because the export says 
 10 MB. Any other type is refused (`invalid_input`). A search for words in the content comes in Google's order, any other with the newest change
 first. A name and a text are free text of whoever may edit the file.
 
-#### Google: reading by its MCP servers
+#### Google: its MCP servers
 
 The three operations that read Drive (1.22.0), and `google.message.list`, `search` and `get`, `google.thread.get` and
-`google.label.list` (1.24.0), and `google.calendar.list`, `google.calendar.event.list` and `get` (1.25.0) have a second way: the tools
+`google.label.list` (1.24.0), `google.calendar.list`, `google.calendar.event.list` and `get` (1.25.0), and `google.message.labels.update`, `trash` and `untrash`,
+`google.draft.list`, `get` and `raw.get` (1.29.0) have a second way: the tools
 of Google's MCP servers for Drive, Gmail and Calendar
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Agents take it from 1 February 2027 on, and before that wherever the connection has the
 sign-in for it ([a provider's rule](#a-providers-rule), 1.28.0): Google's terms let an outside AI agent use these services by its MCP servers only.
-Everything else has the API alone, so agents lose it that day: sending, drafts, labels, the trash, changes of events, attachments of a
+Everything else has the API alone, so agents lose it that day: sending, writing drafts, changes of events, attachments of a
 mail, the mailbox history, both watches and raw requests.
 Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
 `mcp`) of their own, one for all. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the
@@ -932,6 +933,14 @@ Mail:
 - **A conversation is read without its drafts.** When Google counts more messages than it gives, `google.thread.get` says so:
   `total` is Google's count, and no page is `complete` (`service_cap`).
 - **An attachment has no `size`**, and a text of about 1 MB no body: `truncated` names it.
+- **Labels and the trash** change after the same read that screens the message by the API, and kelso's own approval holds whatever
+  Google asks. Google asks before it moves a mail to the trash; its question comes as an approval. Its tools for the trash answer
+  nothing, so `labels` is then empty and `truncated` names it with `null`.
+- **A draft is read in its raw form first**, which says everything. Google refuses it for a draft with an attachment or other content
+  besides its text, and no other field shows that there is one (tried in December 2026). kelso then reads the text alone and says
+  `details_missing: true`: `attachments` and `in_reply_to` are unknown, not empty. `google.draft.raw.get`, the draft as it is sent, is
+  refused (`conflict`). A limit or a failure ends the read, as with a message.
+- **A list of drafts takes one call** and has addresses without names. A draft has no `version` where Google doesn't give it.
 - **The server's own tools** are closed while the filter holds sensitive text back (`tools: filtered`).
 
 Calendars:

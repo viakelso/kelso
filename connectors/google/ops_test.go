@@ -22,6 +22,7 @@ import (
 	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/google"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 var conn = kit.Connection{ID: "con_test", Label: "work", Connector: "google", Account: account}
@@ -552,8 +553,8 @@ func TestWritesReadThroughDeclaredReads(t *testing.T) {
 		if !slices.Equal(mo.Reads, want) {
 			t.Errorf("%s: reads %v, want %v", id, mo.Reads, want)
 		}
-		if len(mo.Routes) != 1 || mo.Routes[0].Method+" "+mo.Routes[0].Path != c.write {
-			t.Errorf("%s: routes %v, want only %s", id, mo.Routes, c.write)
+		if mo.Routes[0].Method+" "+mo.Routes[0].Path != c.write || slices.ContainsFunc(mo.Routes[1:], func(rt manifest.Route) bool { return rt.Tool == nil }) {
+			t.Errorf("%s: routes %v, want %s alone by the API", id, mo.Routes, c.write)
 		}
 		if !slices.ContainsFunc(google.Connector().Ops, func(o kit.AnyOp) bool { return o.Definition().ID == id }) {
 			t.Errorf("%s is not offered by the connector", id)

@@ -956,6 +956,21 @@
         {
           "method": "POST",
           "path": "/users/me/messages/{id}/modify"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "destructiveHint": false,
+              "readOnlyHint": false
+            },
+            "name": "gmail/update_message_labels",
+            "returns": {
+              "labelIds[*]": "string",
+              "messageId": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -1605,6 +1620,16 @@
         {
           "method": "POST",
           "path": "/users/me/messages/{id}/trash"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": false
+            },
+            "name": "gmail/trash_message"
+          }
         }
       ],
       "scopes": [
@@ -1639,6 +1664,17 @@
         {
           "method": "POST",
           "path": "/users/me/messages/{id}/untrash"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "destructiveHint": false,
+              "readOnlyHint": false
+            },
+            "name": "gmail/untrash_message"
+          }
         }
       ],
       "scopes": [
@@ -1689,6 +1725,30 @@
           "method": "GET",
           "path": "/users/me/drafts/{id}",
           "rate_cost": 10
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "gmail/list_drafts",
+            "returns": {
+              "drafts[*].bccRecipients[*]": "string",
+              "drafts[*].ccRecipients[*]": "string",
+              "drafts[*].htmlBody": "string",
+              "drafts[*].id": "string",
+              "drafts[*].messageId": "string",
+              "drafts[*].plaintextBody": "string",
+              "drafts[*].snippet": "string",
+              "drafts[*].subject": "string",
+              "drafts[*].threadId": "string",
+              "drafts[*].toRecipients[*]": "string",
+              "nextPageToken": "string",
+              "omittedContent.omittedReasonCounts[*].omittedCount": "integer"
+            }
+          }
         }
       ],
       "scopes": [
@@ -1736,6 +1796,29 @@
         {
           "method": "GET",
           "path": "/users/me/drafts/{id}"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "gmail/get_draft",
+            "returns": {
+              "bccRecipients[*]": "string",
+              "ccRecipients[*]": "string",
+              "htmlBody": "string",
+              "id": "string",
+              "messageId": "string",
+              "plaintextBody": "string",
+              "raw": "string",
+              "snippet": "string",
+              "subject": "string",
+              "threadId": "string",
+              "toRecipients[*]": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -1743,7 +1826,7 @@
         "https://www.googleapis.com/auth/gmail.modify"
       ],
       "version": 1,
-      "wire": "single"
+      "wire": "multi"
     },
     {
       "content": {
@@ -1786,6 +1869,22 @@
         {
           "method": "GET",
           "path": "/users/me/drafts/{id}"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "gmail/get_draft",
+            "returns": {
+              "id": "string",
+              "messageId": "string",
+              "raw": "string",
+              "threadId": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -2471,7 +2570,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.28.0",
+  "version": "1.29.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {
