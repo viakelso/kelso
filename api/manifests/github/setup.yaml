@@ -75,7 +75,7 @@ variants:
       - text: Create a fine-grained personal access token. Choose the resource owner and the repositories it may reach, and an expiry.
         link: { label: "github.com/settings/personal-access-tokens/new", url: "https://github.com/settings/personal-access-tokens/new" }
       - text: "Under Repository permissions grant: Issues read and write, Pull requests read and write, Contents read and write (a merge, a committed file and a release asset upload write contents), and Administration read and write only if the connection may delete repositories. Metadata read-only is added for you. Then choose Generate token and copy it (github_pat_…)."
-      - text: Or create a classic token with the repo scope (and delete_repo only if the connection may delete repositories); it reaches every repository you can.
+      - text: Or, in place of steps 1 and 2, create a classic token with the repo scope (and delete_repo only if the connection may delete repositories); it reaches every repository you can.
         link: { label: "github.com/settings/tokens/new", url: "https://github.com/settings/tokens/new?scopes=repo" }
       - text: Paste the token below, or set it on the broker host with this command (the token on standard input), which is safer.
         show: token_command
