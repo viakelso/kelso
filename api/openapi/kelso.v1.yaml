@@ -8460,7 +8460,9 @@ components:
       properties:
         agent: { type: string }
         name: { type: string, description: Display-escaped. }
-        recent: { type: boolean, description: An owner or admin changed whom to ask in the last 7 days. Absent when false. }
+        changed_at:
+          description: When an owner or admin named the caller, or somebody in their place. Absent when that is more than 7 days ago.
+          allOf: [{ $ref: "#/components/schemas/Time" }]
         instead: { type: string, description: "Who is asked now, when the caller no longer is. Display-escaped." }
     GatewayInstall:
       type: object

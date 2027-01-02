@@ -17,7 +17,7 @@ const teamPage = (
 /** AskedAboutNews tells a person, for a week, that an owner or admin named them, or somebody in their place. */
 export function AskedAboutNews() {
   const { me } = useSession();
-  const news = (me?.asked_about ?? []).filter((a) => a.recent);
+  const news = (me?.asked_about ?? []).filter((a) => a.changed_at);
   if (!news.length) return null;
   return (
     <section aria-labelledby="asked-about-news" data-testid="asked-about-news" className="flex flex-col gap-2 rounded-xl border bg-card p-4 text-sm shadow-sm">

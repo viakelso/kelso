@@ -26,7 +26,8 @@ rm kelso-agent-nightly.json
 
 The page shows this command with everything your gateway needs, such as `--tls-binding-only` for a local CA.
 
-**Or in the CLI,** on the machine where the agent runs:
+**Or in the CLI,** on the machine where the agent runs. On a machine that hasn't used this gateway yet, sign in first with the
+`kelso login` command that the page **Connect** shows.
 
 ```sh
 kelso login --admin
@@ -52,13 +53,16 @@ The second is the MCP server for a client such as Claude Code or codex.
 | To | On the page | In the CLI, after `kelso login --admin` |
 |---|---|---|
 | see them all, with their state | Team → Agents of the workspace | `kelso team agent list` |
-| change what it may use | Connections | `kelso team agent connections nightly --connections github` |
+| change what it may use (this replaces the earlier choice) | Connections | `kelso team agent connections nightly --connections github,jira` |
 | say whom to ask about it | Change, beside "Ask about it" | `kelso team agent responsible nightly "Ada Lovelace"` |
-| give it a new key, also when its access has ended | New key | `kelso team agent key nightly` |
+| give it a new key, also to bring it back when its access has ended | New key | `kelso team agent key nightly` |
 | end it for good | End | `kelso team agent end nightly` |
 
 - **Its access ends when it isn't used** for 30 days, unless whoever runs the gateway or your workspace set another time, or you
-  chose another end when you made it. Owners and admins are told before. A new key brings it back.
+  chose another end when you made it. Owners and admins are told before. Once it has ended, a new key brings it back.
+- **A new key stops the agent at once.** You get a code, and within 10 minutes somebody has to enter it on the agent's machine with
+  `kelso agent key`. A new key doesn't move an end that is still ahead: to go on past an end that you chose, take it off with
+  **Take this end off** or `kelso devices keep agt_… --without-end`.
 - **Whom to ask about it** is at first who made it. It is only a name for colleagues and gives no right. The person you
   name, and the one before, read it on Home. When that person leaves, the agent goes on and the page asks you to name somebody
   else.

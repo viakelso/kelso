@@ -484,8 +484,9 @@ colleagues and nothing else: it gives no right and takes none, so it needs no co
 that the workspace owns already. Somebody's own agent moves only [with that person's consent](#handing-an-agent-over), also when it was
 made in a team's workspace.
 
-- **Who is told.** Whoever is named, and whoever was before, read it for 7 days on Home, and once on a terminal with any command
-  of the CLI (`asked_about` in `GET /v1/me`). Whoever was named before and made the change themselves isn't told. After that, Devices
+- **Who is told.** Whoever is named, and everybody who was replaced, reads it for 7 days on Home, and once on a terminal with any command
+  of the CLI (`asked_about` in `GET /v1/me`), also when several changes follow each other. Whoever makes a change isn't told of
+  being replaced. After that, Devices
   goes on listing the agents that name the person, by name only. No message goes to their notification channels. The audit log has
   `agent.responsible_set` with both people and who made the change.
 - **When that person leaves or is disabled,** the agent goes on and keeps naming them, so that it stays known who it was. The Team page and

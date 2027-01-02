@@ -96,7 +96,7 @@ type Agent struct {
 	Responsible      *string
 	EveryShared      bool
 	ResponsibleSince *time.Time
-	ResponsibleWas   *string
+	ResponsibleWas   json.RawMessage
 }
 
 type AgentActorJti struct {

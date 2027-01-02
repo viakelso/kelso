@@ -5552,8 +5552,8 @@ export interface components {
             agent: string;
             /** @description Display-escaped. */
             name: string;
-            /** @description An owner or admin changed whom to ask in the last 7 days. Absent when false. */
-            recent?: boolean;
+            /** @description When an owner or admin named the caller, or somebody in their place. Absent when that is more than 7 days ago. */
+            changed_at?: components["schemas"]["Time"];
             /** @description Who is asked now, when the caller no longer is. Display-escaped. */
             instead?: string;
         };

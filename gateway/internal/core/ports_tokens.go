@@ -688,8 +688,9 @@ const (
 type AskedAbout struct {
 	Agent AgentID
 	Name  string
-	// Recent says that an owner or admin changed who is asked in the last 7 days.
-	Recent bool
+	// ChangedAt is when an owner or admin named the person, or somebody in their place. Zero if that is more than 7 days ago or
+	// never was.
+	ChangedAt time.Time
 	// Instead is who is asked now, when the person no longer is.
 	Instead string
 }

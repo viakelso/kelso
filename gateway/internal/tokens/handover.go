@@ -578,9 +578,15 @@ func (s *Service) handOver(ctx context.Context, q *store.Queries, p core.Princip
 func (s *Service) SetAgentResponsible(ctx context.Context, p core.Principal, agent core.AgentID, user core.UserID) (core.WorkspaceAgent, error) {
 	var out core.WorkspaceAgent
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		was, err := workspaceAgentOf(ctx, q, p, agent)
-		if err != nil {
+		if _, err := workspaceAgentOf(ctx, q, p, agent); err != nil {
 			return err
+		}
+		was, err := q.LockAgent(ctx, string(p.Workspace), string(agent)) // or a change at the same time would be missing in the log
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if was.Status != "active" {
+			return errNotFound("agent")
 		}
 		a, err := q.SetAgentResponsible(ctx, string(user), string(p.Root()), string(p.Workspace), was.ID)
 		if store.IsNotFound(err) {
@@ -615,8 +621,11 @@ func (s *Service) AskedAbout(ctx context.Context, p core.Principal) ([]core.Aske
 		}
 		out = make([]core.AskedAbout, len(rows))
 		for i, r := range rows {
-			if out[i] = (core.AskedAbout{Agent: core.AgentID(r.ID), Name: r.Name, Recent: r.Recent}); !r.Asked {
+			if out[i] = (core.AskedAbout{Agent: core.AgentID(r.ID), Name: r.Name}); !r.Asked {
 				out[i].Instead = r.NowNamed
+			}
+			if r.ChangedAt.Unix() > 0 {
+				out[i].ChangedAt = r.ChangedAt
 			}
 		}
 		return nil

@@ -147,13 +147,14 @@ func TestWhatAnAppLearnsAboutItself(t *testing.T) {
 // The caller's own description names the agents they are asked about, and who is asked instead, with names made safe to show; it still
 // answers when they can't be read.
 func TestMeNamesTheAgentsOneIsAskedAbout(t *testing.T) {
-	k := &keeper{about: []core.AskedAbout{{Agent: "agt_w", Name: "night\x1b[31mly", Recent: true}, {Agent: "agt_v", Name: "digest", Recent: true, Instead: "Ada\x1b[31m"}, {Agent: "agt_u", Name: "old"}}}
+	at := time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC)
+	k := &keeper{about: []core.AskedAbout{{Agent: "agt_w", Name: "night\x1b[31mly", ChangedAt: at}, {Agent: "agt_v", Name: "digest", ChangedAt: at, Instead: "Ada\x1b[31m"}, {Agent: "agt_u", Name: "old"}}}
 	w, _ := appsWorld(t, func(c *httpapi.Config) { c.Devices = k })
 	get := func() (me struct {
 		Principal string `json:"principal"`
 		Asked     []struct {
 			Agent, Name, Instead string
-			Recent               bool
+			ChangedAt            time.Time `json:"changed_at"`
 		} `json:"asked_about"`
 	}) {
 		t.Helper()
@@ -163,7 +164,7 @@ func TestMeNamesTheAgentsOneIsAskedAbout(t *testing.T) {
 		return me
 	}
 	a := get().Asked
-	if len(a) != 3 || a[0].Agent != "agt_w" || !a[0].Recent || a[0].Instead != "" || a[2].Recent || !strings.HasPrefix(a[1].Instead, "Ada") || strings.Contains(a[0].Name+a[1].Instead, "\x1b") {
+	if len(a) != 3 || a[0].Agent != "agt_w" || !a[0].ChangedAt.Equal(at) || a[0].Instead != "" || !a[2].ChangedAt.IsZero() || !strings.HasPrefix(a[1].Instead, "Ada") || strings.Contains(a[0].Name+a[1].Instead, "\x1b") {
 		t.Fatalf("asked about %+v", a)
 	}
 	k.fail = errors.New("no database")

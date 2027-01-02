@@ -313,7 +313,10 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		} else if len(asked) > 0 {
 			list := make([]gen.AskedAbout, len(asked))
 			for i, a := range asked {
-				list[i] = gen.AskedAbout{Agent: string(a.Agent), Name: displayLine(a.Name), Recent: trueOrNil(a.Recent), Instead: nonEmpty(displayLine(a.Instead))}
+				list[i] = gen.AskedAbout{Agent: string(a.Agent), Name: displayLine(a.Name), Instead: nonEmpty(displayLine(a.Instead))}
+				if !a.ChangedAt.IsZero() {
+					list[i].ChangedAt = &a.ChangedAt
+				}
 			}
 			me.AskedAbout = &list
 		}

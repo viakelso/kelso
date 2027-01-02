@@ -817,7 +817,7 @@ This will be the first public release. **There is no upgrade path from an instal
   Without that, an agent still ends with its person, and the removal now says so with the agents' names. In the API: `offer` under
   `/v1/agents/{agent}`, `/v1/admin/agent-offers`, and `/v1/admin/agents/{agent}/responsible`, which names another person to ask
   about an agent of the workspace.
-- Whoever becomes the person to ask about an agent of the workspace, and whoever was before, now read it: on Home, with the next `kelso`
+- Whoever becomes the person to ask about an agent of the workspace, and everybody who was replaced, now reads it: on Home, with the next `kelso`
   command, and as `asked_about` in `/v1/me`. Devices lists the agents that name you. `kelso team agent list` shows that person's
   name and whether they are still here, `kelso team agent responsible` takes a name too, and disabling or removing a member names these
   agents first. The agents go on. Pages and commands that make an agent of your own say where to make one that outlasts a person, and

@@ -304,6 +304,8 @@ function Entry({ a, people, shared, onDone }: { a: Agent; people: People | undef
 function Responsible({ a, people, onDone }: { a: Agent; people: People | undefined; onDone: () => void }) {
   const { api } = useSession();
   const [next, setNext] = useState<string | null>(null);
+  /** Two people can have one name; then only the id tells them apart. */
+  const shared = (name: string | undefined) => name !== undefined && [...(people ?? []).values()].filter((u) => u.name === name).length > 1;
   const save = useAction(async () => {
     await api.setWorkspaceAgentResponsible(a.id, next!);
     setNext(null);
@@ -313,6 +315,7 @@ function Responsible({ a, people, onDone }: { a: Agent; people: People | undefin
     return (
       <>
         {a.responsible_name ? <PlainText escaped={a.responsible_name} max={64} /> : (a.responsible ?? "nobody is named")}
+        {a.responsible && shared(people?.get(a.responsible)?.name) ? <span className="font-mono text-xs"> {a.responsible}</span> : null}
         {a.responsible_inactive ? <span data-testid="responsible-inactive"> (not active here any more: name somebody else)</span> : null}
         <Button size="sm" variant="outline" className="ms-2" aria-label={`Change whom to ask about ${a.name}`} onClick={() => setNext("")}>
           Change
@@ -335,7 +338,7 @@ function Responsible({ a, people, onDone }: { a: Agent; people: People | undefin
           {[...(people ?? [])].map(([id, u]) =>
             u.active && id !== a.responsible ? (
               <option key={id} value={id}>
-                {u.name}
+                {shared(u.name) ? `${u.name} (${id})` : u.name}
               </option>
             ) : null,
           )}

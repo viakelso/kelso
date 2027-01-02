@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -348,7 +349,7 @@ func workspaceAgentViews(ctx context.Context, q *store.Queries, wsp ids.Workspac
 			ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}}
 		v.ResponsibleInactive = a.Responsible != nil && (len(who) == 0 || who[0].Status != core.UserActive)
 		if len(who) > 0 {
-			v.ResponsibleName = who[0].DisplayName
+			v.ResponsibleName = cmp.Or(who[0].DisplayName, who[0].Handle)
 		}
 		for _, g := range given {
 			if g.AgentID == a.ID {

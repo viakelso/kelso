@@ -29,7 +29,7 @@ type Querier interface {
 	AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error)
 	AgentToWorkspace(ctx context.Context, arg AgentToWorkspaceParams) (Agent, error)
 	// The agents of the workspace about which somebody is asked, and for 7 days after a change those about which they no longer are, with
-	// who is asked instead.
+	// who is asked instead. changed_at is the epoch for what didn't change in that time.
 	AgentsAskedAbout(ctx context.Context, userID string, workspaceID string) ([]AgentsAskedAboutRow, error)
 	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
 	// then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
@@ -1719,7 +1719,8 @@ type Querier interface {
 	SetAgentKey(ctx context.Context, jkt string, workspaceID string, iD string) error
 	// The choice is stored only with the decision that this transaction approved.
 	SetAgentPairingChoice(ctx context.Context, agentPairing json.RawMessage, workspaceID string, iD string) (int64, error)
-	// Only an active member can be asked about it. Who made the change isn't told of it as the one who was asked before.
+	// Only an active member can be asked about it. Everybody replaced in the last 7 days stays noted, since two changes can come before
+	// somebody looks. Whoever makes a change knows of it and isn't.
 	SetAgentResponsible(ctx context.Context, responsible string, by string, workspaceID string, iD string) (Agent, error)
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
 	SetDeviceWithoutAgent(ctx context.Context, stated bool, workspaceID string, iD string, userID string) (int64, error)

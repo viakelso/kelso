@@ -107,6 +107,7 @@ func TestLeavingNamesWhatEnds(t *testing.T) {
 	e.offer(deploy, bob)
 	nightly := ids.New(ids.PrefixAgent) // the workspace's own: it goes on, and somebody else has to be asked
 	e.exec(`INSERT INTO agents (workspace_id, id, parent_id, name, jkt, responsible) VALUES ($1, $2, $1, 'nightly', 'nightly', $3)`, w, nightly, b)
+	e.exec(`INSERT INTO agents (workspace_id, id, parent_id, name, jkt, responsible, status) VALUES ($1, $2, $1, 'former', 'former', $3, 'revoked')`, w, ids.New(ids.PrefixAgent), b)
 	app := ids.New(ids.PrefixApp)
 	e.exec(`INSERT INTO apps (workspace_id, id, name, client_id, client_auth_method) VALUES ($1, $2, 'Board', 'board', 'none')`, w, app)
 	e.exec(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, app_id)

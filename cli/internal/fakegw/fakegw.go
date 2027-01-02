@@ -77,7 +77,8 @@ type Gateway struct {
 	MCPCalls      []MCPToolCall
 
 	// SignedIn is what ListSignedInDevices answers.
-	SignedIn []gen.SignedInDevice
+	SignedIn     []gen.SignedInDevice
+	EndingShared []gen.EndingAccess // agents of the workspace whose access ends soon
 	// Ended is what GetMe names as ended.
 	Ended *[]gen.EndedAccess
 	// AskedAbout is what GetMe names as the agents whose person to ask is or was the caller.
@@ -936,7 +937,7 @@ func (g *Gateway) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetM
 func (g *Gateway) endingSoon() *[]gen.EndingAccess {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var out []gen.EndingAccess
+	out := slices.Clone(g.EndingShared)
 	for _, d := range g.SignedIn {
 		if d.Access != nil && d.Access.Soon {
 			out = append(out, gen.EndingAccess{Holder: d.Id, Name: d.Name, Access: *d.Access})

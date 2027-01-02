@@ -5969,14 +5969,14 @@ type ApprovalWait struct {
 type AskedAbout struct {
 	Agent string `json:"agent"`
 
+	// ChangedAt When an owner or admin named the caller, or somebody in their place. Absent when that is more than 7 days ago.
+	ChangedAt *Time `json:"changed_at,omitempty"`
+
 	// Instead Who is asked now, when the caller no longer is. Display-escaped.
 	Instead *string `json:"instead,omitempty"`
 
 	// Name Display-escaped.
 	Name string `json:"name"`
-
-	// Recent An owner or admin changed whom to ask in the last 7 days. Absent when false.
-	Recent *bool `json:"recent,omitempty"`
 }
 
 // AuditEntry defines model for AuditEntry.

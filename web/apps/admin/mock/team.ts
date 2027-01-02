@@ -108,7 +108,7 @@ export class TeamWorld {
   asked = new Map<string, string | undefined>();
   askedAbout(user: string): S["AskedAbout"][] {
     return [...this.agents.values()].flatMap((a) => {
-      const recent = this.asked.has(a.id) ? { recent: true } : {};
+      const recent = this.asked.has(a.id) ? { changed_at: iso(Date.now()) } : {};
       if (a.responsible === user) return [{ agent: a.id, name: a.name, ...recent }];
       return this.asked.get(a.id) === user ? [{ agent: a.id, name: a.name, ...recent, instead: this.users.get(a.responsible!)!.display_name }] : [];
     });

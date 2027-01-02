@@ -66,7 +66,7 @@ func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 	}
 	var asked []api.AskedAbout
 	if r.JSON200.AskedAbout != nil {
-		asked = slices.DeleteFunc(*r.JSON200.AskedAbout, func(a api.AskedAbout) bool { return a.Recent == nil })
+		asked = slices.DeleteFunc(*r.JSON200.AskedAbout, func(a api.AskedAbout) bool { return a.ChangedAt == nil })
 	}
 	for _, a := range asked {
 		ends = append(ends, askedKey(a))
@@ -96,7 +96,7 @@ func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 		if a.Access.LimitedBy != nil {
 			fixed[*a.Access.LimitedBy] = true
 		}
-		inv.note("  To go on after that: %s", wayOn(a.Holder, a.OfWorkspace != nil, s.cfg.Gateway))
+		inv.note("  To go on after that: %s", wayPast(a.Holder, a.OfWorkspace != nil, a.Access, s.cfg.Gateway))
 	}
 	if more := len(soon) - noticeNames; more > 0 {
 		inv.note("Notice: others of your accesses that end soon: %d. The pages Devices and Apps show them: %s/devices", more, strings.TrimSuffix(s.cfg.Gateway, "/"))
@@ -119,7 +119,7 @@ func (inv *invocation) noticeOwnEnd(me *api.Me) {
 		return
 	}
 	inv.note("Notice: this access to kelso ends at %s, used or not. Tell the person you work for. To go on after that: %s",
-		me.Access.EndsAt.Local().Format(time.RFC3339), wayOn(me.Principal, me.Chain != nil && len(*me.Chain) > 0 && strings.HasPrefix((*me.Chain)[0], "agt_"), s.cfg.Gateway))
+		me.Access.EndsAt.Local().Format(time.RFC3339), wayPast(me.Principal, me.Chain != nil && len(*me.Chain) > 0 && strings.HasPrefix((*me.Chain)[0], "agt_"), *me.Access, s.cfg.Gateway))
 }
 
 // endKey names one end of an access: a holder that gets a new access can end again.
@@ -142,9 +142,9 @@ func (inv *invocation) noticeEnded(ended []api.EndedAccess) {
 	}
 }
 
-// askedKey names one change of whom to ask about an agent.
+// askedKey names one change of whom to ask about an agent: somebody can be named, replaced and named again.
 func askedKey(a api.AskedAbout) string {
-	return "asked " + a.Agent + " " + deref(a.Instead)
+	return "asked " + a.Agent + " " + a.ChangedAt.UTC().Format(time.RFC3339) + " " + deref(a.Instead)
 }
 
 // noticeAskedAbout tells a person once that somebody named them as the one to ask about an agent of the workspace, or another person
@@ -163,7 +163,19 @@ func (inv *invocation) noticeAskedAbout(asked []api.AskedAbout) {
 	}
 }
 
-// wayOn is what a person does about an access that ended, or will used or not: give it again.
+// wayPast is what a person does about an access that is near an end that use doesn't move. An agent of the workspace keeps its end with
+// a new key that it gets before, and stops until the key is there.
+func wayPast(holder string, ofWorkspace bool, end api.AccessEnd, gateway string) string {
+	switch {
+	case !ofWorkspace:
+		return wayOn(holder, false, gateway)
+	case end.Chosen != nil:
+		return "an owner or admin takes the chosen end off, after kelso login --admin: kelso devices keep " + output.Clean(holder) + " --without-end"
+	}
+	return "once it has ended, not before, " + wayOn(holder, true, gateway)
+}
+
+// wayOn is what a person does about an access that ended: give it again.
 func wayOn(holder string, ofWorkspace bool, gateway string) string {
 	switch {
 	case ofWorkspace:
