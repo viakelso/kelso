@@ -5756,11 +5756,11 @@ type ApprovalDecisionInput struct {
 	PreviewMs     *int           `json:"preview_ms,omitempty"`
 	PreviewOpened *bool          `json:"preview_opened,omitempty"`
 
-	// Verdict answer sends the response chosen in serviceQuestionStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+	// Verdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
 	Verdict ApprovalDecisionInputVerdict `json:"verdict"`
 }
 
-// ApprovalDecisionInputVerdict answer sends the response chosen in serviceQuestionStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+// ApprovalDecisionInputVerdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
 type ApprovalDecisionInputVerdict string
 
 // ApprovalEvidence defines model for ApprovalEvidence.
@@ -12295,7 +12295,7 @@ type DecideApprovalBatchJSONBody struct {
 	PreviewMs     *int           `json:"preview_ms,omitempty"`
 	PreviewOpened *bool          `json:"preview_opened,omitempty"`
 
-	// Verdict answer sends the response chosen in serviceQuestionStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+	// Verdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
 	Verdict DecideApprovalBatchJSONBodyVerdict `json:"verdict"`
 }
 

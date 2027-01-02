@@ -112,7 +112,9 @@ by their original position. Where the only things in the way are harmless invisi
 space) and wide forms of ordinary characters, as in an address that a service keeps from becoming a link, the page adds a
 line below the exact words: "Kelso's reading", with how many characters it left out or changed. It says that these aren't the
 service's words. There is no such line for a text with anything else hidden in it, such as a direction character or a
-look-alike letter, and it is not part of what is signed. Nothing is selected automatically. Unsupported forms and oversized questions are refused
+look-alike letter. A joiner, a soft hyphen or a variation selector is left out only between ASCII characters: beside others, as
+in Persian or in an emoji, it changes what people see, so that text gets no such line either. The line is not part of what is
+signed. Nothing is selected automatically. Unsupported forms and oversized questions are refused
 with a named reason. Closing the page sends nothing. A person can always decline through the protocol's refusal action,
 without inventing a service choice or requiring an extra passkey.
 
@@ -150,8 +152,8 @@ Declared reads retain their separate audit ids and grants. The log records actio
 
 **A question that nobody can answer any more ends at once.** When the agent, its person or its app loses access, or the
 agreement to this use of the account is withdrawn, the question is cancelled with the reason and its place at the broker
-is freed. This is so for both forms of question. A right, a role or a rule that changes doesn't cancel it, because it can
-change back before the deadline: it counts when the answer is to be sent.
+is freed. This is so for both forms of question. A right, a role or a rule that changes doesn't cancel it, and neither does
+taking away a connection, even the only one: each can change back before the deadline, and counts when the answer is to be sent.
 
 ### A question on a live session
 

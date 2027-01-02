@@ -14,13 +14,18 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - Changed contract: a decision on a service's question has the verdict `answer`, with the chosen `service_answers` for
   those who may decide it. `approve` is refused there, in the gateway's own decision and in an app's signed one, and the
-  statement to sign has `dec: "answer"` and names each choice in `bind` (`service_answer.1`). Migration 0107 renames the
-  decisions already recorded; audit entries stay as they are and still verify. A page that had such a question open during
-  the update builds its statement again.
+  statement to sign has `dec: "answer"` and names each choice in `bind` (`service_answer.1`). The event `approval.decided`
+  and the audit entry of that name also say `answer` there instead of `approve`: an app that reads only `approve` and `deny`
+  has to learn it. Audit entries already written stay as they are and still verify.
+
+- No release has had service questions yet. Who runs a build from between releases that has them stops every gateway before
+  this update and starts them after it, rather than one by one: a new gateway refuses the `approve` that an older one's page
+  sends for a question, an older one doesn't count an `answer`, and migration 0107, which renames the decisions already
+  recorded, locks the table of decisions while it runs. A page that had such a question open builds its statement again.
 
 - Questions of a service end when nobody can answer them any more: when the agent or its person loses access, or the use of
   the account is no longer agreed to. Before, they stayed in Approvals until their deadline and kept their place at the
-  broker.
+  broker. A right or a connection that is taken away ends none: it may be given back in time.
 
 - An agent whose service question got no answer now reads why in a sentence, and that no answer was sent; the problem has
   `unanswered: true`. Before, it read a code, and that the service may have received the request. `service_code` is empty

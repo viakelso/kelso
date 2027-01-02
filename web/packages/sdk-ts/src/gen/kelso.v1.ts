@@ -7347,7 +7347,7 @@ export interface components {
         };
         ApprovalDecisionInput: {
             /**
-             * @description answer sends the response chosen in serviceQuestionStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+             * @description answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
              * @enum {string}
              */
             verdict: "approve" | "answer" | "deny";

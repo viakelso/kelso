@@ -143,7 +143,7 @@ Two calls, both with the client's own access token for the person (DPoP-bound, `
    | type | `subject` | `data` |
    |---|---|---|
    | `approval.requested` | the approval id | `op`, `connection` (id), `call` |
-   | `approval.decided` | the approval id | `verdict` (`approve` or `deny`) |
+   | `approval.decided` | the approval id | `verdict` (`approve` or `deny`; for a service's own question `answer` or `deny`) |
    | `approval.cancelled` | the approval id | `by` (who cancelled, or `system`), `app` when an app did |
    | `approval.expired` | the approval id | none |
    | `approval.executed`, `approval.failed` | the approval id | `status`, `code` |
@@ -337,7 +337,7 @@ removing either is a widening of the policy (step-up, and the two-person rule's 
 
 ### Audit
 
-`approval.decided` keeps its members (`approval`, `decider` (the person), `decision` (`approve` or `deny`),
+`approval.decided` keeps its members (`approval`, `decider` (the person), `decision` (`approve` or `deny`; for a service's own question `answer` or `deny`),
 `statement` (the exact bytes; none for a reject without `st_hash`), `call`, `chain`, `connection`, `op`, `floor`) and adds, for a client decision:
 
 | member | value |

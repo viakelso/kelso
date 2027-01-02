@@ -513,7 +513,7 @@ type AgentRules struct {
 	Rules            []AgentRule `json:"rules"`
 }
 
-// ApprovalDecisionInputVerdict answer sends the response chosen in serviceQuestionStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+// ApprovalDecisionInputVerdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
 type ApprovalDecisionInputVerdict string
 
 // ApprovalFileDeliver Downloads only.
