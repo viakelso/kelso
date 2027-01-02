@@ -124,11 +124,18 @@ paths = ['''^(b/)?web/apps/admin/e2e/brokers\.spec\.ts$''']
 regexes = ['''^TQ4M-7KXR-2PWZ$''', '''^TQ4M7-KXR2P-WZ9DH-3NF6C$''']
 
 [[allowlists]]
-description = "Not a value but a name: the public label the sealing key's message starts with"
+description = "Not a value but a name: the public label the sealing key's message starts with, also in the connect page's built script"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^(b/)?pkg/sas/sas\.go$''', '''^(b/)?web/packages/sdk-ts/src/brokerkey\.ts$''']
+paths = ['''^(b/)?pkg/sas/sas\.go$''', '''^(b/)?web/packages/sdk-ts/src/brokerkey\.ts$''', '''^(b/)?gateway/internal/httpapi/connect_page\.js$''']
 regexes = ['''^kelso-sealing-key-v1$''']
+
+[[allowlists]]
+description = "A made-up token that the connect page's browser test types, to look for it in all that the page sends"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^(b/)?web/apps/admin/e2e/connect-page\.spec\.ts$''']
+regexes = ['''^tok-SECRET-1234567890$''']
 
 [[allowlists]]
 description = "The OpenAPI document the gateway embeds, compressed, as lines of base64: chance matches in noise. The document itself (api/openapi/kelso.v1.yaml) is checked"

@@ -202,8 +202,10 @@ func (b *connectBrowser) callback(q url.Values) shown {
 
 var pageStyle = regexp.MustCompile(`(?s)<style>(.*?)</style>`)
 
+var pageScript = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
+
 // checkPageHeaders holds for every answer of the page, errors and redirects too, and for the page itself: nothing from
-// elsewhere, no script, and a style sheet the policy allows.
+// elsewhere, a style sheet the policy allows, and a script only where a secret is typed, which the policy allows too.
 func checkPageHeaders(t *testing.T, what string, h http.Header, body string) {
 	t.Helper()
 	for name, want := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"} {
@@ -217,8 +219,23 @@ func checkPageHeaders(t *testing.T, what string, h http.Header, body string) {
 			t.Errorf("%s: no %s in %q", what, want, csp)
 		}
 	}
+	typed := strings.Contains(body, `id="secret"`)
+	if strings.Contains(csp, "script-src") != typed || strings.Contains(csp, "connect-src 'self'") != typed || strings.Contains(csp, "unsafe") {
+		t.Errorf("%s: a secret is typed: %v, and the policy is %q", what, typed, csp)
+	}
 	if !strings.Contains(h.Get("Content-Type"), "text/html") {
 		return
+	}
+	if typed {
+		m := pageScript.FindAllStringSubmatch(body, -1)
+		if len(m) != 1 {
+			t.Fatalf("%s: %d scripts", what, len(m))
+		}
+		sum := sha256.Sum256([]byte(m[0][1]))
+		if !strings.Contains(csp, "script-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"';") {
+			t.Errorf("%s: the policy doesn't allow the page's own script", what)
+		}
+		body = pageScript.ReplaceAllString(body, "")
 	}
 	m := pageStyle.FindStringSubmatch(body)
 	if m == nil {

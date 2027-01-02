@@ -47,7 +47,7 @@ const (
 	BrokerOff   = "broker_off"   // the broker is offline: nothing is activated or destroyed
 	BrokerOn    = "broker_on"    // and is back
 	NewAccounts = "new_accounts" // the pool's host lets accounts that are connected from now on do NewAccounts, in every workspace
-	PasteToken  = "paste_token"  // the pool's host pastes a token into every connection to Account: they have no way to sign in any more
+	PasteToken  = "paste_token"  // the pool's host pastes a token into every connection to Account: where a person can't paste one, they have no way to sign in any more
 	Advance     = "advance"      // time passes: Seconds. Signatures are still checked against the real clock
 	Backup      = "backup"       // the operator takes a backup, of everything
 	Rollback    = "rollback"     // and restores it: a new history, all tokens ended, every app stopped
@@ -70,7 +70,7 @@ type Ceiling struct {
 }
 
 // SignIn is one sign-in at the service. Result is ok, declined, service_refused, service_unavailable, refresh_required, setup_error, or
-// kelso_error when kelso itself fails. Where the app's bot signs in, the account is always the bot's.
+// kelso_error when kelso itself fails. Where a token is pasted it can also be token_rejected, after which the person goes on. Where the app's bot signs in, the account is always the bot's.
 type SignIn struct {
 	Result  string `json:"result"`
 	Account string `json:"account"` // the service's id

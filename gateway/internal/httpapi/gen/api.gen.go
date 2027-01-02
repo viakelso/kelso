@@ -1340,7 +1340,7 @@ type ManagedPolicy struct {
 
 // ManagedSignIn One way to sign in at a service. The texts are English words for people and may change; the id doesn't.
 type ManagedSignIn struct {
-	// AsksFor What the service will ask the person to allow, in kelso's words. The service words its own page.
+	// AsksFor What the service will ask the person to allow, in kelso's words. The service words its own page. With sealed, what a token lets kelso do: it has the rights it was made with, and kelso can't make them smaller at the service.
 	AsksFor []string `json:"asks_for"`
 
 	// AsksToWrite Whether that includes writing. With false kelso only reads, whatever the service grants. An account that is first connected so stays read only in its workspace, also when it signs in again in another way, until the pool's host opens it.
@@ -1355,7 +1355,10 @@ type ManagedSignIn struct {
 	// Id What createConnectSession takes as sign_in. It belongs to this connector.
 	Id string `json:"id"`
 
-	// SignsInAs Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+	// Method oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste it on kelso's page, where their browser encrypts it for the pool's broker; the page needs JavaScript for that, and asks for the server too where the service has several. The link, the return and the completion are the same.
+	Method ManagedSignInMethod `json:"method"`
+
+	// SignsInAs Whose account is connected: the person's own, or a bot. With oauth2 it is the bot of the OAuth app, which can be connected by one user of a workspace; for another the session fails with bot_already_connected. With sealed it is a bot of the person's, and person can also be the bot account that a pasted token belongs to.
 	SignsInAs ManagedSignInSignsInAs `json:"signs_in_as"`
 }
 

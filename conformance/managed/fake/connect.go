@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"cmp"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -28,6 +29,7 @@ type session struct {
 	AcceptedUser                          string
 	Connection                            string
 	Reconnected, Limited                  bool
+	Refused                               int  // tokens that the service refused
 	Wider                                 bool // the service gave more than the chosen way asked for
 }
 
@@ -129,7 +131,7 @@ func (g *Gateway) holder(w *workspace, s *session, account string, limits bool) 
 		switch {
 		case k.User != s.User:
 			if g.has("other user's account") {
-				if chosen, _ := wayOf(s.Connector, s.SignIn); chosen.bot && g.has("bot told apart") {
+				if chosen, _ := wayOf(s.Connector, s.SignIn); chosen.bot && !chosen.sealed && g.has("bot told apart") {
 					return nil, "failed", botTaken
 				}
 				return nil, "failed", "already_connected"
@@ -281,6 +283,10 @@ func (g *Gateway) createSession(c *call) (int, any, *refusal) {
 		return 0, nil, no(problem.InvalidInput, "return_url")
 	}
 	chosen := c.text("sign_in")
+	again := c.w.connection(c.text("connection"))
+	if undecided(c.text("connector"), chosen) && (again == nil || chosen != "") {
+		return 0, nil, no(problem.CeilingDenied, strings.TrimSpace(c.text("connector")+" "+cmp.Or(chosen, noApp[c.text("connector")][0])))
+	}
 	if _, given := c.body["sign_in"]; given && g.has("unknown sign-in") {
 		if _, known := wayOf(c.text("connector"), chosen); !known || chosen == "" {
 			return 0, nil, no(problem.InvalidInput, "sign_in")
@@ -465,12 +471,19 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request, form url.Value
 	cookie := managed.Random(52)
 	g.s.Clicks++
 	s.Generation = g.s.Clicks
-	s.Phase, s.Deadline, s.Cookie, s.OAuthState = "started", g.now().Add(10*time.Minute), managed.Hash(cookie), managed.Random(32)
+	length := 10 * time.Minute
+	if chosen, _ := wayOf(s.Connector, s.SignIn); chosen.sealed {
+		length = 30 * time.Minute
+	}
+	s.Phase, s.Deadline, s.Cookie, s.OAuthState = "started", g.now().Add(length), managed.Hash(cookie), managed.Random(32)
 	http.SetCookie(w, &http.Cookie{Name: cookieName(s), Value: cookie, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/fake-service/"+s.Connector+"?state="+s.OAuthState, http.StatusSeeOther)
 }
 
-// service plays the service's sign-in: a page with a button for each way it can end, or at once what NextSignIn said.
+// tokenRejected is the one answer after which the person goes on in the same session.
+const tokenRejected = "token_rejected"
+
+// service plays the service's sign-in, or where a token is pasted kelso's page for that: a page with a button for each way it can end, or at once what NextSignIn said.
 func (g *Gateway) service(w http.ResponseWriter, r *http.Request, form url.Values) {
 	state := r.URL.Query().Get("state")
 	_, s := g.bySession(func(s *session) bool { return s.OAuthState != "" && s.OAuthState == state })
@@ -478,8 +491,17 @@ func (g *Gateway) service(w http.ResponseWriter, r *http.Request, form url.Value
 		page(w, http.StatusNotFound, "Fake service", "Nobody was sent here with this address.")
 		return
 	}
+	chosen, _ := wayOf(s.Connector, s.SignIn)
 	callback := func(in managed.SignIn) {
-		if chosen, _ := wayOf(s.Connector, s.SignIn); chosen.bot && in.Result == "ok" {
+		if in.Result == tokenRejected && chosen.sealed && s.Phase == "started" {
+			note, over := g.refusedToken(s)
+			if !over {
+				show(w, http.StatusOK, tokenPage(s, r.URL.RequestURI(), note))
+				return
+			}
+			in.Result = "tries_exhausted"
+		}
+		if chosen.bot && !chosen.sealed && in.Result == "ok" {
 			in = theBot
 		}
 		q := url.Values{"state": {state}, "result": {in.Result}, "account": {in.Account}, "label": {in.Label}}
@@ -498,12 +520,16 @@ func (g *Gateway) service(w http.ResponseWriter, r *http.Request, form url.Value
 		callback(in)
 		return
 	}
+	if chosen.sealed {
+		show(w, http.StatusOK, tokenPage(s, r.URL.RequestURI(), ""))
+		return
+	}
 	show(w, http.StatusOK, shown{Title: "Fake service", Text: []string{"Who are you here, and what happens?"}, Buttons: serviceButtons(s, r.URL.RequestURI())})
 }
 
 // callback takes the service's answer, from the browser that clicked and only once. Where it shows a page first, that page's button
 // comes back here.
-func (g *Gateway) callback(w http.ResponseWriter, r *http.Request) {
+func (g *Gateway) callback(w http.ResponseWriter, r *http.Request, form url.Values) {
 	q := r.URL.Query()
 	ws, s := g.bySession(func(s *session) bool { return s.OAuthState != "" && s.OAuthState == q.Get("state") })
 	if s == nil || !g.holdsCookie(r, s) {
@@ -515,7 +541,11 @@ func (g *Gateway) callback(w http.ResponseWriter, r *http.Request) {
 			page(w, http.StatusForbidden, "Refused", "The request didn't come from this page.")
 			return
 		}
-		back(w, r, s, s.Phase == "awaiting_completion" && s.Wider)
+		chosen, _ := wayOf(s.Connector, s.SignIn)
+		if form.Get("do") == "back" && chosen.sealed && s.Phase == "awaiting_completion" {
+			g.end(s, "cancelled", "by_person")
+		}
+		back(w, r, s, s.Phase == "awaiting_completion" && (s.Wider || chosen.sealed))
 		return
 	}
 	if s.Phase != "started" {
@@ -523,7 +553,12 @@ func (g *Gateway) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if result := q.Get("result"); result != "ok" {
-		if !slices.Contains([]string{"declined", "service_refused", "service_unavailable", "refresh_required", "setup_error"}, result) {
+		if result == "back" {
+			g.end(s, "cancelled", "by_person")
+			back(w, r, s, false)
+			return
+		}
+		if !slices.Contains([]string{"declined", "service_refused", "service_unavailable", "refresh_required", "setup_error", "tries_exhausted"}, result) {
 			result = "kelso_error"
 		}
 		g.end(s, "failed", result)

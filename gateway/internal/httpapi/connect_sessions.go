@@ -30,6 +30,12 @@ type ConnectSessions interface {
 	Browser(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (managed.ConnectPage, error)
 	RetryReturn(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (managed.ConnectPage, error)
 
+	// For a way in which the person types a secret, which only their browser and the pool's broker see.
+	Server(ctx context.Context, wsp core.WorkspaceID, id, cookie string, typed map[string]string) error
+	Renew(ctx context.Context, wsp core.WorkspaceID, id, cookie, try string) error
+	Target(ctx context.Context, wsp core.WorkspaceID, id, cookie, try string) (to managed.SealTarget, ok bool, err error)
+	Submit(ctx context.Context, wsp core.WorkspaceID, id, cookie, try string, sealed []byte) (taken bool, err error)
+
 	Settle(ctx context.Context, wsp core.WorkspaceID, id string, wait time.Duration)
 }
 
@@ -78,7 +84,7 @@ func (s *Server) ListManagedConnectors(ctx context.Context, req gen.ListManagedC
 			offered := o.NotOffered == ""
 			m.Offered = &offered
 			m.NotOffered = (*gen.ManagedConnectorNotOffered)(nonEmpty(o.NotOffered))
-			if offered {
+			if offered && o.App != "" {
 				whose := gen.ManagedConnectorOauthAppHost
 				if o.App == "product" {
 					whose = gen.ManagedConnectorOauthAppOwn
@@ -93,7 +99,7 @@ func (s *Server) ListManagedConnectors(ctx context.Context, req gen.ListManagedC
 				if way.Bot {
 					as = gen.ManagedSignInSignsInAsBot
 				}
-				ways[j] = gen.ManagedSignIn{Id: way.ID, Description: way.Description, SignsInAs: as, AsksFor: way.AsksFor, AsksToWrite: way.Writes, Default: way.ID == o.Default}
+				ways[j] = gen.ManagedSignIn{Id: way.ID, Description: way.Description, Method: gen.ManagedSignInMethod(way.Method()), SignsInAs: as, AsksFor: way.AsksFor, AsksToWrite: way.Writes, Default: way.ID == o.Default}
 			}
 			m.SignIns = &ways
 		}

@@ -272,6 +272,10 @@ func (o *Outbound) probeSend(ctx context.Context, req state.ProbeRequest, method
 		}
 		return nil, injected, &state.ProbeFailure{Code: "credentials_rejected", Class: "rejected", Sent: true}
 	}
+	if req.StagedInput && req.Record.Connector == "telegram" && resp.StatusCode == http.StatusNotFound {
+		// The token is part of the address, so one that was cut off is answered as an unknown address.
+		return nil, injected, &state.ProbeFailure{Code: "credentials_rejected", Class: "rejected", Sent: true}
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxProbeResponse+1))
 	if req.StagedInput && (err != nil || resp.StatusCode >= 500) {
 		return nil, injected, &state.ProbeFailure{Code: "probe_failed", Class: "unavailable", Sent: true}

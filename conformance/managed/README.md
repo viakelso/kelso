@@ -289,10 +289,10 @@ order '{"do": "log"}'
 
 ## Let people choose how they sign in
 
-GitHub has one way to sign in. Slack has four, with the ids, the texts and the rules of a real gateway: `oauth_app`, the app's bot and
+GitHub has one way to sign in; for Telegram, Mattermost and GitLab [a token is pasted](#let-people-paste-a-token). Slack has four ways, with the ids, the texts and the rules of a real gateway: `oauth_app`, the app's bot and
 the default; `oauth_user_read`, the person, only to read; `oauth_user` and `oauth_user_no_search`, the person, also to write.
-`listManagedConnectors` names them, and `createConnectSession` takes one as `sign_in`. The app may use both
-services, unless an order or `-ceiling` takes one away.
+`listManagedConnectors` names them, and `createConnectSession` takes one as `sign_in`. The app may use all
+of these services, unless an order or `-ceiling` takes one away.
 
 On a connection to Slack, `slack.channel.list` reads and `slack.message.post` writes. Sending asks for an approval, unless the app's ceiling (the
 order `ceiling`, or `check -ceiling`) and the workspace's policy have `"outward": "allow"`.
@@ -321,15 +321,44 @@ order '{"do": "answer", "answer": {"operation": "createConnectSession", "code": 
 order '{"do": "answer", "answer": {"operation": "createConnectSession", "code": "check_unavailable"}}'
 ```
 
+## Let people paste a token
+
+Mattermost (`token`), Telegram (`bot_token`) and GitLab (`token`) have a way with `method: "sealed"`. At a real gateway the person
+pastes a token on kelso's page, where the browser encrypts it. **The fake takes no token:** never paste a real one. Its page has a
+button for each thing that could have been pasted. For your product nothing else differs: the same session, return and code.
+
+Each has an operation or two: `mattermost.team.list` reads and `mattermost.post.create` writes; `telegram.message.send` writes;
+`gitlab.project.list` reads.
+
+| To see | Do |
+|---|---|
+| a connected account | connect `mattermost`, press "Continue", "Paste the token of octocat", and then "Yes, back" |
+| a wrong token first | press "Paste a token that the service refuses": the session stays `started`, and the page says how many tries are left. Then paste the right one |
+| `tries_exhausted` | press it five times |
+| the wrong account: `cancelled`, `by_person` | paste hubot's token, and then "No, don't connect it" |
+| `other_account` | sign in to octocat's `connection` again and paste hubot's token |
+| `service_unavailable` | press "The service fails" |
+| a service without a default way | create a session for `gitlab` without `sign_in`: `ceiling_denied`, detail `gitlab oauth_app`, because the host has set no OAuth app there. With `sign_in: "token"` it works |
+| a host that lets new accounts only be read | the order `new_accounts` with `read_only`, as above |
+
+The order `sign_in` works here too, with `result: "ok"`, an account and a label, and then leads to the page that asks whether it is the
+right account. `"result": "token_rejected"` is one wrong token.
+
+```sh
+order '{"do": "sign_in", "sign_in": {"result": "token_rejected"}}'
+order '{"do": "sign_in", "sign_in": {"result": "ok", "account": "fakeoctocat000000000000001", "label": "octocat"}}'
+```
+
 ## Test a gateway
 
 `managed.Gateway(ctx, managed.Target{…})` from a Go test. The target's `Operator` carries out the orders on the gateway
-under test; it needs two registered apps and the gateway for itself.
+under test; it needs two registered apps and the gateway for itself. `managed.SignInChoice` does the same for the ways at Slack, and
+`managed.PastedToken` for a token of Mattermost, which it seals as the page's script does.
 
 ## What the fake leaves out
 
-It knows GitHub and Slack only. It has four GitHub operations, one of each risk, and two of Slack, and lists them in the catalog without
-their input schemas. Only kelso's page for the two cases above is shown before the browser goes back; a real gateway shows one for some
+It knows GitHub, Slack, Mattermost, Telegram and GitLab only. It has four GitHub operations, one of each risk, and one or two of each other service, and lists them in the catalog without
+their input schemas. It encrypts nothing: its page for a token has buttons instead of a server, a field and a script. Of kelso's other pages only those for the cases above are shown before the browser goes back; a real gateway shows one for some
 other endings too. It names one
 kind of watch, but takes no watches: the order `event` brings an event. It has no approvals API (order `approve` or
 `deny`), no server-sent events and no derived tokens, and answers those with `501 not_implemented`. It keeps nothing

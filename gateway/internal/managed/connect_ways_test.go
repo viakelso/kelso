@@ -53,7 +53,8 @@ func (w *connectWorld) choose(connector, way string, again ...core.ConnectionID)
 }
 
 // Every sign-in of the connectors has words, with the manifest's first as the first: that is the one the broker takes when nobody
-// chose. Those that only read are told from the others by their name, as the connectors give it.
+// chose. Those that only read are told from the others by their name, as the connectors give it. A typed secret has words where
+// the broker's pool takes one.
 func TestConnectWaysAreTheManifests(t *testing.T) {
 	for _, mf := range manifests.All() {
 		var m manifest.Manifest
@@ -62,13 +63,25 @@ func TestConnectWaysAreTheManifests(t *testing.T) {
 		}
 		first := true
 		for _, v := range m.Auth.Variants {
-			if v.Kind != manifest.AuthOAuth2 {
-				if _, ok := managed.ConnectWay(m.ID, v.ID); ok {
+			w, ok := managed.ConnectWay(m.ID, v.ID)
+			if v.Kind != manifest.AuthOAuth2 && !slices.Contains([]string{"telegram bot_token", "mattermost token", "gitlab token"}, m.ID+" "+v.ID) {
+				if ok {
 					t.Errorf("%s %s is no sign-in", m.ID, v.ID)
 				}
 				continue
 			}
-			w, ok := managed.ConnectWay(m.ID, v.ID)
+			if w.Sealed() == (v.Kind == manifest.AuthOAuth2) {
+				t.Errorf("%s %s is sealed: %v", m.ID, v.ID, w.Sealed())
+			}
+			if w.Sealed() {
+				var typed []string
+				for _, f := range w.Form.Fields {
+					typed = append(typed, f.Key)
+				}
+				if takes := slices.ContainsFunc(m.Config, func(f manifest.ConfigField) bool { return f.Name == "host" }); takes != slices.Equal(typed, []string{"host"}) || !takes && len(typed) > 0 {
+					t.Errorf("%s %s asks for %v", m.ID, v.ID, typed)
+				}
+			}
 			if !ok || w.Description == "" || len(w.AsksFor) == 0 {
 				t.Errorf("no words for %s %s", m.ID, v.ID)
 			}

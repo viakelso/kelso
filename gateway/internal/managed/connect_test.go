@@ -23,6 +23,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/team"
+	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/keywrap"
 )
 
@@ -55,20 +56,27 @@ type connectPool struct {
 	answer             func(*managed.StagingResult)
 	published, retired int
 	activating         func() // in the transaction that records an activation
+	sealedPool
 }
 
 func (p *connectPool) Offers(context.Context, core.WorkspaceID) (managed.SignInOffers, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return managed.SignInOffers{Known: p.known, List: slices.Clone(p.offers), NewAccounts: p.newAccounts}, nil
+	list := slices.Clone(p.offers)
+	for i := range list {
+		if list[i].Method == "" {
+			list[i].Method = managed.MethodOAuth
+		}
+	}
+	return managed.SignInOffers{Known: p.known, List: list, NewAccounts: p.newAccounts}, nil
 }
 func (p *connectPool) Service(connector string) string { return strings.ToUpper(connector) }
-func (p *connectPool) Prepare(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b *managed.StagingBinding) error {
+func (p *connectPool) Prepare(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b *managed.StagingBinding) (map[string]string, error) {
 	b.Broker = core.BrokerID(ids.New(ids.PrefixBroker))
 	owner := string(b.Owner)
 	_, err := q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(wsp), ID: string(b.Connection), Label: string(b.Connection),
 		Connector: b.Connector, ConnectorMajor: 1, Scope: "personal", BrokerGroupID: &p.group, OwnerUserID: &owner, Config: json.RawMessage(`{}`), Status: "pending", Health: "unknown", Origin: "tunnel", Now: p.clock.Now()})
-	return err
+	return p.fixed, err
 }
 func (p *connectPool) Activated(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b managed.StagingBinding, v managed.StagingResult) error {
 	p.mu.Lock()
@@ -92,7 +100,7 @@ func (p *connectPool) RetireActivated(ctx context.Context, q *store.Queries, wsp
 	// Retirement records destruction; session settlement decides the gateway row's status.
 	return nil
 }
-func (p *connectPool) Action(ctx context.Context, _ core.WorkspaceID, a managed.StagingAction) (managed.StagingResult, error) {
+func (p *connectPool) Action(ctx context.Context, wsp core.WorkspaceID, a managed.StagingAction) (managed.StagingResult, error) {
 	p.mu.Lock()
 	p.calls = append(p.calls, a)
 	blocked := p.blocked
@@ -126,6 +134,14 @@ func (p *connectPool) Action(ctx context.Context, _ core.WorkspaceID, a managed.
 	if string(one) != string(two) || a.Generation != 0 && a.Generation != f.generation {
 		return managed.StagingResult{}, errors.New("binding changed")
 	}
+	if a.Input != nil {
+		out := p.sealed(f, wsp, a)
+		if p.lose == a.Op {
+			p.lose = ""
+			return managed.StagingResult{}, errors.New("answer lost")
+		}
+		return out, nil
+	}
 	switch a.Op {
 	case "staging.stage":
 		if f.phase == "begun" {
@@ -144,6 +160,9 @@ func (p *connectPool) Action(ctx context.Context, _ core.WorkspaceID, a managed.
 		}
 	}
 	out := managed.StagingResult{Session: a.Binding.Session, Generation: f.generation, Status: f.phase, Deadline: f.deadline, Connection: a.Binding.Connection, Account: f.account}
+	if f.phase == "failed" {
+		out.Code = "tries_exhausted"
+	}
 	if f.phase == "begun" {
 		out.OAuthState = f.state
 		out.AuthorizeURL = "https://service.test/authorize?state=" + url.QueryEscape(f.state)
@@ -194,9 +213,14 @@ func newConnectWorld(t *testing.T) *connectWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
+	key, err := hpke.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	group := ids.New(ids.PrefixBrokerGroup)
 	m.fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, $2, 'connect tests')`, string(w.ID), group)
-	pool := &connectPool{group: group, clock: m.clock, sessions: map[string]*stagedConnect{}, known: true, offers: []managed.SignInOffer{{Connector: "github", Major: 1, Authorization: "oauth_app", App: "shared"}}}
+	pool := &connectPool{group: group, clock: m.clock, sessions: map[string]*stagedConnect{}, known: true,
+		sealedPool: sealedPool{key: key, servers: map[string]string{}, verdicts: map[string]string{}, tries: map[string]*sealedTry{}}, offers: []managed.SignInOffer{{Connector: "github", Major: 1, Authorization: "oauth_app", App: "shared"}}}
 	alog := &fakes.AuditLog{}
 	cfg := managed.ConnectConfig{Workspaces: m.ws, Keys: km, Standings: live, Port: pool, Audit: alog, Origin: "https://gateway.test"}
 	engine, err := managed.NewConnectSessions(cfg)

@@ -31,8 +31,10 @@ import (
 	"viakelso.com/kelso/connectors/google"
 	"viakelso.com/kelso/connectors/kit"
 	mailc "viakelso.com/kelso/connectors/mail"
+	"viakelso.com/kelso/connectors/mattermost"
 	"viakelso.com/kelso/connectors/notion"
 	"viakelso.com/kelso/connectors/slack"
+	"viakelso.com/kelso/connectors/telegram"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/authn"
 	"viakelso.com/kelso/gateway/internal/catalog"
@@ -629,7 +631,7 @@ func githubRegistry(t *testing.T) *catalog.Registry {
 	t.Helper()
 	var srcs []catalog.Source
 	for _, c := range []kit.Connector{github.Connector(), atlassian.Connector(), notion.Connector(), mailc.Connector(), google.Connector(),
-		gitlab.Connector(), slack.Connector()} {
+		gitlab.Connector(), slack.Connector(), mattermost.Connector(), telegram.Connector()} {
 		mf, err := manifests.Get(c.ID, c.Major)
 		if err != nil {
 			t.Fatal(err)

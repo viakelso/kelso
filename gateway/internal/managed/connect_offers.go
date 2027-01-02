@@ -12,7 +12,7 @@ type ConnectorOffer struct {
 	Connector, Name string
 	Known           bool
 	NotOffered      string      // why not; empty when it is offered
-	App             string      // when offered: product or shared, as in SignInOffer
+	App             string      // when an OAuth way is offered: product or shared, as in SignInOffer
 	Ways            []SignInWay // that the pool offers; all of the connector's while that isn't known
 	Default         string      // the way that a session without a choice takes, if it is among Ways
 }
@@ -54,15 +54,19 @@ func (s *ConnectSessions) Connectors(ctx context.Context, by core.ManagingCaller
 				o.Default = o.Ways[0].ID
 			}
 		default:
-			offer := connectOffer(offers.List, id, "")
-			if offer == nil {
+			var first bool
+			if o.Ways, first = offeredWays(offers.List, id); len(o.Ways) == 0 {
 				o.NotOffered = connectNotOffered(offers.List, id)
 				break
 			}
-			o.App = offer.App
-			var first bool
-			if o.Ways, first = offeredWays(offers.List, id); first {
+			if first {
 				o.Default = o.Ways[0].ID
+			}
+			for _, w := range o.Ways {
+				if !w.Sealed() {
+					o.App = connectOffer(offers.List, id, w.ID).App
+					break
+				}
 			}
 		}
 		out = append(out, o)

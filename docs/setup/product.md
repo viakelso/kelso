@@ -11,8 +11,8 @@ an issue with it.
 
 ## What kelso does for you
 
-Your customer signs in at the service, kelso keeps the credential that comes out of it, and your product asks kelso to
-make the calls. **Your product never holds a customer's GitHub token.**
+Your customer signs in at the service, or pastes a token on kelso's page. kelso keeps the credential, and your product
+asks kelso to make the calls. **Your product never holds a customer's GitHub token.**
 
 | Word | What it means |
 |---|---|
@@ -32,20 +32,23 @@ Your customers need no kelso account. If they **already use kelso**, you want
 
 ## What customers can connect today
 
-The only way so far is to sign in at the service.
+They sign in at the service, or paste a token where the last column says so. Your product does the same for both.
 
-| Service | Connector | Ways to sign in |
+| Service | Connector | Ways to connect |
 |---|---|---|
 | GitHub | `github` | one |
-| GitLab.com | `gitlab` | full, or read only |
+| GitLab.com | `gitlab` | full, or read only; or a pasted token |
+| a GitLab server of their own | `gitlab` | a pasted token |
 | Google | `google` | the usual one; calendar and sending mail; or mail and files |
 | Linear | `linear` | full, or read only |
+| Mattermost | `mattermost` | a pasted token |
 | Notion | `notion` | one |
 | Slack | `slack` | as a bot, or as the person: full, without search, or read only |
+| Telegram | `telegram` | the pasted token of the customer's own bot |
 
 **Not there yet:**
 
-- pasting a token or a mail password. So mail, Mattermost and Telegram can't be connected, and neither can Atlassian;
+- mail, which needs a password, and Atlassian;
 - one account shared by several people of a customer;
 - handing a workspace over to a customer who gets a kelso account.
 
@@ -53,7 +56,8 @@ The only way so far is to sign in at the service.
 a person destroys it as soon as the pool is connected. Deleting a whole workspace has a grace period, 7 days by default,
 in which it can be restored; after that kelso also tries to revoke those of its GitHub tokens that came without a
 refresh token, then destroys everything. That can take a week more. So tell your customers where to remove the app at
-the service ([details](../design/40-oauth-app-use.md#revoking-at-the-service)).
+the service ([details](../design/40-oauth-app-use.md#revoking-at-the-service)). **A pasted token goes on working at the
+service** until your customer revokes it there: kelso only forgets it.
 
 ## Part 1: try it against the fake gateway
 
@@ -126,7 +130,8 @@ Open <https://localhost:3000>. The browser warns about the certificate, here and
 3. **Continue**, then **Sign in as octocat**, which stands for GitHub. You come back to the product: `Connected: …`.
 4. **Read the issue**. The product shows kelso's answer.
 
-That was the first call. Stop both programs with Ctrl-C.
+That was the first call. To see what a pasted token is like, the fake has Mattermost, Telegram and GitLab too:
+[Let people paste a token](../../conformance/managed/README.md#let-people-paste-a-token). Stop both programs with Ctrl-C.
 
 ### What happened, and what your product must do
 
@@ -389,6 +394,52 @@ Open <https://localhost:3000> and press **Sign in as person-1 (test)**, **Connec
 kelso's page says that the space is still being set up, wait. Sign in at GitHub and agree. Back in the product, enter a
 repository and the number of an issue that the account can see, and press **Read the issue**.
 
+### 11. Let customers paste tokens
+
+For GitLab, Mattermost and Telegram your customers can paste a token on kelso's page. This needs no OAuth app. Their
+browser encrypts the token, so neither your product nor the gateway's database ever has it in clear.
+
+Add the connectors to the product's ceiling and to its page. Each list replaces the one before, so name all you use:
+
+```sh
+~/kelso/kelso-gateway admin managing-apps change --app "$APP" \
+  --connector github --connector gitlab --connector mattermost --connector telegram \
+  --operation 'github.issue.*' --operation 'gitlab.issue.*' --operation 'mattermost.post.*' --operation 'telegram.message.*'
+perl -pi -e 's/\["github"\]/["github", "gitlab", "mattermost", "telegram"]/' ~/product/connect.json
+~/kelso/kelso-gateway admin managing-apps connect-settings --app "$APP" --file /dev/stdin < ~/product/connect.json
+```
+
+Telegram works now. For GitLab and Mattermost the person names a server, and the pool sends nothing to a server that you
+haven't admitted. This admits every server with a public address:
+
+```sh
+echo '{"sign_in_servers": [{"service": "gitlab", "mode": "public"}, {"service": "mattermost", "mode": "public"}]}' |
+  ~/kelso/kelso-pool sign-in-servers apply
+```
+
+To admit only some, or one in a private network, name them
+([Admission of servers](../design/37-managed-workspaces.md#admission-of-servers-for-typed-sign-in)).
+**`host-list apply` of step 7 replaces this too:** when you run it again, put `sign_in_servers` into its JSON, or both
+services are closed.
+
+In your product:
+
+- **Show the ways that kelso offers.** `listManagedConnectors` with the workspace has them for each connector in
+  `sign_ins`, with words for people: `description`, and `asks_for`, what the account lets kelso do. `method` is `sealed`
+  where a token is pasted. Send the `id` of the one that the person chose as `sign_in` of `createConnectSession`. Don't
+  write a list of your own: what is offered depends on the pool.
+- **Always name the way for GitLab.** Without an OAuth app for it, the token is its only way and never the default: a
+  session without `sign_in` is refused with `ceiling_denied`.
+- **Say what a good token is.** It keeps the rights it was made with, also outside kelso. For GitLab the scope `read_api`
+  is enough to read, and `api` also writes. For Mattermost, an account that isn't an administrator is better.
+- **Expect one more reason.** After five tokens that the service refused, the session has `failed` with
+  `tries_exhausted`. Offer to start again. A single wrong token is corrected on kelso's page, and your product hears
+  nothing of it. The person has 30 minutes.
+- **It needs JavaScript in your customer's browser.** kelso's page says so where it is off. Signing in at a service
+  works without.
+
+The sample product connects GitHub only. Its `connect` takes the connector and the way.
+
 ### If it doesn't work
 
 - **"Your space isn't ready yet":** the workspace waits for its store in the pool. `~/kelso/kelso-pool status` must say
@@ -398,6 +449,8 @@ repository and the number of an issue that the account can see, and press **Read
 - **"GitHub can't be connected at the moment":** kelso answered `ceiling_denied`, and the product's terminal says why.
   `no_oauth_app`: the host list of step 7 or the OAuth app of step 8 is missing, or was entered for another `app_…`.
   `outside_ceiling` or `turned_off`: `github` is missing in step 3 or 4.
+- **GitLab or Mattermost isn't offered,** and `not_offered` is `needs_operator`, or `no_oauth_app` for GitLab: no server is
+  admitted ([step 11](#11-let-customers-paste-tokens)). If kelso's page says that accounts on a server can't be connected, that one isn't.
 - **The pool lost the gateway after the installer ran again:** a pool on `localhost` from before the broker had a network
   of its own shared the gateway's, which went with the old container. Make the pool's container anew; its volume stays:
   `(cd ~/kelso && docker compose -f compose.yaml -f pool.yaml up -d pool)`. The installer's end says so too.
@@ -443,6 +496,6 @@ product makes (DPoP), so a stolen token alone is useless. For a client in anothe
 | | Managing app (this page) | Registered app |
 |---|---|---|
 | Your customers | have no kelso account | already use kelso |
-| How they agree | by signing in at the service | on kelso's consent page |
+| How they agree | by signing in at the service, or pasting a token on kelso's page | on kelso's consent page |
 
 An administrator registers it: [Client apps](../../deploy/FRESH-INSTALL.md#10-client-apps) goes step by step.

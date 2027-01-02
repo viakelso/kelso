@@ -186,6 +186,7 @@ func TestMailAdmissionRefusalsPrepareNoEntryAndSpendNoTry(t *testing.T) {
 				w.admission(t, nil)
 			case "private-not-listed":
 				w.admission(t, []brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInPublic}})
+				want = brokerlocal.CodeEndpointUnreachable // as if it didn't exist
 			case "dns":
 				w.dialer.Resolver = netguard.StaticResolver{}
 				want = brokerlocal.CodeEndpointUnreachable
@@ -212,6 +213,7 @@ func TestMailAdmissionRefusalsPrepareNoEntryAndSpendNoTry(t *testing.T) {
 				want = "input_invalid"
 			case "forbidden":
 				a.StagingInput.Config["imap_host"] = "169.254.169.254"
+				want = brokerlocal.CodeEndpointUnreachable
 				w.admission(t, []brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInPublic}})
 			}
 			if got := w.stagingCall(a); got.Refusal != want || got.Staging != nil {

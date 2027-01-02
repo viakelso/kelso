@@ -63,7 +63,7 @@ export GOFLAGS := $(strip -trimpath $(filter-out -trimpath,$(shell go env GOFLAG
 GOROOT_SELECTED := $(shell go env GOROOT)
 export PATH := $(GOROOT_SELECTED)/bin:$(PATH)
 
-.PHONY: browser-sign-in browser-container browser-worker browser-image tools generate gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin tidy \
+.PHONY: browser-sign-in browser-container browser-worker browser-image tools generate gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin gen-connect tidy \
         check check-part check-prelude check-lane-leaks check-lane-go check-lane-test check-lane-web check-lane-stack \
         fmt vet lint test test-packages test-hooks test-timing vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant ci-guard docker-seccomp check-names check-secrets web web-static web-e2e web-install webadmin webadmin-always \
         e2e-real sdk-ts-dev check-changed links \
@@ -96,7 +96,7 @@ tools: $(TOOL_STAMP) $(BIN)/shellcheck $(BIN)/gitleaks
 # Generate
 # ---------------------------------------------------------------------------------------------------------------
 
-generate: gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin tidy
+generate: gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin gen-connect tidy
 
 gen-proto: tools
 	cd api && $(BIN)/buf generate
@@ -129,6 +129,10 @@ gen-writeonly:
 # The gateway sends the web admin's security headers; their one source is the admin's own file.
 gen-webadmin:
 	cp web/apps/admin/security-headers.json gateway/internal/webadmin/security-headers.json
+
+# The connect page's script, which seals a pasted token in the customer's browser. The gateway embeds it.
+gen-connect: web-install
+	cd web && pnpm --filter @kelso/admin gen:connect
 
 tidy:
 	@for m in $(MODULES); do (cd $$m && go mod tidy); done

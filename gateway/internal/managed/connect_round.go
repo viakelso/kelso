@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/hpke"
 )
 
 const connectRoundTime = time.Minute
@@ -170,8 +171,16 @@ func (s *ConnectSessions) Run(ctx context.Context, wsp core.WorkspaceID, id stri
 		if err != nil {
 			return errors.New("managed: invalid stored connect generation")
 		}
+		if r.Action == "begin" {
+			generation = 0 // also for a later try of the same session, whose number the broker keeps
+		}
 		a = StagingAction{Op: "staging." + r.Action, Binding: b, Generation: generation}
-		if r.Action == "stage" {
+		if in := p.Input; in != nil && (r.Action == "begin" || r.Action == "stage") {
+			a.Input = &StagingInput{Try: in.Try, Config: in.Config}
+			if r.Action == "stage" {
+				a.Input.Number, a.Input.Sealed = in.Number, in.Sealed
+			}
+		} else if r.Action == "stage" {
 			a.State, a.Code, a.Issuer = p.OAuthState, p.CallbackCode, p.CallbackIssuer
 		}
 		r.Attempt++
@@ -203,6 +212,9 @@ func (s *ConnectSessions) Run(ctx context.Context, wsp core.WorkspaceID, id stri
 			return nil
 		}
 		r.LeaseUntil = time.Unix(0, 0).UTC()
+		if result.Generation != 0 && r.Generation != "0" && r.Generation != strconv.FormatUint(result.Generation, 10) {
+			failed = true
+		}
 		if failed {
 			r.Failures++
 			r.RetryAt = s.now().Add(min(time.Minute, 5*time.Second*time.Duration(1<<min(r.Failures-1, 4))))
@@ -224,7 +236,13 @@ func (s *ConnectSessions) Run(ctx context.Context, wsp core.WorkspaceID, id stri
 }
 
 func connectResultMatches(a StagingAction, r StagingResult) bool {
-	if r.Session != a.Binding.Session || r.Generation <= 0 {
+	if r.Session != a.Binding.Session {
+		return false
+	}
+	if r.Status == StagingRefused {
+		return a.Input != nil && connectInputCode(r.Status, r.Code)
+	}
+	if r.Generation <= 0 {
 		return false
 	}
 	if a.Generation > 0 && a.Generation != r.Generation {
@@ -232,7 +250,14 @@ func connectResultMatches(a StagingAction, r StagingResult) bool {
 	}
 	switch r.Status {
 	case "begun":
+		if a.Input != nil {
+			return a.Op == "staging.begin" && r.Input != nil && r.Input.Try == a.Input.Try && len(r.Input.Number) == hpke.NumberSize && len(r.Input.Destination) > 0
+		}
 		return a.Op == "staging.begin" && r.AuthorizeURL != "" && r.OAuthState != ""
+	case StagingRetry:
+		return a.Input != nil && r.Input != nil && r.Input.Try == a.Input.Try && connectInputCode(r.Status, r.Code)
+	case "failed":
+		return r.Code != ""
 	case "staged":
 		return a.Op == "staging.stage" && (r.AccessEnded && r.Account == nil || !r.AccessEnded && r.Account != nil && r.Account.ID != "" && !r.Deadline.IsZero())
 	case "activated", "already_activated":
@@ -248,7 +273,7 @@ func connectResultMatches(a StagingAction, r StagingResult) bool {
 }
 
 func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, a StagingAction, v StagingResult, r *store.ConnectSession, p *connectPrivate) error {
-	if a.Generation == 0 {
+	if a.Generation == 0 && v.Generation != 0 {
 		r.Generation = strconv.FormatUint(v.Generation, 10)
 	}
 	// The request may have ended while its signed action was in flight. Its final state is immutable.
@@ -259,12 +284,13 @@ func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core
 				return err
 			}
 			r.Action = ""
-		case "dropped", "expired":
+		case "dropped", "expired", "failed":
 			r.Action = ""
 		default:
 			r.Action = "drop"
 		}
 		p.Account = nil
+		p.Input = nil
 		p.AuthorizeURL = ""
 		p.OAuthState = ""
 		p.CallbackCode = ""
@@ -273,6 +299,10 @@ func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core
 	}
 	// A cancelling completion stays open until drop reports which transaction won at the broker.
 	if a.Op == "staging.activate" && r.Action == "drop" && v.Status != "activated" {
+		return nil
+	}
+	if v.Status == StagingRetry || v.Status == StagingRefused {
+		s.inputFailed(a, v, r, p)
 		return nil
 	}
 	if v.Code != "" && v.Code != "cancelled" && v.Code != "expired" {
@@ -284,8 +314,13 @@ func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core
 	}
 	switch v.Status {
 	case "begun":
-		p.AuthorizeURL, p.OAuthState = v.AuthorizeURL, v.OAuthState
 		r.Action = ""
+		if in := p.Input; in != nil {
+			in.Number, in.NumberDeadline, in.Destination, in.TriesLeft, in.Unverified = v.Input.Number, v.Input.NumberDeadline, v.Input.Destination, v.Input.TriesLeft, v.Input.Unverified
+			r.Deadline = earlierConnectDeadline(r.Deadline, v.Deadline, s.now().Add(connectInputTime))
+			return nil
+		}
+		p.AuthorizeURL, p.OAuthState = v.AuthorizeURL, v.OAuthState
 		r.Deadline = earlierConnectDeadline(r.Deadline, v.Deadline, s.now().Add(connectSignInTime))
 	case "staged":
 		if v.AccessEnded {
@@ -294,6 +329,9 @@ func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core
 			return nil
 		}
 		p.CallbackCode, p.CallbackIssuer, p.AuthorizeURL = "", "", ""
+		if p.Input != nil {
+			p.Input.Number, p.Input.Sealed, p.Input.Code = nil, nil, ""
+		}
 		p.Account = v.Account
 		if v.Wider {
 			p.Notice = NoticeWiderRights
@@ -349,13 +387,13 @@ func connectFailure(b StagingBinding, v StagingResult) (state, reason string) {
 	switch v.Code {
 	case "already_connected":
 		// The same person can still connect an account of their own, so the product has to know that it was the bot's.
-		if way, _ := ConnectWay(b.Connector, b.Authorization); way.Bot {
+		if way, _ := ConnectWay(b.Connector, b.Authorization); way.Bot && !way.Sealed() {
 			return "failed", NoticeBotTaken
 		}
 		return "failed", v.Code
 	case "superseded", "access_ended":
 		return "cancelled", v.Code
-	case "other_account", "account_busy", "account_limited", "refresh_required":
+	case "other_account", "account_busy", "account_limited", "refresh_required", "tries_exhausted":
 		return "failed", v.Code
 	case "oauth_failed", "probe_failed":
 		switch v.FailureClass {

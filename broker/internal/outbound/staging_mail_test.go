@@ -92,7 +92,7 @@ func stagedMailWorldOptions(t *testing.T, options fakes.MailOptions, now func() 
 				origin := entry.Scheme + "://" + net.JoinHostPort(entry.Host, strconv.Itoa(int(*entry.Port)))
 				if err := factory(origin).Check(ctx); err != nil {
 					code := brokerlocal.CodeEndpointUnreachable
-					if errors.Is(err, pool.ErrDestinationNotAdmitted) || errors.Is(err, netguard.ErrBlocked) {
+					if errors.Is(err, pool.ErrDestinationNotAdmitted) {
 						code = "destination_not_admitted"
 					}
 					return &state.ChangeError{Code: code}
