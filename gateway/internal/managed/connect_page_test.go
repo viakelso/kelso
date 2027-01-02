@@ -127,10 +127,12 @@ func (s *connectSite) api(app core.AppID, method, path string, body any) (int, m
 
 func (s *connectSite) sessions() string { return "/" + string(s.workspace.ID) + "/connect-sessions" }
 
-// connectBrowser is one browser: it keeps the page's cookie, and sends what browsers send with a form.
+// connectBrowser is one browser: it keeps the page's cookie, and sends what browsers send with a form. Its Origin follows
+// from the referrer policy of the page it is on.
 type connectBrowser struct {
 	s      *connectSite
 	cookie *http.Cookie
+	policy string
 }
 
 type shown struct {
@@ -147,7 +149,10 @@ func (b *connectBrowser) do(method, to string, form url.Values, header ...string
 	r := httptest.NewRequestWithContext(b.s.Context(), method, to, strings.NewReader(form.Encode()))
 	if method == http.MethodPost {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		r.Header.Set("Origin", "null")
+		r.Header.Set("Origin", gatewayOrigin)
+		if b.policy == "no-referrer" {
+			r.Header.Set("Origin", "null")
+		}
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
 	for i := 0; i < len(header); i += 2 {
@@ -168,6 +173,7 @@ func (b *connectBrowser) do(method, to string, form url.Values, header ...string
 		}
 		b.cookie = &http.Cookie{Name: c.Name, Value: c.Value}
 	}
+	b.policy = res.Header.Get("Referrer-Policy")
 	raw, _ := io.ReadAll(res.Body)
 	checkPageHeaders(b.s.T, method+" "+to, res.Header, string(raw))
 	out := shown{res.StatusCode, res.Header.Get("Location"), string(raw), res.Header}
@@ -193,7 +199,7 @@ var pageStyle = regexp.MustCompile(`(?s)<style>(.*?)</style>`)
 // elsewhere, no script, and a style sheet the policy allows.
 func checkPageHeaders(t *testing.T, what string, h http.Header, body string) {
 	t.Helper()
-	for name, want := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"} {
+	for name, want := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"} {
 		if h.Get(name) != want {
 			t.Errorf("%s: %s is %q", what, name, h.Get(name))
 		}
@@ -480,7 +486,7 @@ func TestConnectPageSameOrigin(t *testing.T) {
 		"another origin as same":   {"Origin", "https://evil.test"},
 		"a sibling":                {"Sec-Fetch-Site", "same-site"},
 		"no origin":                {"Origin", "", "Sec-Fetch-Site", ""},
-		"an opaque origin":         {"Sec-Fetch-Site", ""},
+		"an opaque origin":         {"Origin", "null", "Sec-Fetch-Site", ""},
 		"the address bar's reload": {"Sec-Fetch-Site", "none"},
 	} {
 		for _, do := range []string{"start", "back"} {
@@ -497,8 +503,12 @@ func TestConnectPageSameOrigin(t *testing.T) {
 		t.Errorf("an unknown button: %d %q", r.code, r.to)
 	}
 	s.is(c.ID, "created", "")
-	if r := b.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "Origin", gatewayOrigin, "Sec-Fetch-Site", ""); !strings.HasPrefix(r.to, "https://service.test/") {
+	// A browser without Sec-Fetch-Site has only the Origin that the page's own policy lets it send.
+	if r := b.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "Sec-Fetch-Site", ""); !strings.HasPrefix(r.to, "https://service.test/") {
 		t.Errorf("an older browser's form: %d %q", r.code, r.to)
+	}
+	if r := b.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "Origin", "null"); !strings.HasPrefix(r.to, "https://service.test/") {
+		t.Errorf("a form under a stricter policy: %d %q", r.code, r.to)
 	}
 }
 

@@ -60,11 +60,14 @@ func ProtectConnectPage(next http.Handler) http.Handler {
 	})
 }
 
+// The referrer policy tells no other site this page's address, and still lets a browser name its origin with the page's
+// own form: under no-referrer it sends Origin: null, and sameOrigin refuses a browser without Sec-Fetch-Site.
+//
 // form-action has to allow every https address: browsers apply it to where the answer to a form leads as well, and Start
 // leads to the service, Back to the product.
 func connectHeaders(h http.Header, style string) {
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src "+style+"; img-src data:; form-action 'self' https:; frame-ancestors 'none'; base-uri 'none'")
-	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
@@ -91,8 +94,8 @@ func connectBrowser(r *http.Request, wsp core.WorkspaceID, id string) string {
 	return base64.RawURLEncoding.EncodeToString(h[:])
 }
 
-// sameOrigin reports a form sent from this origin. Under no-referrer a browser sends Origin: null with it, so
-// Sec-Fetch-Site decides where there is one.
+// sameOrigin reports a form sent from this origin. Sec-Fetch-Site decides where there is one, also beside Origin: null,
+// which a browser sends when an extension or a setting makes the page's referrer policy stricter.
 func (s *Server) sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {

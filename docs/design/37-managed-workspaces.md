@@ -732,7 +732,7 @@ stranger's browser. kelso itself:
 - gives the code only to the browser that finished. Reading the session never returns it, so a product can't complete by
   polling;
 - keeps links, codes, `state` and the addresses it redirects to out of logs, loads nothing from third parties, and sends
-  `no-store` and `no-referrer`. The page can't be framed.
+  `no-store` and a referrer policy under which no other site learns the page's address. The page can't be framed.
 
 ### States
 
@@ -2289,8 +2289,13 @@ without it, so the secret stays in no address bar or history of a page that matt
 - **While something takes longer**, such as a workspace still `creating`, the page says so and loads itself again. There is
   no script on it.
 - **Every answer at these addresses**, errors included, has a content policy that allows the page's own style and the logo
-  as data and nothing else, can't be framed, and sends `no-store`, `no-referrer` and `nosniff`. Forms may lead to any https
-  address, because browsers apply that rule to where a form's answer leads too, which is the service or the product.
+  as data and nothing else, can't be framed, and sends `no-store`, `nosniff` and the referrer policy `same-origin`. Under
+  it no other site learns the address, and the page's own form still names its origin; under `no-referrer` a browser sends
+  `Origin: null` with it. Forms may lead to any https address, because browsers apply that rule to where a form's answer
+  leads too, which is the service or the product.
+- **A product redirects the browser to the link.** In a pop-up it doesn't work as products expect:
+  `Cross-Origin-Opener-Policy: same-origin` cuts the page off from the window that opened it. The product's page can't
+  close the pop-up or hear from it, and may take it for closed while the person is still signing in.
 
 A product reads `failed` with `refresh_required` when a service gave access that can't be renewed. Such a session has
 changed nothing, and the page asks the person to connect again and agree to lasting access. Where a person chose to read
