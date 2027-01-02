@@ -69,6 +69,9 @@ test("a connector's settings are asked with their defaults and need no confirmat
   await go(page, "/connections/new");
   await page.getByLabel("Service").selectOption("google");
   const items = page.getByLabel("max_items", { exact: true });
+  // None of them has to be seen for a first connection.
+  await expect(items).toBeHidden();
+  await page.getByText("Advanced settings").click();
   await expect(items).toBeVisible();
   await expect(items).toHaveAttribute("placeholder", "100");
   await expect(page.getByLabel("max_body_chars", { exact: true })).toHaveAttribute("placeholder", "200000");
@@ -91,6 +94,7 @@ test("that one app serves agents too is stated by a box that starts unticked", a
   await go(page, "/connections/new");
   await page.getByLabel("Service").selectOption("google");
   const box = page.getByRole("checkbox", { name: "one_app" });
+  await page.getByText("Advanced settings").click();
   await expect(box).not.toBeChecked();
   await expect(box).toHaveAccessibleDescription(/marked at Google for use by an AI agent/);
   await page.getByLabel("Label").fill("mail-one");

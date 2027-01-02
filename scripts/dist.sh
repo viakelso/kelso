@@ -2,7 +2,7 @@
 # dist.sh OUT VERSION: build a local, unsigned kelso release from this checkout into OUT (make dist).
 #
 # OUT gets what deploy/install.sh reads from a release URL, so `install.sh --release-url file://OUT
-# --insecure-skip-verify` installs this build:
+# --insecure-skip-verify` installs this build (make local-release builds only what this machine needs):
 #
 #   kelso-release.txt              the manifest (deploy/README.md, Release manifest), version VERSION
 #   <os>_<arch>/kelso-gateway      static binaries (CGO_ENABLED=0, -trimpath), the gateway embedding the web admin
@@ -19,14 +19,21 @@
 #   KELSO_DIST_PLATFORMS  space-separated os/arch list (default: linux/amd64 linux/arm64 darwin/amd64 darwin/arm64)
 #   KELSO_DIST_REGISTRY   optional: also build the linux images of this machine's architecture with deploy/Dockerfile,
 #                         push them to this registry (e.g. localhost:5000, your own) and pin them by digest in the
-#                         manifest, so `--mode compose` works too. Without it the manifest has no image lines and only
-#                         `--mode binary` installs.
+#                         manifest, so `--mode compose` works on other machines too.
+#   KELSO_DIST_IMAGES     local: build those images in this machine's Docker and name them in the manifest by their id,
+#                         without a registry. The id is the SHA-256 of the image's content, so it pins as a digest does;
+#                         only this Docker has the images, and the installer takes an id only with
+#                         --insecure-skip-verify.
+#                         With neither the manifest has no image lines and only `--mode binary` installs.
 set -euo pipefail
 
 out=${1:?usage: scripts/dist.sh OUT VERSION}
 version=${2:?usage: scripts/dist.sh OUT VERSION}
 platforms=${KELSO_DIST_PLATFORMS:-linux/amd64 linux/arm64 darwin/amd64 darwin/arm64}
 registry=${KELSO_DIST_REGISTRY:-}
+images=${KELSO_DIST_IMAGES:-}
+case $images in '' | local) ;; *) echo "dist.sh: KELSO_DIST_IMAGES is local or empty" >&2; exit 2 ;; esac
+[[ -z $images || -z $registry ]] || { echo "dist.sh: KELSO_DIST_IMAGES and KELSO_DIST_REGISTRY exclude each other" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The commit kelso-broker version prints (unknown outside a git checkout).
 commit=$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)
@@ -87,12 +94,21 @@ for f in LICENSE NOTICE THIRD_PARTY_NOTICES.txt; do
 	printf 'file %s any any %s licenses/%s\n' "$f" "$(sha256 "$out/licenses/$f")" "$f" >>"$manifest"
 done
 
-if [[ -n $registry ]]; then
+mode=binary
+if [[ -n $registry$images ]]; then
+	mode=compose
 	arch=$(go env GOARCH)
-	[[ -d $out/linux_$arch ]] || { echo "dist.sh: KELSO_DIST_REGISTRY needs linux/$arch in KELSO_DIST_PLATFORMS" >&2; exit 1; }
+	[[ -d $out/linux_$arch ]] || { echo "dist.sh: the images need linux/$arch in KELSO_DIST_PLATFORMS" >&2; exit 1; }
 	for name in kelso-gateway kelso-broker; do
-		tag=$registry/$name:$version
+		tag=${registry:+$registry/}$name:$version
 		docker build -q -f "$root/deploy/Dockerfile" --build-arg BINARY="linux_$arch/$name" -t "$tag" "$out" >/dev/null
+		if [[ -n $images ]]; then
+			id=$(docker image inspect -f '{{.Id}}' "$tag")
+			[[ $id =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "dist.sh: docker gave no id for $tag" >&2; exit 1; }
+			printf 'image %s %s\n' "$name" "$id" >>"$manifest"
+			echo "built the image $tag ($id)"
+			continue
+		fi
 		digest=$(docker push "$tag" | sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | tail -n1)
 		[[ -n $digest ]] || { echo "dist.sh: docker push $tag printed no digest" >&2; exit 1; }
 		printf 'image %s %s@%s\n' "$name" "$registry/$name" "$digest" >>"$manifest"
@@ -101,4 +117,4 @@ if [[ -n $registry ]]; then
 fi
 
 (cd "$out" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | sort | while read -r f; do printf '%s  %s\n' "$(sha256 "$f")" "$f"; done) >"$out/SHA256SUMS"
-echo "wrote $out (unsigned; install with: deploy/install.sh --release-url file://$out --insecure-skip-verify --mode binary)"
+echo "wrote $out (unsigned; install with: deploy/install.sh --release-url file://$out --insecure-skip-verify --mode $mode)"

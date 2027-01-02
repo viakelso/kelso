@@ -9,6 +9,7 @@ import { MethodNotice, PasskeyNeeded } from "./screens/confirm";
 import { SetupModeBanner } from "./screens/setup-mode";
 
 const nav: { to: keyof ShellText["nav"]; also?: string[] }[] = [
+  { to: "/" },
   // Withheld content is about release requests, which wait in the inbox; the team is part of one's account.
   { to: "/approvals", also: ["/content"] },
   { to: "/connections", also: ["/browser-profiles"] },
@@ -64,7 +65,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <header lang={lang} className="z-40 border-b bg-background/95 backdrop-blur sm:sticky sm:top-0">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 sm:px-6">
           {me ? (
-            // The wordmark is the way home (the owner's overview), as on most sites; the navigation keeps to the areas.
+            // The wordmark leads home too, as on most sites.
             <Link
               to="/"
               aria-label={t.home}
@@ -86,7 +87,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     to={n.to}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "rounded-md px-2 py-2 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                      "rounded-md px-2 py-2 lg:px-1.25 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
                       active && "bg-accent text-foreground",
                     )}
                   >

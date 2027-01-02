@@ -195,6 +195,9 @@ func (s ServicePermissions) isEmpty() bool {
 		len(s.Ops) == 0 && s.Unknown == "" && s.Marked == "" && s.ToolDefinitions == "" && s.Sensitive == "" && len(s.Patterns) == 0 && len(s.Tools) == 0
 }
 
+// ownSendAsYou reports whether the connection's settings decide "Send as you" in place of the workspace's.
+func (s ServicePermissions) ownSendAsYou() bool { return s.SendAsYou != "" || s.complete() }
+
 // CategorySendAsYou names "Send as you" where a category's name goes: a rule id, a reason, a loosening.
 const CategorySendAsYou = "send_as_you"
 
@@ -820,6 +823,16 @@ func (p *Permissions) confirmBy(label string) *ConfirmBy {
 	return p.ConfirmBy
 }
 
+// ownStep ends the reason of a connection that loosens in its own way where the workspace loosens the same setting: it
+// has its own value, or goes from or to another one than the workspace. The page names every other connection in the
+// workspace's line (LocaliseLoosening), which would say the wrong distance for this one.
+func ownStep[T ~string](own bool, from, to, wsFrom, wsTo T, restrictiveness func(T) int) string {
+	if restrictiveness(wsTo) >= restrictiveness(wsFrom) || !own && from == wsFrom && to == wsTo {
+		return ""
+	}
+	return fmt.Sprintf(", from %s to %s", from, to)
+}
+
 // permissionsWideningReasons lists what next's permission settings allow that prev's did not (30 Rules 6:
 // loosening needs a fresh touch): a category moved toward allow, for the workspace or a connection; an override
 // added, loosened or recorded for more categories, or a restricting one removed; a reviewer added to who confirms;
@@ -865,7 +878,9 @@ func permissionsWideningReasons(prev, next *Document) []string {
 				was = pp.effective(l, c)
 			}
 			if np.effective(l, c).Restrictiveness() < was.Restrictiveness() {
-				out = append(out, fmt.Sprintf("permissions for %s: %s is looser", l, c))
+				own := pp.Services[l].Get(c) != "" || np.Services[l].Get(c) != ""
+				out = append(out, fmt.Sprintf("permissions for %s: %s is looser", l, c)+
+					ownStep(own, was, np.effective(l, c), pp.Get(c), np.Get(c), core.Outcome.Restrictiveness))
 			}
 			if np.confirmBy(l).reviewer(c) && !pp.confirmBy(l).reviewer(c) {
 				out = append(out, fmt.Sprintf("permissions for %s: reviewers may confirm %s", l, c))
@@ -880,7 +895,9 @@ func permissionsWideningReasons(prev, next *Document) []string {
 			wasAs = pp.sendAsYou(l)
 		}
 		if np.sendAsYou(l).Restrictiveness() < wasAs.Restrictiveness() {
-			out = append(out, fmt.Sprintf("permissions for %s: send_as_you is looser", l))
+			own := pp.Services[l].ownSendAsYou() || np.Services[l].ownSendAsYou()
+			out = append(out, fmt.Sprintf("permissions for %s: send_as_you is looser", l)+
+				ownStep(own, wasAs, np.sendAsYou(l), pp.sendAsYou(""), np.sendAsYou(""), core.Outcome.Restrictiveness))
 		}
 		pops, nops := pp.Services[l].Ops, np.Services[l].Ops
 		ids := make([]string, 0, len(nops)+len(pops))

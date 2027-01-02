@@ -84,6 +84,15 @@ The script is short and readable, and is published with its own signature. It:
    the broker's own commands (`kelso-broker connection add`, `credential set`, `oauth start`, `ceiling apply`) and adopted
    in the browser ([06](06-broker-protocol-and-grants.md#local-connections-and-the-gateway)).
 
+**One folder, one installation.** With compose, `.env` holds the project's name (`COMPOSE_PROJECT_NAME`, `kelso` unless
+the first run had another), so every `docker compose` command in the folder means this installation; a later run keeps
+it. Two installations with one name would share their data. So before it writes anything the installer asks Docker: a new
+installation is refused where containers or volumes of the name exist, an installed one where the containers belong to
+another folder that is still there. A moved folder goes on with a warning. An installation from before `.env` held the
+name has it in its host scripts, its broker's network or on its containers; where none tells, the installer asks for
+`COMPOSE_PROJECT_NAME`. The installer refuses a folder that is a repository, since removing kelso would then remove that too. An
+installation that is already in one is updated, with a warning.
+
 **Output.** The installer and the host commands (`kelso-gateway init`, `admin enrol-code`, `admin join-token`,
 `recovery-key`, the CLI's device sign-in) print for people in titled sections, and each value to copy (a URL, an enrol
 code, a command) alone on its own indented line, highlighted only on a terminal (`NO_COLOR` and `TERM=dumb` turn
@@ -95,7 +104,7 @@ terminal detection); the installer, a POSIX `sh` script, has the same three help
 Single-binary mode (`install.sh --mode binary`) installs systemd units (user or system) and needs an existing
 Postgres URL. A SQLite single-binary mode comes later ([11](11-data-model-and-keys.md#sqlite-later)).
 [deploy/README.md](../../deploy/README.md) describes both modes as built, and how to install a local build
-(`make dist`) before a release is published.
+(`make local-release`) before a release is published.
 
 ### TLS and exposure
 

@@ -107,6 +107,27 @@ describe("StepUpProvider", () => {
     expect(typeof signed.mock.calls[0]![0]).toBe("string");
   });
 
+  it("shows a change that the page and the gateway both name once, and hides none that only one of them names", async () => {
+    const details = ["This loosens what agents may do:", '- Agents may send and publish more. Connections this changes: "work".', "- a new reason"];
+    const lines = [
+      { label: "Outward", value: "Ask me → Allowed", signs: "Agents may send and publish more." },
+      { label: "Write", value: "Ask me → Allowed", signs: "Agents may make more changes inside a service." },
+      { label: "Read", value: "Allowed → Ask me" },
+    ];
+    render(
+      <StepUpProvider deps={{ options: async () => ({ ...optionsReply(), details }), ceremonies: { create: vi.fn(), get: vi.fn() } }}>
+        <Harness onSigned={vi.fn()} with={{ ...change, lines }} />
+      </StepUpProvider>,
+    );
+    fireEvent.click(screen.getByText("go"));
+    const shown = await screen.findByTestId("step-up-details");
+    expect([...shown.children].map((p) => p.textContent)).toEqual([details[0], `${details[1]} (Outward: Ask me → Allowed)`, details[2]]);
+    const review = screen.getByTestId("step-up-review").textContent ?? "";
+    expect(review.split("Ask me → Allowed")).toHaveLength(3);
+    expect(review).toContain("Write: Ask me → Allowed");
+    expect(review).toContain("Read: Allowed → Ask me");
+  });
+
   it("cancel while the details are shown rejects with StepUpCancelled and runs no ceremony", async () => {
     const options = vi.fn(async () => ({ challenge_id: "cch_3", public_key: {}, details: ["- permissions.write is looser"] }));
     const get = vi.fn();

@@ -121,7 +121,8 @@ func runAgentPair(ctx context.Context, inv *invocation) error {
 		}
 		inv.note("Pair agent %s on machine %s.", strconv.Quote(output.Clean(pending.Name)), strconv.Quote(output.Clean(pending.Machine)))
 		inv.note("Compare this key fingerprint in the browser: %s", pending.JKT)
-		inv.note("Confirm code %s at %s. If you did not run this command, choose This wasn't me.", output.Clean(pending.Authorization.UserCode), output.Clean(target))
+		inv.note("Confirm code %s at the address below. If you did not run this command, choose This wasn't me.", output.Clean(pending.Authorization.UserCode))
+		inv.note("    %s", output.Clean(target))
 		if !inv.flag("no_browser") && inv.env.OpenURL != nil && inv.env.StdoutTTY {
 			_ = inv.env.OpenURL(target)
 		}

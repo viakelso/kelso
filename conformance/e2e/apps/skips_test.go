@@ -23,6 +23,7 @@ var skipGates = map[string]string{
 	`os.Getenv(envDocker) != "1"`:                "the compose install with Docker is opt-in",
 	`os.Getenv(envMailDovecot) != "1"`:           "the mail writes against Dovecot in Docker are opt-in (KELSO_TEST_DOVECOT; CI sets it)",
 	`_, err := exec.LookPath(shell); err != nil`: "the installer is piped to each shell the host has",
+	"os.Getuid() == 0":                           "root looks into every folder, so none can be out of its sight",
 }
 
 // returnGates are the conditions under which a test may return before its first assertion (an early return

@@ -13,7 +13,7 @@ func TestHelpStartsWithTheConnectWorkflow(t *testing.T) {
 		t.Fatal("help must lead with the first-run path before the command list")
 	}
 	beginning := r.out[start:commands]
-	for _, want := range []string{"Connect a CLI or agent", "installer", "kelso connections list", "kelso agent token --help"} {
+	for _, want := range []string{"Connect a CLI or agent", "installer", "kelso connections list", "kelso call github.user.get", "kelso ops list", "kelso agent pair --help"} {
 		if !strings.Contains(beginning, want) {
 			t.Errorf("the first-run path lacks %q", want)
 		}
@@ -30,6 +30,14 @@ func TestFirstLoginSaysWhereItsAddressAndIdentityComeFrom(t *testing.T) {
 		if !strings.Contains(r.err, want) {
 			t.Errorf("first-login guidance lacks %q", want)
 		}
+	}
+}
+
+// TestCallWithoutAnOpSaysHowToFindOne: the ids are nowhere else on a new user's screen.
+func TestCallWithoutAnOpSaysHowToFindOne(t *testing.T) {
+	r := newHarness(t).run("call")
+	if r.code != 2 || !strings.Contains(r.err, "missing ") || !strings.Contains(r.err, "kelso ops list") {
+		t.Fatalf("call without an op: exit %d\n%s", r.code, r.err)
 	}
 }
 

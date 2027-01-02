@@ -326,8 +326,7 @@ async function expectServicesUp() {
 
 /**
  * gatewayAnswers waits until the gateway answers /.well-known/kelso at its origin over its own CA, failing after
- * timeout. The installer prints the enrol code before it starts the gateway, so a browser opened on the code alone
- * can find nothing listening yet.
+ * timeout.
  */
 async function gatewayAnswers(timeout = 120_000) {
   await expect
@@ -621,7 +620,7 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       const enrolURL = (await installer.waitFor(copied("Open:")))[1]!;
       expect(enrolURL).toBe(`${origin}/enrol`);
       const enrolCode = (await installer.waitFor(copiedAfter(/Enrol code \(single use[^)]*\):/)))[1]!;
-      // The code is printed before the gateway starts: open the page once the gateway answers.
+      // The installer shows the address and the code once the gateway answers.
       await gatewayAnswers();
       ({ browser, page, errors } = await openAdmin());
       await page.goto(enrolURL);
@@ -711,20 +710,20 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       con = page.url().match(/con_[a-z2-7]+/)?.[0] ?? (await page.getByText(/con_[a-z2-7]{26}/).first().innerText()).match(/con_[a-z2-7]+/)![0];
       // The broker has to report the connection before the host can act on it.
       await expect.poll(async () => (await asRootResult("kelso-broker connection list")).out, { timeout: 60_000 }).toContain(con);
-      // GitHub has an OAuth app wizard, so the page leads with the sign-in and folds the token form, with its host
-      // command, under a disclosure.
-      await page.getByText("Or paste a token instead").click();
+      // GitHub takes a token, so the page leads with its form, which has the host command under a disclosure.
       const credential = await shownCommand(page, /^kelso-broker credential set (?!.*--slot app)/);
       expect(credential).toBe(`kelso-broker credential set --connection ${con} --slot default`);
+      // The way with an OAuth app of one's own is folded under the token form. Its host command is in the setup wizard's
+      // step 2, which opens once step 1 (the app at the service) is done.
+      await page.getByTestId("sign-in-way").locator("summary").first().click();
+      await page.getByTestId("wizard-create").getByRole("button", { name: "I've created the app: continue" }).click();
+      appCommand = await shownCommand(page, /^kelso-broker credential set .*--slot app/);
       // The broker checks the account with the token at the (fake) service before it stores it.
       const r = await asRootResult(credential, GITHUB_TOKEN);
       // It ran as the broker's user, reached the broker, and the service saw the account check.
       expect(r.out).toContain(`running as ${BR_USER}, the owner of ${DIR}/broker`);
       expect(r.code, `${credential}:\n${r.out}`).toBe(0);
       expect(await githubSeen()).toContain("GET /user");
-      // The OAuth app's host command is in the setup wizard's step 2, which opens once step 1 (the app at the service) is done.
-      await page.getByTestId("wizard-create").getByRole("button", { name: "I've created the app: continue" }).click();
-      appCommand = await shownCommand(page, /^kelso-broker credential set .*--slot app/);
       // The command that opens the connection is there once the broker has reported the account.
       await expect(async () => {
         await page.reload();

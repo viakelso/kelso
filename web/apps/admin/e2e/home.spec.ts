@@ -50,6 +50,7 @@ test("home: what needs the owner, area by area, with links to each page", async 
     headers: { "Kelso-Client": "web-admin" },
     data: {
       entries: [
+        { kind: "admin", entry: { event: "connection.created", label: "work-mail", outcome: "clipped" } },
         { kind: "config", entry: { event: "policy.activated", version: 7, widening: true } },
         { kind: "admin", entry: { event: "connection.checked", connection: "con_bbbbbbbbbbbbbbbbbbbbbbbbbb" } },
         { kind: "admin", entry: { event: "connection.credential_rotate", connection: "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", label: "work-github", outcome: "ok" } },
@@ -60,13 +61,15 @@ test("home: what needs the owner, area by area, with links to each page", async 
   await page.getByRole("button", { name: "Refresh" }).click();
   const since = Date.parse(new URL((await auditRead).url()).searchParams.get("since") ?? "");
   expect(Math.abs(Date.now() - 7 * 86_400_000 - since)).toBeLessThan(60_000);
-  await expect(changes).toHaveCount(5);
+  await expect(changes).toHaveCount(6);
   await expect(changes.nth(0)).toContainText("Credential stored · work-github");
   await expect(changes.nth(0)).toContainText("failed");
   await expect(changes.nth(1)).toContainText("Credential rotated · work-github");
   await expect(changes.nth(1)).not.toContainText("failed");
   await expect(changes.nth(2)).toContainText("Policy activated · version 7");
   await expect(changes.nth(2)).toContainText("widens access");
+  // The broker made it within its own limits: that is no failure.
+  await expect(changes.nth(3)).toHaveText(/Connection created · work-mail$/);
 
   // Every area links to its page.
   await approvals.getByTestId("home-oldest").getByRole("link").click();
@@ -174,6 +177,67 @@ test("home on a fresh install: the setup steps lead, each linking to where it is
   await expect(page.getByTestId("no-connectors")).toContainText("join one first");
 });
 
+test("home: the installer's broker is awaited without a wait for the next refresh", async ({ signedIn: page }) => {
+  await page.request.post("/__mock/fresh", { headers: { "Kelso-Client": "web-admin" } });
+  const at = new Date().toISOString();
+  let broker: Record<string, unknown> = { id: "brk_new", name: "this computer", group: "bgr_x", status: "pending", connected: true, created_at: at };
+  await page.route((u) => u.pathname === "/v1/admin/brokers", (r) => r.fulfill({ json: { items: [broker] } }));
+  await go(page, "/account");
+  await go(page, "/");
+  const step = page.getByTestId("home-setup").getByTestId("setup-broker");
+  await expect(step).toHaveAttribute("data-state", "waiting");
+  await expect(step).toContainText("The installer approves the broker on this computer by itself");
+  broker = { ...broker, status: "active", version: "v1" };
+  // Well before the 30 seconds of the ordinary refresh, Home goes on to the first account.
+  const first = page.getByTestId("home-first-account");
+  await expect(first).toBeVisible({ timeout: 10_000 });
+  await expect(first.getByRole("link", { name: "Connect an account for my agent" })).toHaveAttribute("href", "/connections/new?for_agent=1");
+});
+
+// The broker of a fresh install isn't even listed yet, and the gateway may answer slower than Home asks.
+test("home: a broker not listed yet is awaited too, also when the gateway answers slowly", async ({ signedIn: page }) => {
+  await page.request.post("/__mock/fresh", { headers: { "Kelso-Client": "web-admin" } });
+  let items: unknown[] = [];
+  let wait = 0;
+  await page.route((u) => u.pathname === "/v1/admin/brokers", async (r) => {
+    const json = { items };
+    await new Promise((done) => setTimeout(done, wait));
+    await r.fulfill({ json });
+  });
+  await go(page, "/account");
+  await go(page, "/");
+  await expect(page.getByTestId("home-setup")).toBeVisible();
+  items = [{ id: "brk_new", name: "this computer", group: "bgr_x", status: "active", connected: true, version: "v1", created_at: new Date().toISOString() }];
+  wait = 4_500;
+  await expect(page.getByTestId("home-first-account")).toBeVisible({ timeout: 15_000 });
+});
+
+test("home: a broker that stays away is awaited for two minutes, then at the ordinary pace", async ({ signedIn: page }) => {
+  await page.clock.install();
+  await page.request.post("/__mock/fresh", { headers: { "Kelso-Client": "web-admin" } });
+  let asked = 0;
+  await page.route((u) => u.pathname === "/v1/admin/brokers", (r) => {
+    asked++;
+    return r.fulfill({ json: { items: [{ id: "brk_off", name: "this computer", group: "bgr_x", status: "active", connected: false, created_at: new Date().toISOString() }] } });
+  });
+  await go(page, "/account");
+  await go(page, "/");
+  await expect(page.getByTestId("home-setup")).toBeVisible();
+  const askedIn = async (seconds: number) => {
+    const before = asked;
+    for (let s = 0; s < seconds; s += 3) {
+      await page.clock.runFor(3_000);
+      await page.evaluate(() => fetch("/v1/admin/brokers")); // each answer arrives before the next look
+      asked--;
+    }
+    await page.clock.setSystemTime(new Date()); // the gateway refuses a proof from the future
+    return asked - before;
+  };
+  expect(await askedIn(30)).toBeGreaterThanOrEqual(8);
+  for (const s of [30, 30, 33]) await askedIn(s);
+  expect(await askedIn(60)).toBeLessThanOrEqual(3);
+});
+
 test("home: a pending connection waits for review and still needs somebody", async ({ signedIn: page }) => {
   await page.route((u) => u.pathname === "/v1/admin/connection-health", async (route) => {
     const response = await route.fetch();
@@ -210,12 +274,19 @@ test("home: the setup steps follow the gateway, can be hidden in this browser an
     const data = await response.json() as { items: { credential: { state: string } }[] };
     await route.fulfill({ response, json: { ...data, items: data.items.slice(0, 1).map((r) => ({ ...r, state: "ok", credential: { ...r.credential, state: "ok" }, issues: [] })) } });
   });
+  await page.route((u) => u.pathname === "/v1/admin/permissions", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), version: 0 } });
+  });
   await page.reload();
   const setup = page.getByTestId("home-setup");
   await expect(setup.getByTestId("setup-agent")).toHaveAttribute("aria-current", "step");
-  for (const id of ["broker", "connection", "credential", "permissions"]) await expect(setup.getByTestId(`setup-${id}`)).toHaveAttribute("data-state", "done");
-  await expect(setup.getByTestId("setup-permissions")).toContainText("Choose what agents may do");
-  await expect(setup).toContainText("4 of 5 steps done");
+  for (const id of ["broker", "connection", "credential"]) await expect(setup.getByTestId(`setup-${id}`)).toHaveAttribute("data-state", "done");
+  // Nobody chose what agents may do: the step says what is in force, and isn't called done.
+  await expect(setup.getByTestId("setup-permissions")).toHaveAttribute("data-state", "preset");
+  await expect(setup.getByTestId("setup-permissions")).toContainText(/Nobody chose yet\. Now: .+\./);
+  await expect(setup.getByTestId("setup-permissions").getByRole("link", { name: "Change" })).toHaveAttribute("href", "/settings/permissions");
+  await expect(setup).toContainText("3 of 5 steps done");
   await expect(page.getByTestId("home-verdict")).toBeVisible();
   await page.getByTestId("home-recovery-key").getByRole("link", { name: "Save the recovery key" }).click();
   await expect(page).toHaveURL(/\/account#recovery-key$/);

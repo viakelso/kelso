@@ -180,6 +180,9 @@ func (inv *invocation) run(ctx context.Context) error {
 		if helpRequested(rest) {
 			return inv.printHelp(cmd)
 		}
+		if cmd.missing != "" && strings.HasPrefix(clierr.From(err).Message, "missing <") {
+			return clierr.New("usage", clierr.ExitUsage, clierr.From(err).Message, cmd.missing)
+		}
 		return err
 	}
 	if inv.setGlobals(res) {
@@ -366,6 +369,7 @@ type command struct {
 	name     string // words, e.g. "approvals list"
 	summary  string
 	details  string // prose shown only in this command's help
+	missing  string // the hint when a required argument is missing, for one a person has to look up
 	usage    string // arguments after the command name when -- carries a command of its own
 	examples []string
 	spec     argv.Spec
@@ -422,7 +426,7 @@ func (inv *invocation) printHelp(cmd *command) error {
 		var b strings.Builder
 		b.WriteString("kelso: the kelso gateway from the command line\n\nUsage:\n  kelso <command> [flags]\n  kelso <connector> <noun> <verb> [flags]   (ops, from the catalog)\n\nStart:\n")
 		fmt.Fprintf(&b, "  %s\n", loginLineHint)
-		b.WriteString("  kelso connections list\n  kelso agent token --help\n\nCommands:\n")
+		b.WriteString("  kelso connections list\n  kelso call github.user.get   a first call, with a GitHub account; kelso ops list shows the others\n  kelso agent pair --help      give an agent a login of its own\n\nCommands:\n")
 		sorted := append([]*command(nil), commands...)
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i].name < sorted[j].name })
 		for _, c := range sorted {

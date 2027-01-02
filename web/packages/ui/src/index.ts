@@ -15,4 +15,4 @@ export { JsonDiff, jsonDiff, type DiffEntry } from "./security/json-diff";
 export { escapedOf, mixedScripts, mixedWords, PlainText, segments, truncate, type Segment } from "./security/plain-text";
 export { markerLabel, ScreeningMarkers } from "./security/screening";
 export { SecretField, type SecretFieldHandle, type SecretFieldProps } from "./security/secret-field";
-export { StepUpCancelled, StepUpProvider, StepUpSigners, stepUpWordsEn, summaryText, useStepUp, type Change, type StepUpDeps, type StepUpWords } from "./security/stepup";
+export { onceEach, StepUpCancelled, StepUpProvider, StepUpSigners, stepUpWordsEn, summaryText, useStepUp, type Change, type StepUpDeps, type StepUpWords } from "./security/stepup";

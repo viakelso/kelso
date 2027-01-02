@@ -51,6 +51,7 @@ import {
   shortcutOf,
   steeringOf,
   stepUpLines,
+  stillStopped,
   text,
   type Text,
 } from "../lib/permissions";
@@ -59,6 +60,7 @@ import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { AccessLimits } from "./access-limits";
 import { ErrorAlert, Loading, Page, PermissionTabs } from "../lib/ui";
+import { useLoad } from "../lib/use-async";
 
 type View = Schemas["PermissionsView"];
 type CategoryEntry = Schemas["PermissionCategory"];
@@ -127,6 +129,9 @@ export function Permissions() {
   const after = usePreview(draft, lang);
   const dirty = !!draft && !!base && !same(draft, base);
   const holders = useHolders();
+  const seesBrokers = me?.scopes.includes("admin:brokers") ?? false;
+  const brokers = useLoad(async () => (seesBrokers ? (await api.listBrokers()).items : undefined), [api, seesBrokers]);
+  const still = stillStopped(t, brokers.data);
 
   if (loadError && !loaded) return <Page title={t.title}><ErrorAlert error={loadError} /></Page>;
   if (!loaded || !draft || !base) return <Loading what={t.loading} lang={lang} />;
@@ -157,7 +162,7 @@ export function Permissions() {
     setSaving(true);
     setSaveError(undefined);
     const body = normalise(draft);
-    const signer = () => stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: lang, lines: [...stepUpLines(t, names, base, body, changes, after.data!.summary, serviceNames(after.data)), ...(after.data!.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.data!.keeps_settings) }] : []), { label: t.reached.label, value: reached ?? t.reached.unread }] });
+    const signer = () => stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: lang, lines: [...stepUpLines(t, names, base, body, changes, after.data!.summary, serviceNames(after.data), still), ...(after.data!.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.data!.keeps_settings) }] : []), { label: t.reached.label, value: reached ?? t.reached.unread }] });
     try {
       let r;
       try {
@@ -214,7 +219,7 @@ export function Permissions() {
         {current === "full-access" ? (
           <Alert variant="warning" data-testid="full-access-warning">
             <p>{t.fullAccess}</p>
-            <p className="mt-2">{t.fullAccessStill}</p>
+            <p className="mt-2">{still}</p>
           </Alert>
         ) : null}
         <HeldBack t={t} draft={draft} edit={edit} disabled={!canEdit} />

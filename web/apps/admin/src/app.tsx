@@ -46,8 +46,8 @@ function Routes() {
   const { loc } = useRouter();
   const path = loc.path;
   let m: Record<string, string> | null;
-  if (path === "/") return <Home />;
-  if (path === "/approvals" || path === "/enrol") return <Inbox />;
+  if (path === "/" || path === "/enrol") return <Home />;
+  if (path === "/approvals") return <Inbox />;
   if (path === "/approvals/batch") {
     const ids = (loc.query.get("ids") ?? "").split(",").filter(Boolean).slice(0, maxBatch);
     const of = Number(loc.query.get("of") ?? "") || undefined;

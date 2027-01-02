@@ -16,7 +16,7 @@
 //
 // Every user sees a notice for 7 days after the method changed (§4): MethodNotice.
 
-import { Alert, Badge, Button, type Change, Dialog, PlainText, StepUpCancelled, StepUpProvider, StepUpSigners, useStepUp } from "@kelso/ui";
+import { Alert, Badge, Button, type Change, Dialog, onceEach, PlainText, StepUpCancelled, StepUpProvider, StepUpSigners, useStepUp } from "@kelso/ui";
 import { type Api, ApiError, requestOf, type Schemas, stepup, type StepUpInfo, type StepUpSigner, webauthn } from "@kelso/sdk-ts";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
@@ -577,7 +577,7 @@ function UpstreamHost({ children }: { children: ReactNode }) {
   useEffect(() => () => abort.current?.abort(), []);
 
   const w = upstreamWords;
-  const details = pending?.ch?.details ?? [];
+  const { lines, details } = onceEach(pending?.req.change.lines ?? [], pending?.ch?.details ?? []);
   return (
     <UpstreamCtx.Provider value={confirm}>
       {children}
@@ -588,9 +588,9 @@ function UpstreamHost({ children }: { children: ReactNode }) {
               <p className="font-medium">
                 <PlainText text={pending.req.change.title} />
               </p>
-              {pending.req.change.lines.length ? (
+              {lines.length ? (
                 <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-                  {pending.req.change.lines.map((l, i) => (
+                  {lines.map((l, i) => (
                     <div key={i} className="contents">
                       <dt className="text-muted-foreground">{l.label}</dt>
                       <dd className="min-w-0">
