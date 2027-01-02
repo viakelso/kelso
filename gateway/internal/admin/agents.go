@@ -24,6 +24,12 @@ func (a *Admin) withAgents(ctx context.Context, wsp core.WorkspaceID, items []ge
 	if err != nil {
 		return err
 	}
+	var stated map[string]bool
+	if managed {
+		if stated, err = a.markedApps(ctx, wsp); err != nil {
+			return err
+		}
+	}
 	for i := range items {
 		item := &items[i]
 		r, ok := rules[core.ConnectionID(item.Id)]
@@ -33,9 +39,49 @@ func (a *Admin) withAgents(ctx context.Context, wsp core.WorkspaceID, items []ge
 		if item.Abilities == nil {
 			item.Abilities = &gen.ConnectionAbilities{}
 		}
-		item.Abilities.Agents = connectionAgents(r, item.Label, configIn(item), managed)
+		item.Abilities.Agents = connectionAgents(r, core.ToolSignIn{Label: item.Label, Hosted: managed}, configIn(item), stated[item.Connector])
 	}
 	return nil
+}
+
+// markedApps are the connectors whose OAuth app the host of wsp's broker pool states to be marked for AI agents. Only the
+// workspace of a managing app has such a host.
+func (a *Admin) markedApps(ctx context.Context, wsp core.WorkspaceID) (map[string]bool, error) {
+	offers, err := connectPort{a}.Offers(ctx, wsp)
+	out := map[string]bool{}
+	for _, o := range offers.List {
+		if o.ForAgents {
+			out[o.Connector] = true
+		}
+	}
+	return out, err
+}
+
+// connectAgain reports of managed connections which ones their person has to connect again so that agents can go on using them: the
+// host has stated what it has to, and the sign-in is from before.
+func (a *Admin) connectAgain(ctx context.Context, wsp core.WorkspaceID, cons []core.ManagedConnection) (map[core.ConnectionID]bool, error) {
+	out := map[core.ConnectionID]bool{}
+	if a.cfg.AgentRules == nil || len(cons) == 0 {
+		return out, nil
+	}
+	marked, err := a.markedApps(ctx, wsp)
+	if err != nil {
+		return nil, err
+	}
+	var ask []core.ConnectionID
+	for _, c := range cons {
+		if c.State == core.ManagedActive && marked[c.Connector] {
+			ask = append(ask, c.ID)
+		}
+	}
+	if len(ask) == 0 {
+		return out, nil
+	}
+	rules, err := a.cfg.AgentRules(ctx, wsp, ask...)
+	for id, r := range rules {
+		out[id] = lacksAgentSignIn(r)
+	}
+	return out, err
 }
 
 // agentRules is Config.AgentRules for rows, outside of any transaction.
@@ -57,7 +103,8 @@ func configIn(c *gen.Connection) map[string]string {
 	return *c.Config
 }
 
-func connectionAgents(r catalog.AgentRule, label string, config map[string]string, managed bool) *gen.ConnectionAgents {
+// connectionAgents says what r means for the connection of sign. stated: the host states that its OAuth app is marked for AI agents.
+func connectionAgents(r catalog.AgentRule, sign core.ToolSignIn, config map[string]string, stated bool) *gen.ConnectionAgents {
 	out := &gen.ConnectionAgents{Provider: r.Rule.Provider, Url: r.Rule.URL, From: r.Rule.Since(), InForce: r.InForce,
 		Way: gen.ConnectionAgentsWayApi, RawRequests: r.Raw, Watches: r.Watches, Detail: agentRuleText(r)}
 	if r.ByTool {
@@ -77,7 +124,7 @@ func connectionAgents(r catalog.AgentRule, label string, config map[string]strin
 		out.ApiOnly[i].Op, out.ApiOnly[i].Title = d.Op.ID, d.Title
 	}
 	if lacksAgentSignIn(r) || len(r.Lacks) > 0 {
-		out.NextStep = ptr(agentNextStep(r, label, config, managed))
+		out.NextStep = ptr(agentNextStep(r, sign, config, stated))
 	}
 	return out
 }
@@ -111,20 +158,24 @@ func agentRuleText(r catalog.AgentRule) string {
 }
 
 // agentNextStep is what has to be done so that agents can work on the connection.
-func agentNextStep(r catalog.AgentRule, label string, config map[string]string, managed bool) string {
-	who := r.Rule.Provider
-	if managed {
-		return "Nothing can be done here: an account that is connected through an app has no sign-in for " + who + "'s MCP servers yet."
+func agentNextStep(r catalog.AgentRule, sign core.ToolSignIn, config map[string]string, stated bool) string {
+	who, label := r.Rule.Provider, sign.Label
+	sign.Rule, sign.Slot = r.Rule, r.Server.SlotFor(config)
+	switch {
+	case sign.Hosted && r.SignedIn:
+		return "The account's person connects it again in the product, with a way to sign in that asks for these permissions, and ticks them all."
+	case sign.Hosted:
+		next := sign.ConnectAgain(stated)
+		return strings.ToUpper(next[:1]) + next[1:] + "."
 	}
-	with := core.ToolSignIn{Label: label, Slot: r.Server.SlotFor(config)}
 	if r.SignedIn {
-		return "An admin signs in again (" + with.SignInCommand() + ") and ticks every permission."
+		return "An admin signs in again (" + sign.SignInCommand() + ") and ticks every permission."
 	}
-	signIn := "sign in (" + with.SignInCommand() + ")"
+	signIn := "sign in (" + sign.SignInCommand() + ")"
 	if r.Server.Client != manifest.MCPClientOwn || r.Server.OneClientFor(config) {
 		return "An admin has to " + signIn + "."
 	}
-	return "An admin makes an OAuth app at " + who + " that is marked for AI agents, sets it for the MCP servers (" + with.AppCommand() +
+	return "An admin makes an OAuth app at " + who + " that is marked for AI agents, sets it for the MCP servers (" + sign.AppCommand() +
 		") and has to " + signIn + " with the same account. Both can be done on the connection's page. If the connection doesn't have these slots yet, " +
 		"kelso connections refresh " + label + " comes first."
 }

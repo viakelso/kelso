@@ -283,8 +283,9 @@ func (p Principal) Use() Use {
 }
 
 // SaysTo is what a rule of the service that stands in the way of p tells it: the rule, whose it is, and what p's person can do.
+// Nobody can state the use of an app that manages workspaces (05 The use of a caller).
 func SaysTo(rule *manifest.ProviderRule, p Principal) string {
-	if slices.ContainsFunc(p.Chain.IDs, func(id PrincipalID) bool { return id.Kind() == ids.KindAgent }) {
+	if p.Ceiling != nil || slices.ContainsFunc(p.Chain.IDs, func(id PrincipalID) bool { return id.Kind() == ids.KindAgent }) {
 		return rule.Says()
 	}
 	return rule.Says() + "; if no AI agent or model is behind this program, its person or an admin can state that in kelso"

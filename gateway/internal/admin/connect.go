@@ -77,7 +77,11 @@ func (p connectPort) Offers(ctx context.Context, wsp core.WorkspaceID) (out mana
 			}
 			for _, v := range m.Auth.Variants {
 				if v.Kind == manifest.AuthOAuth2 && v.ID == o.GetAuthorization() {
-					out.List = append(out.List, managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, App: o.App, Reason: o.Reason})
+					row := managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, App: o.App, Reason: o.Reason, ForAgents: o.ForAgents}
+					if !o.ForAgents {
+						row.AgentRule = manifest.MarkedAppRule(*m)
+					}
+					out.List = append(out.List, row)
 					break
 				}
 			}

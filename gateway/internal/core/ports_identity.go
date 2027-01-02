@@ -296,14 +296,16 @@ type ManagedConnection struct {
 	AccountLabel    string
 	SignIn          string // the connector's authorization variant that its credential was made with; empty: none, or not known
 	SignInReported  bool   // the pool has said what its credential is: an empty SignIn then stays so, as for a pasted token
-	Limited         bool   // the pool's host limits it further
-	Created         time.Time
-	Destroyed       *time.Time // in ManagedDestroyed: when the pool first confirmed the last of it
-	Confirmed       bool       // the pool has confirmed the newest order, at its present connection
-	Ordered         bool       // its destruction is ordered
-	Beyond          bool       // it has ended, and its credential was in a store that the workspace has no more: nobody can order it destroyed
-	Scheduled       ScheduledLeft
-	ServiceAccess   *ManagedServiceAccess
+	// AgentsNeedSignIn: a rule of the service shuts agents out, or will, until its person connects it again.
+	AgentsNeedSignIn bool
+	Limited          bool // the pool's host limits it further
+	Created          time.Time
+	Destroyed        *time.Time // in ManagedDestroyed: when the pool first confirmed the last of it
+	Confirmed        bool       // the pool has confirmed the newest order, at its present connection
+	Ordered          bool       // its destruction is ordered
+	Beyond           bool       // it has ended, and its credential was in a store that the workspace has no more: nobody can order it destroyed
+	Scheduled        ScheduledLeft
+	ServiceAccess    *ManagedServiceAccess
 }
 
 // ManagedServiceAccess is what an individual disconnect did to end access at the service.

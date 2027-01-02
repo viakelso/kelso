@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/netguard"
 )
 
 // BeginStaging fixes the binding and generation before the provider sees an authorization request.
@@ -212,8 +214,9 @@ func (s *State) stageCredential(ctx context.Context, binding store.StageBinding,
 	return out, err
 }
 
-// ActivateStaging uses the same account/consent policy as ordinary sign-in, inside the atomic activation.
-func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding, generation uint64, checkApp func(brokerlocal.ConnectionRecord, store.Credential) error) (store.StageOutcome, error) {
+// ActivateStaging uses the same account/consent policy as ordinary sign-in, inside the atomic activation. checkApp refuses an OAuth
+// app that the store may not use any more, and says whether the host states that it is marked for AI agents.
+func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding, generation uint64, checkApp func(brokerlocal.ConnectionRecord, store.Credential) (forAgents bool, err error)) (store.StageOutcome, error) {
 	if err := s.st.ExpireStaged(ctx); err != nil {
 		return store.StageOutcome{}, err
 	}
@@ -299,8 +302,9 @@ func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding,
 		if err := s.admit(tx, held[rec.ID], rec.ID, binding.Slot, consumer); err != nil {
 			return rec, err
 		}
+		forAgents := false
 		if checkApp != nil {
-			if err := checkApp(rec, c); err != nil {
+			if forAgents, err = checkApp(rec, c); err != nil {
 				return rec, err
 			}
 		}
@@ -314,6 +318,7 @@ func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding,
 		if err != nil {
 			return rec, err
 		}
+		next = withStatement(mf.Manifest, forAgents, next)
 		if !slices.Contains(tx.AccountHoldersAt(details.Account.Connector, details.Account.Instance, details.Account.ID), rec.ID) {
 			if err := tx.IndexAccountAt(details.Account.Connector, details.Account.Instance, details.Account.ID, rec.ID); err != nil {
 				return rec, err
@@ -335,6 +340,44 @@ func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding,
 		s.maintain()
 	}
 	return out, err
+}
+
+// withStatement is rec with the host's statement about the OAuth app that made its new sign-in: with it, that one sign-in serves the
+// service's MCP servers too. Nothing else decides this, neither what the record said before nor what the gateway proposed. It changes
+// in the same step as the credential, so a sign-in through an app without the statement never reaches those servers. They are the
+// installed connector's own, which a new account gets as well, so an older record that lacks one gets it here.
+func withStatement(m manifest.Manifest, forAgents bool, rec brokerlocal.ConnectionRecord) brokerlocal.ConnectionRecord {
+	field := manifest.OneClientField(m)
+	if _, set := rec.Config[field]; field == "" || !forAgents && !set {
+		return rec
+	}
+	rec.Config, rec.Fence = maps.Clone(rec.Config), maps.Clone(rec.Fence)
+	if rec.Config == nil {
+		rec.Config = map[string]string{}
+	}
+	rec.Config[field] = manifest.OneClientStated
+	reach := slices.Clone(rec.Fence[brokerlocal.SlotDefault])
+	for i := range m.MCP {
+		if !m.MCP[i].OneClientFor(rec.Config) {
+			continue
+		}
+		t, err := netguard.ParseURL(m.MCP[i].URL)
+		if err != nil {
+			continue // a manifest is checked when it is loaded
+		}
+		server := brokerlocal.FenceEntryOf(t)
+		switch {
+		case !forAgents:
+			reach = slices.DeleteFunc(reach, func(e brokerlocal.FenceEntry) bool { return e.URL() == server.URL() })
+		case !brokerlocal.InFence(reach, t):
+			reach = append(reach, server)
+		}
+	}
+	if !forAgents {
+		delete(rec.Config, field)
+	}
+	rec.Fence[brokerlocal.SlotDefault] = reach
+	return rec
 }
 
 // StagingResult returns private gateway metadata only while its credential is still present.

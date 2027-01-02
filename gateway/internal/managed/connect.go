@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 const (
@@ -41,6 +42,9 @@ type SignInOffer struct {
 	Authorization string
 	App           string
 	Reason        string
+	ForAgents     bool // the pool's host stated that the app is marked for AI agents at the service
+	// AgentRule is the provider's rule that shuts agents out of accounts of this app, because nobody stated that it is marked.
+	AgentRule *manifest.ProviderRule
 }
 
 // SignInOffers is what a pool has said of the sign-ins in one workspace.
@@ -310,6 +314,9 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 	}
 	var major uint32
 	if offer := connectOffer(offers.List, in.Connector, in.SignIn); offer != nil {
+		if err = s.agentsShutOut(offer); err != nil {
+			return out, err
+		}
 		major = offer.Major
 	} else if offers.Known {
 		return out, kelso.New(problem.CeilingDenied, in.Connector+" "+in.SignIn)

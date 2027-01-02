@@ -354,6 +354,10 @@ func (s *Server) managedConnection(c core.ManagedConnection) gen.ManagedConnecti
 		h := gen.ConnectionState(c.Health)
 		out.Health = &h
 	}
+	if c.AgentsNeedSignIn {
+		again := gen.SignInAgain
+		out.Agents = &again
+	}
 	if c.State == core.ManagedDestroyed {
 		out.BackupDays = s.cfg.BackupDays
 	}

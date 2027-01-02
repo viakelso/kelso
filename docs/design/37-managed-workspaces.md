@@ -518,7 +518,9 @@ request. `can_pass` stands beside it and says whether the same request may succe
 | `check_unavailable` | the live check can't read what it needs | yes | 503 `temporarily_unavailable` | 503 |
 | `internal` | an error of kelso | yes | 500 `server_error` | 500 |
 
-One more code belongs to a single route: [`connect_code_invalid`](#the-session-object), 403, `can_pass` no. A
+One more code belongs to a single route: [`connect_code_invalid`](#the-session-object), 403, `can_pass` no. `createConnectSession`
+also answers `provider_rule`, 403, which isn't kelso's own refusal and so has no `can_pass`: a rule of the service, and the host hasn't
+[stated that its OAuth app is marked for AI agents](#oauth-apps). Once it has, the same request succeeds. A
 request can also fail as any other request does ([13](13-public-api-and-integrations.md#errors)): `invalid_input`, or
 `not_found` for a connection, a connect session, a key or an `Idempotency-Key`. None of these says anything about the
 workspace or the user.
@@ -2035,9 +2037,38 @@ Ending an account destroys kelso's copy only. Revoking at Google could end every
 stores too, so kelso doesn't do it and names [Google's page](https://myaccount.google.com/connections) instead: until the
 person removes the app there, Google still lists it.
 
-Google's MCP servers: the account's operations use Google's API, and its sign-in is never sent to the MCP servers by itself.
-They don't work for an account connected this way: a pool has no app or sign-in of their own for them, and a connect
-session doesn't state that the one app is marked for AI agents (`one_app`).
+Google's MCP servers, the only way for agents from 1 February 2027 on ([09](09-connectors.md#a-providers-rule)), let only an app in that is marked for AI agents at
+Google. The host states it for its app or a product's own:
+
+```
+kelso-broker pool oauth-app for-agents google --client-id …    # not-for-agents takes it back
+```
+
+The offer then has `for_agents`, and an account connected from then on has `one_app: yes`: its one sign-in serves the API and the MCP
+servers, the servers' own tools included where the account's ceiling allows them. Nobody can check the statement, and neither a product nor a
+person in the workspace can make it. If it is wrong, Google refuses the calls; kelso doesn't go back to the API.
+
+The store decides this by itself: as it activates a sign-in, it reads the host's statement about the very app that made the credential and
+writes or removes `one_app` in the same step. What the record said before and what the gateway proposed don't count. A statement made or taken
+back while a person signs in therefore holds at once.
+
+A forgotten statement costs everybody who is connected already another sign-in, so it is said before the first one is. `pool oauth-app set`, `allow`
+and `list` and `pool status` tell the host what is missing and from which day on it matters, and `listManagedConnectors` tells the product with `agent_rule`.
+From that day on no account is connected through such an app, since no agent could use it: the connector isn't offered
+(`app_not_for_agents`), `createConnectSession` is refused with `provider_rule`, which names the rule as Google's and what the host does, and
+a link from before no longer works (its page says only that the link isn't valid). It protects the person from agreeing to an access of no use and is no rule of kelso's own. Every managing app counts as
+an agent's, because it [can't state otherwise yet](05-identity-and-tokens.md#the-use-of-a-caller).
+
+By itself the statement changes no account that is connected already, and neither does taking it back. Such an account follows when its
+person connects the same account again: the connection stays, with its rules and subscriptions, though from Google's date on agents have no
+watches there. A sign-in through an app without the statement takes the account back to the API, which helps a host who stated it wrongly. The
+sign-in from before never goes to the MCP servers, and one of another account changes nothing. With the statement the connection reaches the
+servers that the store's installed connector names, as a new account does, also if an older connector left it without one of them.
+Until the store's next report, which follows at once, the gateway still goes by the old record. `listManagedConnections` marks each account that
+has to sign in again with `agents: sign_in_again`, once the host has made the statement.
+
+A new secret of the app leaves the statement as it is, and another app needs its own. A connector whose servers want no app of their
+own refuses it. A pool of before the statement can't read the row of an app that has it, so take it back before you go back to one.
 
 Absent `sign_ins` means unknown (an older broker or an unreadable host registry); a present empty message is a known
 snapshot with no authorizations. The existing `ConsentReport.number` and `Hello.run` order it. The initial state
@@ -2058,7 +2089,8 @@ includes writing, so that a product can explain it before and [let the person ch
 one way: its OAuth apps have no narrower form for private repositories.
 
 - The secret is set on the pool host and stays in the pool. Setting it through the API, sealed to the pool, comes later.
-  The commands are `kelso-broker pool oauth-app set`, `allow`, `refuse`, `forget-previous`, `remove` and `list`. An app set
+  The commands are `kelso-broker pool oauth-app set`, `allow`, `refuse`, `for-agents`, `not-for-agents`, `forget-previous`,
+  `remove` and `list`. An app set
   with `--owner` is that managing app's own. Any other is the host's, and nobody may use it until `allow` names them.
   `list` says whose each app is.
 - **A managed store has no slot for an app.** It asks the pool for the app at each sign-in and each renewal, so a change on the
@@ -2079,7 +2111,8 @@ one way: its OAuth apps have no narrower form for private repositories.
   destroyed or its access is taken back at the service.
 - An app's secret goes only to the servers that the connector names for its sign-ins. An answer that holds the secret is
   kept back, as with the connection's own.
-- A connector whose MCP servers want an app of their own (slot `mcp_app`) has no sign-in for them in a managed workspace yet.
+- MCP servers that want an app of their own are served by the one app, if the host stated that it is marked for AI agents.
+  A second app for them (slot `mcp_app`) can't be set in a managed workspace.
 - The provider's own page shows the name of the OAuth app. Only the product's own app makes that page show the product.
 - **Limits a service sets per app** (`rate_share.by=app`) hold for all stores that use the same OAuth app in
   the same service workspace, separately for each method group. A connection whose app kelso cannot learn

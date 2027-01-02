@@ -85,6 +85,9 @@ func (s *Server) ListManagedConnectors(ctx context.Context, req gen.ListManagedC
 				}
 				m.OauthApp = &whose
 			}
+			if r := o.AgentRule; r != nil {
+				m.AgentRule = &gen.ManagedAgentRule{Provider: r.Provider, Url: r.URL, From: r.Since()}
+			}
 		}
 		if len(o.Ways) > 0 {
 			ways := make([]gen.ManagedSignIn, len(o.Ways))

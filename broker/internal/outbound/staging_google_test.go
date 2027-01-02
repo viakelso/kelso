@@ -31,7 +31,12 @@ const googleFiles = "https://www.googleapis.com/drive/v3/files?pageSize=10"
 // googleStagingWorld is a managed store whose product has its own Google app.
 func googleStagingWorld(t *testing.T, opts ...option) *hostWorld {
 	t.Helper()
-	w := newHostWorldManifests(t, googleManifest(t), nil, nil, opts...)
+	return googleStagingWorldOf(t, googleManifest(t), opts...)
+}
+
+func googleStagingWorldOf(t *testing.T, ms *state.Manifests, opts ...option) *hostWorld {
+	t.Helper()
+	w := newHostWorldManifests(t, ms, nil, nil, opts...)
 	_, err := w.state.LocalEditSettings(w.ctx, func(settings *brokerlocal.BrokerSettings) bool {
 		settings.CreationCap.Access = brokerlocal.AccessReadWrite
 		return true
@@ -492,4 +497,145 @@ func TestGoogleStagedAccountStaysWithTheAPI(t *testing.T) {
 		t.Error("something was sent")
 	}
 	answered(t, "the API", w.googleCall(rec.ID, "files"), http.StatusOK)
+}
+
+// Whether an account's one sign-in reaches Google's servers is the host's word about the very app that made it, as the pool has it at
+// the activation. What the gateway says of it, which can be compromised or out of date, decides nothing.
+func TestGoogleAccountGoesToTheServersByTheHostsStatement(t *testing.T) {
+	const server = fakes.HostGitHubMCP // a fake server in the place of Drive's: what it gets is what counts here
+	claimed := map[string]string{"one_app": manifest.OneClientStated}
+	for name, c := range map[string]struct {
+		proposed map[string]string
+		stated   bool             // as the sign-in begins
+		during   func(*hostWorld) // between the sign-in and its activation
+		works    bool
+	}{
+		"stated":                        {stated: true, works: true},
+		"stated, and the gateway knows": {proposed: claimed, stated: true, works: true},
+		"stated during the sign-in":     {during: func(w *hostWorld) { w.markGoogleApp(true) }, works: true},
+		"only the gateway claims it":    {proposed: claimed},
+		"taken back during the sign-in": {proposed: claimed, stated: true, during: func(w *hostWorld) { w.markGoogleApp(false) }},
+		"only another app's, not this one's": {proposed: claimed, during: func(w *hostWorld) {
+			_, err := w.apps.SetSecret(w.ctx, "google", "another-app", managingApp, []string{"https://" + fakes.HostOAuth}, []byte(fakes.GoogleClient.Secret))
+			must(w.t, err)
+			must(w.t, w.apps.MarkForAgents("google", "another-app", true))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := googleStagingWorldOf(t, googleManifest(t, "https://drivemcp.googleapis.com/mcp/v1", "https://"+server+fakes.GitHubMCPPath))
+			w.markGoogleApp(c.stated)
+			a := w.googleSignIn(c.proposed, "", "cse_google_marked")
+			con := a.Staging.Connection
+			w.stage(a)
+			if r := w.googleByTool(con); r.Frame.GetStatus() != brokerv1.ExecResult_REFUSED || len(w.env.Requests(server)) != 0 {
+				t.Errorf("before the activation: %s, %d requests", r.Frame.GetStatus(), len(w.env.Requests(server)))
+			}
+			if c.during != nil {
+				c.during(w)
+			}
+			w.activated(a)
+			want := "Bearer " + w.accessOf(con, brokerlocal.SlotDefault) // the broker renews it once the fake server refuses it
+			r := w.googleByTool(con)
+			rs := w.env.Requests(server)
+			if c.works {
+				if len(rs) == 0 || rs[0].Header.Get("Authorization") != want || w.oneApp(con) != manifest.OneClientStated {
+					t.Errorf("%d requests, the first without the account's sign-in: %s %q, one_app %q", len(rs), r.Frame.GetStatus(), r.Frame.GetRefusal(), w.oneApp(con))
+				}
+			} else if len(rs) != 0 || r.Frame.GetStatus() != brokerv1.ExecResult_REFUSED || w.oneApp(con) != "" {
+				t.Errorf("%s with %d requests, one_app %q", r.Frame.GetStatus(), len(rs), w.oneApp(con))
+			}
+			answered(t, "the API", w.googleCall(con, "files"), http.StatusOK)
+		})
+	}
+}
+
+// markGoogleApp makes or takes back the host's statement at the pool about the product's Google app.
+func (w *hostWorld) markGoogleApp(forAgents bool) {
+	w.t.Helper()
+	must(w.t, w.apps.MarkForAgents("google", fakes.GoogleClient.ID, forAgents))
+}
+
+// googleSignIn begins a connect session for an account that the gateway proposed with config; again is the connection to renew.
+func (w *hostWorld) googleSignIn(config map[string]string, again, session string) *brokerv1.CredentialAction {
+	w.t.Helper()
+	ceiling := brokerlocal.DefaultCreationCap()
+	rec, err := w.state.LocalAddConnection(w.ctx, state.LocalConnection{Connector: "google", Major: 1, Scope: brokerlocal.ScopePersonal, Owner: usrA,
+		Ceiling: &ceiling, Config: config})
+	must(w.t, err)
+	a := stageAction(rec.ID, session)
+	a.StagingBegin.Reconnect, a.StagingBegin.Authorization = again, "oauth_app"
+	return a
+}
+
+// googleByTool calls an operation of Drive by its tool.
+func (w *hostWorld) googleByTool(con string) verify.Result {
+	return w.mcpExecOp(con, "google.drive.file.search@1", "google/drive", "search_files", "read", nil, `{"pageSize":10}`)
+}
+
+func (w *hostWorld) oneApp(con string) string {
+	w.t.Helper()
+	rec, _, err := w.state.Record(con)
+	must(w.t, err)
+	return rec.Config["one_app"]
+}
+
+// An account that is connected already changes over by signing in again, and back in the same way: the same connection, each time by the
+// host's statement about the app of the new sign-in. A sign-in from before the statement never reaches Google's servers, and
+// somebody else's changes nothing.
+func TestGoogleAccountChangesOverBySigningInAgain(t *testing.T) {
+	const server = fakes.HostGitHubMCP // in the place of Drive's, as above
+	w := googleStagingWorldOf(t, googleManifest(t, "https://drivemcp.googleapis.com/mcp/v1", "https://"+server+fakes.GitHubMCPPath))
+	first := w.googleSignIn(nil, "", "cse_google_unmarked")
+	w.stage(first)
+	w.activated(first)
+	con := first.Staging.Connection
+	sent := 0 // requests at Google's server so far
+	refused := func(when string) {
+		t.Helper()
+		if r := w.googleByTool(con); r.Frame.GetStatus() != brokerv1.ExecResult_REFUSED || len(w.env.Requests(server)) != sent || w.oneApp(con) != "" {
+			t.Fatalf("%s: %s, %d requests, one_app %q", when, r.Frame.GetStatus(), len(w.env.Requests(server))-sent, w.oneApp(con))
+		}
+	}
+	again := func(session string) {
+		t.Helper()
+		a := w.googleSignIn(nil, con, session)
+		w.stage(a)
+		if done := w.activated(a); done.Connection != con || !done.Reconnected {
+			t.Fatalf("activated onto %s (reconnected %t)", done.Connection, done.Reconnected)
+		}
+	}
+	refused("before the statement")
+	before := w.accessOf(con, brokerlocal.SlotDefault)
+	w.markGoogleApp(true)
+	refused("by the statement alone")
+
+	other := w.googleSignIn(nil, con, "cse_google_somebody")
+	if r := stagedResult(t, w.exchange(other, func() {
+		w.env.Inject(fakes.HostUserinfo, fakes.Fault{Status: http.StatusOK, Body: `{"sub":"1199999999999","email":"` + fakes.GmailAddress + `","email_verified":true}`})
+	}), "dropped"); r.Account != nil {
+		t.Fatalf("somebody else's sign-in: %s", r.Code)
+	}
+	refused("after somebody else's sign-in")
+
+	again("cse_google_marked")
+	want := w.accessOf(con, brokerlocal.SlotDefault)
+	r := w.googleByTool(con)
+	rs := w.env.Requests(server)
+	if sent = len(rs); want == before || sent == 0 || rs[0].Header.Get("Authorization") != "Bearer "+want || w.oneApp(con) != manifest.OneClientStated {
+		t.Fatalf("after signing in again: %s %q, %d requests, one_app %q", r.Frame.GetStatus(), r.Frame.GetRefusal(), sent, w.oneApp(con))
+	}
+	for _, q := range rs {
+		if q.Header.Get("Authorization") == "Bearer "+before {
+			t.Error("the sign-in from before reached the server")
+		}
+	}
+	answered(t, "the API", w.googleCall(con, "files"), http.StatusOK)
+
+	w.markGoogleApp(false)
+	if w.oneApp(con) != manifest.OneClientStated {
+		t.Error("taking the statement back changed an account that nobody touched")
+	}
+	again("cse_google_back")
+	refused("after signing in again without the statement")
+	answered(t, "the API after going back", w.googleCall(con, "files"), http.StatusOK)
 }

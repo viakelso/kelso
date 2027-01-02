@@ -406,6 +406,7 @@ var poolHandlers = map[string]poolHandler{
 	"pool.sign-in-servers.apply": {run: poolSignInServersApply},
 	"pool.oauth-app.set":         {run: poolOAuthAppSet},
 	"pool.oauth-app.allow":       {run: poolOAuthAppAllow},
+	"pool.oauth-app.for-agents":  {run: poolOAuthAppForAgents},
 	"pool.oauth-app.forget":      {run: poolOAuthAppForget},
 	"pool.oauth-app.remove":      {run: poolOAuthAppRemove},
 	"pool.oauth-app.list":        {run: poolOAuthAppList},
@@ -463,6 +464,7 @@ type poolStatusJSON struct {
 	Ordinary        bool              `json:"ordinary"` // ordinary workspaces may have stores
 	Limits          limitsJSON        `json:"limits"`
 	Stores          []pool.Status     `json:"stores"`
+	Notes           []string          `json:"notes,omitempty"` // what the host has to do before a day comes
 }
 
 type limitsJSON struct {
@@ -497,7 +499,30 @@ func poolStatus(_ context.Context, h *poolHost, raw json.RawMessage) (any, error
 	if out.Stores == nil {
 		out.Stores = []pool.Status{}
 	}
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	out.Notes = h.appNotes()
+	return out, nil
+}
+
+// appNotes are the notes on the OAuth apps with which somebody may sign in. What stands in their way is a note too: a host asks for
+// the status when something is wrong, and gets the rest of it.
+func (h *poolHost) appNotes() (notes []string) {
+	err := h.needOAuthApps()
+	var all []pool.OAuthApp
+	if err == nil {
+		all, err = h.signIn.All()
+	}
+	if err != nil {
+		return []string{"the OAuth apps can't be read, so nobody can sign in with one (see pool oauth-app list): " + err.Error()}
+	}
+	for _, a := range all {
+		if n := unmarkedApp(h.ms, a); n != "" && (a.Owner != "" || len(a.For) > 0) {
+			notes = append(notes, n)
+		}
+	}
+	return notes
 }
 
 type ordinaryArgs struct {
@@ -667,6 +692,8 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
                                              stdin): a managing app's own one, or without --owner the host's
   oauth-app allow | refuse CONNECTOR --client-id ID --managing-app APP
                                              let a managing app's workspaces use one of the host's apps, or no longer
+  oauth-app for-agents | not-for-agents CONNECTOR --client-id ID
+                                             state that the app is marked for AI agents at the service, or take that back
   oauth-app forget-previous CONNECTOR --client-id ID       end the secret before, which is tried until then
   oauth-app remove CONNECTOR --client-id ID  take an app away: what people signed in to with it can't be renewed
   oauth-app list                             the OAuth apps, without their secrets
@@ -798,7 +825,8 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 			return err
 		}
 		return call("pool.host-list.apply", in)
-	case "oauth-app set", "oauth-app allow", "oauth-app refuse", "oauth-app forget-previous", "oauth-app remove", "oauth-app list":
+	case "oauth-app set", "oauth-app allow", "oauth-app refuse", "oauth-app for-agents", "oauth-app not-for-agents",
+		"oauth-app forget-previous", "oauth-app remove", "oauth-app list":
 		return poolOAuthAppCommand(name[len("oauth-app "):], rest, e, fs, call)
 	case "limits set":
 		var in limitsArgs

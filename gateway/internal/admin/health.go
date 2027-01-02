@@ -605,7 +605,7 @@ func report(in healthInput) gen.ConnectionHealthReport {
 		is := issue(gen.ConnectionHealthIssueCodeAgentSignInMissing, severity,
 			t.agentSignIn(in.agents.Rule.Provider, in.agents.Rule.Since(), in.agents.InForce),
 			gen.ConnectionHealthFixActionAddCredential, t.signInForAgents, "kelso connections show "+c.Label)
-		is.Help = ptr(agentNextStep(*in.agents, c.Label, configOf(c), false))
+		is.Help = ptr(agentNextStep(*in.agents, core.ToolSignIn{Label: c.Label}, configOf(c), false))
 		r.Issues = append(r.Issues, is)
 	}
 
@@ -717,7 +717,7 @@ func toolSignInIssue(in healthInput, last *gen.ConnectionCallError, afterOK bool
 	} else if !strings.Contains(*last.Detail, core.InSlot(slot)) {
 		return nil
 	}
-	sign := core.ToolSignIn{Label: in.conn.Label, Slot: slot, OwnApp: slot == manifest.MCPSignIn && in.mcpOwnApp}
+	sign := core.ToolSignIn{Label: in.conn.Label, Slot: slot, OwnApp: slot == manifest.MCPSignIn && in.mcpOwnApp, Hosted: in.managed}
 	if in.agents != nil {
 		sign.Rule = in.agents.Rule
 	}
@@ -737,6 +737,10 @@ func toolSignInIssue(in healthInput, last *gen.ConnectionCallError, afterOK bool
 		}
 		is = issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error, t.toolClientRejected, gen.ConnectionHealthFixActionRepaste, t.giveSecret, cmd)
 	default:
+		if sign.Hosted {
+			is = issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error, t.toolSignInRefused, gen.ConnectionHealthFixActionNone, t.askHost(in.conn.Connector), "")
+			break
+		}
 		is = issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error, t.toolSignInRefused, gen.ConnectionHealthFixActionReauth, t.signInAgain, sign.SignInCommand())
 	}
 	is.Help = ptr(strings.ToUpper(said[:1]) + said[1:] + ".")

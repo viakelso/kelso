@@ -316,16 +316,19 @@ func (e LoginReach) Valid() bool {
 
 // Defines values for ManagedConnectorNotOffered.
 const (
-	NeedsOperator  ManagedConnectorNotOffered = "needs_operator"
-	NoOauthApp     ManagedConnectorNotOffered = "no_oauth_app"
-	OutsideCeiling ManagedConnectorNotOffered = "outside_ceiling"
-	TurnedOff      ManagedConnectorNotOffered = "turned_off"
-	Unsupported    ManagedConnectorNotOffered = "unsupported"
+	AppNotForAgents ManagedConnectorNotOffered = "app_not_for_agents"
+	NeedsOperator   ManagedConnectorNotOffered = "needs_operator"
+	NoOauthApp      ManagedConnectorNotOffered = "no_oauth_app"
+	OutsideCeiling  ManagedConnectorNotOffered = "outside_ceiling"
+	TurnedOff       ManagedConnectorNotOffered = "turned_off"
+	Unsupported     ManagedConnectorNotOffered = "unsupported"
 )
 
 // Valid indicates whether the value is a known member of the ManagedConnectorNotOffered enum.
 func (e ManagedConnectorNotOffered) Valid() bool {
 	switch e {
+	case AppNotForAgents:
+		return true
 	case NeedsOperator:
 		return true
 	case NoOauthApp:
@@ -1051,12 +1054,14 @@ type MCPToolList struct {
 
 // ManagedConnector defines model for ManagedConnector.
 type ManagedConnector struct {
-	Connector string `json:"connector"`
+	// AgentRule Have it cured before the first customer connects. A rule of the service itself, not of kelso: from `from` on it lets AI agents in only by its MCP servers, with an OAuth app that is marked for them, and kelso's host hasn't stated that this app is (`kelso-broker pool oauth-app for-agents`). Calls of an app that manages workspaces count as an agent's. Until then an account can be connected, but from then on its calls are refused, with broker_refused (refusal credential_missing) where the service's MCP servers would do it and with provider_rule for the rest, until the host has stated it and the person has signed in again (a connect session with the connection); no other can be connected (app_not_for_agents). Once the host has stated it, this is absent, and `agents` of each ManagedConnection says which accounts still have to sign in again. Without a workspace it is absent because kelso can't tell: ask whoever runs kelso, or with the first workspace.
+	AgentRule *ManagedAgentRule `json:"agent_rule,omitempty"`
+	Connector string            `json:"connector"`
 
 	// Name The service's name for people.
 	Name string `json:"name"`
 
-	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
+	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. app_not_for_agents, agent_rule holds already: the host states first that the OAuth app is marked for AI agents. unsupported, kelso can't serve it from a pool yet.
 	NotOffered *ManagedConnectorNotOffered `json:"not_offered,omitempty"`
 
 	// OauthApp When offered: whose OAuth app the service's page will name.
@@ -1069,7 +1074,7 @@ type ManagedConnector struct {
 	SignIns *[]ManagedSignIn `json:"sign_ins,omitempty"`
 }
 
-// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
+// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. app_not_for_agents, agent_rule holds already: the host states first that the OAuth app is marked for AI agents. unsupported, kelso can't serve it from a pool yet.
 type ManagedConnectorNotOffered string
 
 // ManagedPolicyView The permissions as set. The ceiling as it is now still counts at every decision, when it is stricter.

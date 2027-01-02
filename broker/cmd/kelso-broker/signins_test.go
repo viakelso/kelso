@@ -86,3 +86,32 @@ func TestPoolStoreReportsSignInOffersBeforeAnyConnection(t *testing.T) {
 	}
 	read("")
 }
+
+// A connected gateway hears at once that the host stated its app to be marked for AI agents, or took that back: until then it
+// refuses, or offers, by the old word.
+func TestPoolTellsTheGatewayOfTheStatementAtOnce(t *testing.T) {
+	f, h := newPool(t)
+	h.start(t)
+	workspace := h.want(t, f)
+	managing := h.inUse(workspace).st.ManagingApp()
+	if _, err := h.pool.reg.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "test-product", ManagingApp: managing}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.reg.Apps(h.pool.kr).SetSecret(t.Context(), "google", "google-client", managing, []string{"https://oauth2.googleapis.com"}, []byte(canary.ClientSecret("stated-app"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		command string
+		want    bool
+	}{{"for-agents", true}, {"not-for-agents", false}} {
+		h.ok("pool", "oauth-app", c.command, "google", "--client-id", "google-client")
+		eventually(t, "the gateway hears of "+c.command, func() bool {
+			for _, o := range f.SignIns(workspace).GetOffers() {
+				if o.GetConnector() == "google" {
+					return o.GetApp() == "product" && o.GetForAgents() == c.want
+				}
+			}
+			return false
+		})
+	}
+}
