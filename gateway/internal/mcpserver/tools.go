@@ -650,8 +650,8 @@ func annotations(d core.OpDef) *mcp.ToolAnnotations {
 		a.ReadOnlyHint, a.IdempotentHint = true, true
 		return a
 	}
-	// A critical op always needs a person's approval (09): a client that confirms only destructive tools must
-	// confirm it too, whatever its effects.
+	// Policy may let a critical op run without asking: a client that confirms only destructive tools must confirm it,
+	// whatever its effects.
 	destructive := d.Op.Critical() || slices.ContainsFunc(d.Op.Effects, func(e string) bool {
 		return e == manifest.EffectDestructive || e == manifest.EffectIrreversible
 	})
@@ -832,7 +832,7 @@ func classTool(class string) *mcp.Tool {
 	case ClassCritical:
 		t := true
 		a.DestructiveHint = &t
-		desc += " Critical ops (money, destructive, security, irreversible) always need a person's approval."
+		desc += " Critical ops move money, destroy something, change security or can't be undone. Policy may run the call, hold it for approval or refuse it."
 	}
 	a.Title = "Call a " + class + " op"
 	out, _ := json.Marshal(resultSchema(map[string]any{}))

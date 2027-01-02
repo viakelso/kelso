@@ -1,7 +1,10 @@
 # kelso
 
 kelso is an open-source gateway that lets agents and apps use GitHub, GitLab, Atlassian (Jira and Confluence), Slack,
-Google, Linear, Notion, Telegram, Mattermost, any MCP server and raw HTTP while a separate broker keeps the service credentials.
+Google, Linear, Notion, Telegram, Mattermost and mail (IMAP and SMTP) while a separate broker keeps the service
+credentials. Besides kelso's own calls, an agent can send other requests to these services' APIs (HTTP or GraphQL, not
+for mail) and use the tools of the MCP servers that Atlassian, GitHub, Google, Linear, Notion and Slack run. Other
+services and MCP servers of your own can't be connected yet.
 
 Run kelso, connect an account, and give your agent a login of its own.
 
@@ -9,22 +12,20 @@ Run kelso, connect an account, and give your agent a login of its own.
 
 **No release is published yet.** Expect breaking changes. Don't put credentials you can't afford to rotate behind it yet.
 Build from source using one of the two blocks below. You need Git, Go (any version
-from 1.21; the toolchain fetches Go 1.27.5), Node 22+ and pnpm (`corepack enable`). These local releases are unsigned,
-so the installer needs `--insecure-skip-verify`. [Contributing](CONTRIBUTING.md) explains the development setup.
+from 1.21; the toolchain fetches Go 1.27.5), GNU make 4+, Node 22+ and pnpm. Node brings pnpm along with corepack:
+`sudo corepack enable`, or without root `corepack enable --install-directory "$HOME/.local/bin"` (a folder on your
+`PATH`). These local releases are unsigned, so the installer needs `--insecure-skip-verify`.
+[Contributing](CONTRIBUTING.md) explains the development setup.
 
 ### Docker Compose
 
-You need Docker with its Compose plugin. The registry below stays on this computer; `make dist` puts the local images
-there so the installer can use them. Keep the registry for later updates, or remove it with
-`docker rm -f kelso-registry`.
+You need Docker with its Compose plugin. `make local-release` builds the programs and, in this Docker, the images.
+The clone goes to `kelso-source` because the installer puts kelso itself into `~/kelso`.
 
 ```sh
-git clone https://github.com/viakelso/kelso
-cd kelso
-docker run -d --name kelso-registry -p 127.0.0.1:5001:5000 registry:2
-make build
-KELSO_DIST_REGISTRY=localhost:5001 KELSO_DIST_PLATFORMS="linux/$(go env GOARCH)" make dist
-export PATH="$PWD/dist/bin:$PATH"
+git clone https://github.com/viakelso/kelso kelso-source
+cd kelso-source
+make local-release
 sh deploy/install.sh --mode compose --release-url "file://$PWD/dist/release" --insecure-skip-verify
 ```
 
@@ -35,11 +36,9 @@ On Linux, first prepare your own Postgres, its roles and the two system users as
 `KELSO_MIGRATE_DATABASE_URL` to those database connections, then run:
 
 ```sh
-git clone https://github.com/viakelso/kelso
-cd kelso
-make build
-make dist
-export PATH="$PWD/dist/bin:$PATH"
+git clone https://github.com/viakelso/kelso kelso-source
+cd kelso-source
+make local-release
 sh deploy/install.sh --mode binary --release-url "file://$PWD/dist/release" --insecure-skip-verify
 ```
 
@@ -47,36 +46,46 @@ A plain install stays on this computer at `https://localhost:8443`. `--origin` g
 `--interactive` asks the configuration questions. The chosen address is kept: changing it today takes a fresh
 installation, and passkeys belong to that address.
 
-Without a certificate of your own the installer makes a local CA. It shows the exact trust commands and asks for
-one yes before using macOS's system keychain, or Linux's NSS database and system store. System tools handle any
-administrator password. `--no-prompts` or no terminal prints the manual commands without changing trust;
-`--trust-ca` supplies consent in advance. [Deployment](deploy/README.md#trusting-the-local-ca) explains the stores,
-manual import and removal. Passkeys cannot work through a certificate error.
+Without a certificate of your own the installer makes a local CA that can sign only for kelso's address. It shows the
+exact trust commands and asks for one yes before using macOS's system keychain, or Linux's NSS database (Chrome and
+Chromium) and system store (most other programs). Your system may ask for your password. `--no-prompts` or no terminal
+prints the manual commands without changing trust; `--trust-ca` supplies consent in advance.
+[Deployment](deploy/README.md#trusting-the-local-ca) explains the stores, manual import and removal. Passkeys cannot
+work through a certificate error.
 
-Open the printed address and enrol with its code. The installer starts and approves the broker on this host.
-For a default local passkey install, the broker checks your confirmation of each new connection's exact record;
-you choose its access on that connection's first page. Existing installations keep their limits.
-The final lines give the address and CLI login command. Account always offers the recovery key; Home reminds you
-once a connection works, until you save the key or put the reminder away.
-[Deployment](deploy/README.md) covers the install folder and host commands.
+Open the printed address and enrol with its code. The installer starts and approves the broker on this host. For a
+default local passkey install, the broker checks your confirmation of each new connection's exact record; you choose
+its access on that connection's first page. Existing installations keep their limits. The final lines give the
+address, the next step and the CLI login command. The CLI is beside the installation, `~/kelso/kelso` with Docker
+Compose; the installer prints its path. Account always offers the recovery key; Home reminds you once a connection
+works, until you save the key or put the reminder away. [Deployment](deploy/README.md) covers the install folder, host
+commands and [how to remove an installation](deploy/README.md#removing-an-installation).
 
 ## Connect one account
 
-Open **Connections → New connection**, choose a service and follow its guide. For GitHub you can paste a token instead
-of setting up an OAuth app. Give the connection a label, such as `work-github`; commands use that label, rather than the
-service's name. [Setup guides](docs/setup/README.md) list the service-specific instructions.
+On **Home**, choose **Connect an account for my agent**, then a service, and follow its guide. For GitHub you can
+paste a token instead of setting up an OAuth app. Give the connection a label, such as `work-github`; commands use
+that label, rather than the service's name. [Setup guides](docs/setup/README.md) list the service-specific
+instructions.
 
-On Home, choose what agents may do. **Full access** allows calls within the connected accounts' access and the broker's
+That page also asks what your agent may do, and you can change it at any time under **What agents may do**. If nobody
+chooses, **Balanced** holds: agents read and make everyday changes, and ask before they reach people or do something
+risky. Home says what is in force. **Full access** allows calls within the connected accounts' access and the broker's
 limits. **Ask for changes** asks before changes and messages; with these settings the owner decides. Approvers decide
 only where a policy rule names them. [Permission settings](docs/design/30-agent-permissions.md) explains the choices.
 
-For your CLI, copy the complete login line from the installer's end or **Connect a CLI or agent**. The default local-CA
+An agent doesn't need your own CLI sign-in; go on with [Connect an agent](#connect-an-agent) if you only want that. For
+your CLI, copy the complete login line from the installer's end or **Connect a CLI or agent**. The default local-CA
 install needs `--tls-binding-only`; for example, the line has this shape (use your printed identity):
 
 ```sh
-kelso login --gateway https://localhost:8443 --gateway-identity kelso-gw:... --tls-binding-only
-kelso connections list
+~/kelso/kelso login --gateway https://localhost:8443 --gateway-identity kelso-gw:... --tls-binding-only
+~/kelso/kelso connections list
+~/kelso/kelso call github.user.get
+~/kelso/kelso ops list
 ```
+
+`call github.user.get` is a first call, which shows whose GitHub account this is. `ops list` shows every call you can make.
 
 Returned service text may be wrapped in `⟦untrusted:…⟧`, including your own comment when read back. The markers
 identify service content and keep its words distinct from kelso's instructions.
@@ -91,17 +100,17 @@ page; copy its id from the connection page. Workspace accounts and other people'
 Permission settings and broker limits still apply.
 
 Use the gateway address and identity printed by the installer. For the default local-CA install, include
-`--tls-binding-only`, as below. Keep `kelso` on PATH in the shell that starts the client.
+`--tls-binding-only`, as below.
 
 ```sh
-kelso agent pair my-agent --out "$HOME/.config/kelso-agent" \
+~/kelso/kelso agent pair my-agent --out "$HOME/.config/kelso-agent" \
   --gateway https://localhost:8443 --gateway-identity kelso-gw:… --tls-binding-only
 
 # Claude Code
-claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transport stdio -- kelso mcp
+claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transport stdio -- "$HOME/kelso/kelso" mcp
 
 # codex
-codex mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" -- kelso mcp
+codex mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" -- "$HOME/kelso/kelso" mcp
 ```
 
 The command offers to add itself to installed Claude Code and codex clients after showing the exact commands.

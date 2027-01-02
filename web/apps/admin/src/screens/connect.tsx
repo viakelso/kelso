@@ -12,7 +12,7 @@ import { type Choice, keeps, limitOf, limitText, withLimit } from "../lib/agent-
 import { agentKey, agentName, loginFile, slug } from "../lib/agent-login";
 import { allConnections } from "../lib/connection-names";
 import { describe } from "../lib/errors";
-import { identityOf, importCommand, loginCommand } from "../lib/install";
+import { identityOf, importCommand, loginCommand, pairCommand } from "../lib/install";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
 import { useInstall, useSession } from "../lib/session";
@@ -30,19 +30,33 @@ export function Connect() {
   const install = useInstall();
   const login = loginCommand(origin, identity.data, install);
   return (
-    <Page title="Connect a CLI or agent" description="Sign in the kelso CLI on your machine, or give an agent a login of its own.">
+    <Page title="Connect a CLI or agent" description="Give an agent a login of its own, or sign in the kelso CLI for yourself.">
       <Card>
         <CardHeader>
           <CardTitle>1. Get the CLI</CardTitle>
-          <CardDescription>The builds of the release this gateway runs. Check the checksum before you run one.</CardDescription>
+          <CardDescription>
+            On the computer that runs kelso you have it: the installer put it beside the installation and printed its path, with Docker Compose <code>~/kelso/kelso</code>. For another computer, take a build from here and check its checksum before you run it.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <Downloads />
         </CardContent>
       </Card>
+      <Card data-testid="connect-pair">
+        <CardHeader>
+          <CardTitle>2. Pair an agent</CardTitle>
+          <CardDescription>
+            Run this where the agent works. The agent makes its own key there, and you confirm it here with your passkey: compare the names and the fingerprint. It reaches all of your own accounts unless you choose otherwise. You don&apos;t need to sign in the CLI for yourself.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {identity.data ? <Command command={pairCommand({ origin, identity: identity.data, name: "my-agent", directory: "~/.config/kelso-agent-my-agent" }, install)} label="Pair an agent" /> : identity.loading ? <Loading what="the gateway identity" /> : null}
+          <p className="text-sm text-muted-foreground">The command then offers to set up Claude Code and codex. Put another name in place of <code>my-agent</code>, in both places, for a second agent.</p>
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
-          <CardTitle>2. Sign it in</CardTitle>
+          <CardTitle>3. Sign in the CLI for yourself (optional)</CardTitle>
           <CardDescription>
             Run this where the CLI is. It shows a code; confirm it on{" "}
             <Link to="/devices" className="underline underline-offset-2">
@@ -106,7 +120,7 @@ function Downloads() {
   if (items.length === 0) {
     return (
       <Alert>
-        This gateway serves no CLI builds: it was started without <code>--cli-downloads</code> (the installer sets it in binary mode). Get <code>kelso</code> from the release you installed, and check it against that release&apos;s <code>SHA256SUMS</code>.
+        This gateway offers no builds for other computers. Take <code>kelso</code> from the release you installed, and check it against that release&apos;s <code>SHA256SUMS</code>. Whoever runs the gateway can offer them here with <code>--cli-downloads</code>; the installer does that.
       </Alert>
     );
   }
@@ -304,9 +318,9 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
         }}
       >
         <CardHeader>
-          <CardTitle>3. Give an agent a login (optional)</CardTitle>
+          <CardTitle>4. Make a login file for an agent (optional)</CardTitle>
           <CardDescription>
-            An agent gets its own key and a narrower login that ends by itself unless you say otherwise, so it never holds yours. From a signed-in CLI, <code>kelso agent token</code> does the same.
+            For an agent that can&apos;t run the pairing command, or that should reach only some accounts. It gets its own key and a narrower login that ends by itself unless you say otherwise, so it never holds yours. From a signed-in CLI, <code>kelso agent token</code> does the same.
           </CardDescription>
           {me?.with_others ? (
             <CardDescription data-testid="outlasts-hint">

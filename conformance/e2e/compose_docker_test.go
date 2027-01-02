@@ -208,7 +208,7 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 		t.Fatalf("self-signed certificate: %v", err)
 	}
 	w.waitOutput(inst, regexp.MustCompile(`Open:\n\n    (https://\S+/enrol)\n`), 5*time.Minute)
-	// The enrol URL is printed before the gateway starts; the installer joins the broker once it answers.
+	// The enrol URL is printed once the gateway answers; then the installer joins the broker.
 	w.waitOutput(inst, regexp.MustCompile(`(Joining the broker on this host)`), 5*time.Minute)
 	b := newBrowser(t, w)
 	if upstream {
@@ -245,7 +245,8 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 	case <-time.After(2 * time.Minute):
 		t.Fatalf("the installer didn't finish:\n%s", inst.Out.String())
 	}
-	if inst.Err != nil || !strings.Contains(inst.Out.String(), "\nDone\nOpen kelso:\n\n    "+w.origin+"\n\nSign in with the CLI:\n\n    kelso login ") {
+	if inst.Err != nil || !strings.Contains(inst.Out.String(), "\nDone\nOpen kelso:\n\n    "+w.origin+"\n\n") ||
+		!strings.Contains(inst.Out.String(), "Sign in with the CLI:\n\n    "+dir+"/kelso login ") {
 		t.Fatalf("installer: %v\n%s", inst.Err, inst.Out.String())
 	}
 

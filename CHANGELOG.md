@@ -6,6 +6,57 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A new connection asks less: you choose the service yourself, the label is suggested, and what has a default is folded under
+  "Advanced settings". Where a service takes a token, its page starts with that; an OAuth app of your own is the other way,
+  folded below.
+
+- "Connect a CLI or agent" starts with what most people want: get the CLI, then pair an agent. Signing in the CLI for yourself and
+  making a login file are marked optional. After you approve a pairing, the page says to go back to the terminal.
+
+- The confirmation of looser permissions shows each change once: the accounts it holds for are named with the change, not in a
+  line each, and the change "from → to" stands beside it. An account with a setting of its own keeps its line, which says from
+  what to what. It says that new connections can only read where that is so on the
+  brokers, and no longer where it isn't.
+
+- The first sign-in at the printed address leads to Home, and the menu has Home. While the installer approves its broker, Home
+  says so and goes on by itself within seconds. Home no longer calls "what agents may do" done when nobody chose it: it says
+  what is in force, with a link to change it. A connection made within the broker's own limits is no longer shown as failed.
+
+- `make local-release` builds everything an installation from source needs in one step: this machine's programs, the CLI
+  and, in this machine's Docker, the images. A local registry is no longer needed. The installer accepts an image named by its
+  id alone only from a release on this machine, and only if this Docker has it.
+
+- The installer puts the `kelso` CLI beside the installation (`~/kelso/kelso` with Docker Compose), prints its path and uses
+  it in the commands at the end. Docker Compose installations now offer the CLI on "Connect a CLI or agent" too.
+
+- The installer shows the address and the enrol code once the gateway answers, says before the trust question what yes does,
+  and ends with the next step: Connect an account for my agent.
+
+- `deploy/README.md` says how to remove an installation: what is lost and what stays.
+
+- With Docker Compose, an installation made with `COMPOSE_PROJECT_NAME` keeps that name in its `.env`, so `docker compose`
+  in the install folder always means this installation, and a later run of the installer doesn't need the variable. For an
+  installation from before, run the installer once more: until then `docker compose down -v` there could remove the data of
+  another one. A second installation on one computer needs a `COMPOSE_PROJECT_NAME` of its own: before, two folders could
+  share one name and with it their data. The installer now refuses that before it writes anything.
+
+- A change set of permission settings proposed before this update may have to be proposed again, where it loosens a setting
+  for the workspace and for a connection with its own value: the reasons stored with it lack the new "from … to …".
+
+- The installer doesn't install into a repository any more, as happened when kelso was cloned to `~/kelso`, its default
+  folder. An installation that is in one is still updated, with a warning.
+
+- With Docker Compose the installer now sets `KELSO_CLI_DOWNLOADS`, the CLI builds that "Connect a CLI or agent" offers.
+  A value of your own in `gateway.env` no longer counts.
+
+- Without `certutil`, the installer's trust question says that it would install it, for the whole computer. `--untrust-ca`
+  says when the trust was removed.
+
+- `kelso agent pair` prints the address to confirm at on a line of its own. `kelso --help` starts with a first call and with
+  pairing an agent, and `kelso call` without an op says how to list them.
+
+- Agents are no longer told that critical ops always need a person's approval: the policy may run, hold or refuse them.
+
 - Signing in again to a browser profile no longer clears its other sign-ins unasked. Once a browser has run on the profile,
   the page asks whether to start empty or to keep what is there, says what each does, and waits for the answer. So does
   `kelso browser profiles sign-in`, which takes `--start-empty` or `--keep-sign-ins` and needs one of them in scripts.

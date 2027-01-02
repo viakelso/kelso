@@ -35,9 +35,9 @@ function Or() {
 export function SignIn() {
   const { signIn, enrol, signInUpstream, signOutUnconfirmed } = useSession();
   const { loc, navigate } = useRouter();
-  // init and `admin enrol-code` send the owner to <origin>/enrol; once signed in, that page is the inbox.
+  // init and `admin enrol-code` send the owner to <origin>/enrol; once signed in, Home says what comes next.
   const leaveEnrol = () => {
-    if (loc.path === "/enrol") navigate("/approvals", { replace: true });
+    if (loc.path === "/enrol") navigate("/", { replace: true });
   };
   const sign = useAction(async () => {
     await signIn();
@@ -66,7 +66,7 @@ export function SignIn() {
           <CardTitle>
             <span className="text-2xl">Sign in</span>
           </CardTitle>
-          <CardDescription>Use a passkey you registered with this gateway, or your account at the workspace's identity provider.</CardDescription>
+          <CardDescription>Use a passkey you registered with this gateway, or sign in with the workspace's identity provider if it has one.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <ErrorAlert error={sign.error} />

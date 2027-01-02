@@ -92,7 +92,9 @@ func init() {
 		name:    "call",
 		details: "Returned service content may be wrapped in ⟦untrusted:…⟧, including your own comment when read back. The markers keep service content distinct from kelso instructions.",
 		summary: "Call an op by id, with key=value fields or --input JSON",
+		missing: "kelso ops list shows the ops you can call, for example: kelso call github.user.get",
 		examples: []string{
+			"kelso call github.user.get",
 			"kelso call github.issue.get owner=acme name=api number=412",
 			"kelso call github.pull.merge --account github@work --input @merge.json --wait",
 		},

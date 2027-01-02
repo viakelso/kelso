@@ -137,6 +137,8 @@ describe("notable outcomes", () => {
     const [e] = notableEvents([entry(1, "admin", { event: "connection.credential_put", label: "work", outcome: "credential_rejected" })]);
     expect(e).toMatchObject({ title: "Credential stored", subject: "work", failed: "credential_rejected" });
     expect(notableEvents([entry(2, "admin", { event: "connection.credential_put", outcome: "ok" })])[0]?.failed).toBeUndefined();
+    // The broker made the connection, within its own limits.
+    expect(notableEvents([entry(3, "admin", { event: "connection.created", outcome: "clipped" })])[0]?.failed).toBeUndefined();
   });
 });
 
@@ -223,13 +225,15 @@ describe("setupSteps", () => {
   it("the core steps can be done while a first client is still missing", () => {
     const missingClient = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("mine", "ok", "ok")], { clients: 0 });
     expect(missingClient.core).toBe(true);
-    expect(missingClient.steps.filter((x) => x.state !== "done").map((x) => x.id)).toEqual(["agent"]);
+    expect(missingClient.steps.filter((x) => x.state === "todo").map((x) => x.id)).toEqual(["agent"]);
   });
-  it("what agents may do counts once a connection is active, not while every connection is disabled", () => {
+  it("what agents may do is what every workspace starts with once a connection is active, never done without a choice", () => {
     const off = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("off", "ok", "inactive")]);
     expect(off.steps.find((x) => x.id === "permissions")!.state).toBe("todo");
     const on = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("mine", "missing")]);
-    expect(on.steps.find((x) => x.id === "permissions")!.state).toBe("done");
+    expect(on.steps.find((x) => x.id === "permissions")!.state).toBe("preset");
+    const chosen = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("mine", "missing")], { chosen: true });
+    expect(chosen.steps.find((x) => x.id === "permissions")!.state).toBe("done");
   });
   it("what agents may do counts once somebody chose it, also before the first connection", () => {
     const state = (chosen: boolean) => setupSteps(brokerSummary([]), [], { chosen }).steps.find((x) => x.id === "permissions")!.state;
@@ -241,7 +245,7 @@ describe("setupSteps", () => {
   });
   it("a connection without a working credential links to that connection", () => {
     const s = setupSteps(brokerSummary([broker("on", "active", true)]), [withCred("off", "missing", "inactive"), withCred("mine", "missing")]);
-    expect(s.steps.map((x) => x.state)).toEqual(["done", "done", "done", "todo"]);
+    expect(s.steps.map((x) => x.state)).toEqual(["done", "preset", "done", "todo"]);
     expect(s.steps[3]!.to).toBe("/connections/con_mine");
   });
   it("a pending connection counts as waiting, without completing its account or permission steps", () => {
