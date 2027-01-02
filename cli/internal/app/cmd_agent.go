@@ -46,7 +46,7 @@ var agentColumns = []output.Column{
 func init() {
 	register(&command{
 		name:    "agent token",
-		summary: "Set up an agent with its own key and a login of its own, which you confirm once in the browser",
+		summary: "Set up an agent with its own key and a login of its own, which you confirm once in the browser. It is yours and ends when you leave; `kelso team agent add` makes one of the workspace, which outlasts a person",
 		examples: []string{
 			"kelso agent token my-agent --connections github --out ~/.config/kelso-agent",
 			"KELSO_CONFIG_DIR=~/.config/kelso-agent kelso mcp",
@@ -886,7 +886,7 @@ type agentLoginFile struct {
 func init() {
 	register(&command{
 		name:    "agent import",
-		summary: "Set up an agent's config directory from a login file made in the web admin (Connect a CLI or agent)",
+		summary: "Set up an agent's config directory from a login file made in the web admin (Connect a CLI or agent, or Agents of the workspace)",
 		examples: []string{
 			"kelso agent import kelso-agent-triage.json --out ~/.config/kelso-agent-triage",
 			"KELSO_CONFIG_DIR=~/.config/kelso-agent-triage kelso mcp",

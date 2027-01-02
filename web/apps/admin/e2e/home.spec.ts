@@ -367,6 +367,24 @@ test("home: what ended says why and how to go on, until it is dismissed", async 
   await expect(ended).toHaveCount(0);
 });
 
+test("home: an agent of the workspace near an end is not told to take a new key before it", async ({ signedIn: page }) => {
+  const end = { unless_used: false, soon: true, until_ended: false };
+  const at = (h: number) => new Date(Date.now() + h * 3600e3).toISOString();
+  const ending = async (list: object[]) => expect((await page.request.post(`${origin()}/__mock/signed-in`, { data: { ending: list }, headers: { "Kelso-Client": "web-admin" } })).ok()).toBe(true);
+  await ending([
+    { holder: "agt_chosen", name: "chosen", of_workspace: true, access: { ...end, ends_at: at(1), chosen: true, limited_by: "person" } },
+    { holder: "agt_longest", name: "longest", of_workspace: true, access: { ...end, ends_at: at(2), limited_by: "workspace" } },
+  ]);
+  await go(page, "/");
+  await page.reload();
+  const soon = page.getByTestId("ending-soon");
+  const chosen = soon.getByRole("listitem").filter({ hasText: "chosen (agent of the workspace)" });
+  await expect(chosen.getByRole("button", { name: "Take this end off: chosen" })).toBeVisible();
+  await expect(chosen).not.toContainText("new key");
+  await expect(soon.getByRole("listitem").filter({ hasText: "longest (agent" })).toContainText("Once it has ended, not before, give it a new key");
+  await ending([]); // the other tests share this world
+});
+
 test("home: an end that comes near while the page is open is named, with what to do after a fixed one", async ({ signedIn: page }) => {
   await page.clock.install();
   await go(page, "/devices"); // home is open already, with its timer on the clock from before

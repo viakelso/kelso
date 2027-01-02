@@ -94,7 +94,7 @@ commands:
                     --kms-key ARN seals it)
   keys seal         seal the keyring file with an AWS KMS key (--kms-key ARN), so that a copy of it doesn't open without
                     that key; the gateway then needs KMS to start. It doesn't protect a running machine. keys unseal
-                    makes it a plain file again
+                    makes it a plain file again. Needs a keyring export first, or --without-recovery-copy
   keys rotate-root  rotate the root key and rewrap every workspace's keys under it, with the gateway stopped
                     (--rewrap-only finishes an interrupted run; ADR-0046)
   keys prune-root   retire the old root key versions no stored key and no backup still needs

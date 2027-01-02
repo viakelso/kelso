@@ -91,12 +91,16 @@ type Pool struct {
 	mu      sync.Mutex
 	members map[string]*member // by workspace
 	link    *link              // the present connection
-	waiting int
-	bytes   int
-	closing bool
-	ended   chan struct{}   // made by the first shutdown, closed when every store is
-	life    context.Context //nolint:containedctx // of all stores, from Run
-	lanes   sync.WaitGroup
+	// refusedWishes are the gateway's wishes in this connection that the host's list refuses, by workspace. refusedMore: there
+	// were more than are kept.
+	refusedWishes map[string]wish
+	refusedMore   bool
+	waiting       int
+	bytes         int
+	closing       bool
+	ended         chan struct{}   // made by the first shutdown, closed when every store is
+	life          context.Context //nolint:containedctx // of all stores, from Run
+	lanes         sync.WaitGroup
 }
 
 // New returns a pool.
@@ -313,7 +317,7 @@ func (p *Pool) withdrawLocked(t *member) {
 func (p *Pool) begin(l *link) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.link = l
+	p.link, p.refusedWishes, p.refusedMore = l, map[string]wish{}, false
 	for _, name := range slices.Sorted(maps.Keys(p.members)) {
 		t := p.members[name]
 		t.words, t.caught = 0, 0
@@ -326,7 +330,7 @@ func (p *Pool) begin(l *link) {
 func (p *Pool) finish(*link) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.link = nil
+	p.link, p.refusedWishes, p.refusedMore = nil, nil, false // the next connection is asked for everything again
 	for _, t := range p.members {
 		t.forbid()
 	}

@@ -46,7 +46,9 @@ const en = {
   moreApps: (n: number) => (n === 1 ? "1 more app" : `${n} more apps`),
   ofWorkspace: "(agent of the workspace)",
   moreOfWorkspace: (n: number) => (n === 1 ? "1 more agent of the workspace" : `${n} more agents of the workspace`),
-  againOfWorkspace: "Make another agent of the workspace.",
+  againOfWorkspace: "Give it a new key under Agents of the workspace.",
+  /** A new key before the end would stop the agent and keep the end. */
+  onceEndedOfWorkspace: "Once it has ended, not before, give it a new key under Agents of the workspace.",
   againAgent: "Make a new login for the agent.",
   againApp: "Connect the app again, from the app.",
   againDevice: "Sign in again there, with kelso login.",

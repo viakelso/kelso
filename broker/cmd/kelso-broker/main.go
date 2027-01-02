@@ -32,7 +32,7 @@
 //	trust repin [--gateway-identity kelso-gw:…] [--bundle FILE --bundle-hash HASH]
 //	trust revoke-key <kid>
 //	pool setup|run|status|managing-app|ordinary|host-list|sign-in-servers|oauth-app|limits|store|repin
-//	keys seal --kms-key ARN | keys unseal            (while the broker or pool is stopped)
+//	keys seal --kms-key ARN --without-recovery-copy | keys unseal (while the broker or pool is stopped)
 //	resolve HOST
 //	version
 //
@@ -43,6 +43,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -94,6 +95,7 @@ type env struct {
 	stdout, stderr io.Writer
 	opts           options
 	getenv         func(string) string
+	logTo          io.Writer // nil: os.Stderr
 	// exportOut is an export's --out file, opened before root becomes the broker's user (exportOutFile).
 	exportOut     *os.File
 	exportOutPath string
@@ -215,6 +217,9 @@ func cli(ctx context.Context, args []string, e *env) int {
 		if who != "" {
 			_, _ = fmt.Fprintf(e.stderr, "kelso-broker: running as %s, the owner of %s\n", who, dir)
 		}
+	}
+	if compose, _ := strconv.ParseBool(e.env("KELSO_COMPOSE")); compose {
+		e.fitMessages(dir, rest[0])
 	}
 	if err := runCommand(ctx, dir, rest, e); err != nil {
 		err = e.discardExportOut(err)
@@ -530,7 +535,7 @@ func (e *env) runFlags(fs *flag.FlagSet, args []string) error {
 		if err != nil {
 			return err
 		}
-		e.opts.log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+		e.opts.log = slog.New(slog.NewTextHandler(cmp.Or[io.Writer](e.logTo, os.Stderr), &slog.HandlerOptions{Level: level}))
 	}
 	return nil
 }
@@ -597,18 +602,19 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		return call("status", struct{}{})
 	case "keys seal":
 		key := fs.String("kms-key", "", kmsKeyUsage)
+		without := fs.Bool("without-recovery-copy", false, "needed, since a broker can't make a recovery copy: if the KMS key is lost, every account has to be connected again")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}
 		if *key == "" {
 			return usagef("keys seal needs --kms-key, %s", kmsKeyUsage)
 		}
-		return sealKeyring(ctx, dir, *key, e.opts, e.stdout)
+		return sealKeyring(ctx, dir, *key, *without, e.opts, e.stdout)
 	case "keys unseal":
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}
-		return sealKeyring(ctx, dir, "", e.opts, e.stdout)
+		return sealKeyring(ctx, dir, "", false, e.opts, e.stdout)
 	case "sources":
 		if _, err := parse(fs, rest, false); err != nil {
 			return err

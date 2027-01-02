@@ -92,12 +92,12 @@ func OpenIdentity(ctx context.Context, path string, kw keywrap.KeyWrapper) (*Ide
 	pub := f.public()
 	signing, err := kw.Unwrap(ctx, f.Wrapped.Signing, pub.aad("signing"))
 	if err != nil {
-		return nil, fmt.Errorf("tunnel: open the sealed identity: %w", err)
+		return nil, openError(err)
 	}
 	defer clear(signing)
 	sealing, err := kw.Unwrap(ctx, f.Wrapped.Sealing, pub.aad("sealing"))
 	if err != nil {
-		return nil, fmt.Errorf("tunnel: open the sealed identity: %w", err)
+		return nil, openError(err)
 	}
 	defer clear(sealing)
 	id, err := identityFile{Signing: signing, Sealing: sealing}.identity()
@@ -108,6 +108,14 @@ func OpenIdentity(ctx context.Context, path string, kw keywrap.KeyWrapper) (*Ide
 		return nil, errIdentityFile
 	}
 	return id, nil
+}
+
+func openError(err error) error {
+	if errors.Is(err, keywrap.ErrNotFound) {
+		return fmt.Errorf("tunnel: this keyring doesn't have the key of the sealed identity file, so it is older or another broker's: "+
+			"bring back the keyring saved after keys seal: %w", err)
+	}
+	return fmt.Errorf("tunnel: open the sealed identity: %w", err)
 }
 
 // LoadPublicIdentity reads who a broker is. It needs no key, also when the private keys are wrapped.
@@ -220,36 +228,62 @@ func (id *Identity) Save(ctx context.Context, path string, kw keywrap.KeyWrapper
 	return fh.Close()
 }
 
-// SealIdentityFile wraps the private keys of an identity file, and leaves one alone whose keys are wrapped. A crash leaves the
-// old file or the new one.
-func SealIdentityFile(ctx context.Context, path string, kw keywrap.KeyWrapper) error {
+// SealIdentityFile wraps the private keys of an identity file, and leaves one alone whose keys are wrapped; changed says which.
+// A crash leaves the old file or the new one.
+func SealIdentityFile(ctx context.Context, path string, kw keywrap.KeyWrapper) (changed bool, err error) {
+	return rewriteIdentity(ctx, path, kw, true)
+}
+
+// UnsealIdentityFile is the way back: afterwards the file opens without the keyring.
+func UnsealIdentityFile(ctx context.Context, path string, kw keywrap.KeyWrapper) (changed bool, err error) {
+	return rewriteIdentity(ctx, path, kw, false)
+}
+
+func rewriteIdentity(ctx context.Context, path string, kw keywrap.KeyWrapper, wrap bool) (bool, error) {
+	// What a crash left, which can hold the keys in the clear: it goes also where nothing else is to be done.
+	tmp := path + ".new"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
 	f, err := readIdentity(path)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if f.Wrapped != nil {
-		return nil
+	clear(f.Signing)
+	clear(f.Sealing)
+	if (f.Wrapped != nil) == wrap {
+		return false, nil
 	}
-	defer func() { clear(f.Signing); clear(f.Sealing) }()
-	id, err := f.identity()
+	id, err := OpenIdentity(ctx, path, kw)
 	if err != nil {
-		return err
+		return false, err
 	}
-	tmp := path + ".sealing"
-	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	with := kw
+	if !wrap {
+		with = nil
 	}
-	if err := id.Save(ctx, tmp, kw); err != nil {
-		return err
+	if err := id.Save(ctx, tmp, with); err != nil {
+		return false, errors.Join(err, removeIfThere(tmp))
+	}
+	// It replaces the only copy, so it has to open first.
+	if again, err := OpenIdentity(ctx, tmp, with); err != nil || !again.Signing.Equal(id.Signing) || !again.Sealing.Equal(id.Sealing) {
+		return false, errors.Join(errors.New("tunnel: the new identity file doesn't open, and the old one is as it was"), err, removeIfThere(tmp))
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		return err
+		return false, errors.Join(err, removeIfThere(tmp))
 	}
 	d, err := os.Open(filepath.Dir(path))
 	if err != nil {
+		return true, err
+	}
+	return true, errors.Join(d.Sync(), d.Close())
+}
+
+func removeIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return errors.Join(d.Sync(), d.Close())
+	return nil
 }
 
 // PublicIdentity returns the public half.

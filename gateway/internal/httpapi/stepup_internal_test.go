@@ -64,10 +64,18 @@ func TestOwnerStepUpInTheService(t *testing.T) {
 	fx := teamfix.New(t, db)
 	olga := fx.Member(string(res.WorkspaceID), fx.Account("Olga"), "olga", "owner")
 	s := &Server{cfg: Config{Team: svc}}
+	fx.Exec(`INSERT INTO agents (workspace_id, id, parent_id, name, jkt, responsible) VALUES ($1, $2, $1, 'nightly', 'nightly', $3)`, string(res.WorkspaceID),
+		ids.New(ids.PrefixAgent), olga)
 	p := core.Principal{Workspace: res.WorkspaceID, ID: core.PrincipalID(res.OwnerID), Kind: ids.KindUser, Level: core.LevelStandard,
 		Scopes: []string{core.ScopeAdminUsers}, Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(res.OwnerID)}}}
 	req := gen.RevokeUserRoleRequestObject{User: olga, Role: store.RoleOwner}
 	ctx = core.WithPrincipal(ctx, p)
+	// What the removal would do names the agents of the workspace that ask for her.
+	if r, err := s.GetUserLeaving(ctx, gen.GetUserLeavingRequestObject{User: olga}); err != nil {
+		t.Fatal(err)
+	} else if l, ok := r.(gen.GetUserLeaving200JSONResponse); !ok || l.AskedAbout == nil || len(*l.AskedAbout) != 1 || (*l.AskedAbout)[0].Name != "nightly" {
+		t.Errorf("leaving: %+v", r)
+	}
 	_, err = s.RevokeUserRole(withElevated(ctx, p), req)
 	if kelso.CodeOf(err) != problem.StepUpRequired {
 		t.Fatalf("an owner's demotion without a fresh step-up: %v", err)

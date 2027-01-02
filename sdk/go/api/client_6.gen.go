@@ -309,14 +309,14 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/agents/{agent}/reset (the `ResetWorkspaceAgentKey` operationId).
 	ResetWorkspaceAgentKey(ctx context.Context, agent string, params *ResetWorkspaceAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetWorkspaceAgentResponsibleWithBody Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+	// SetWorkspaceAgentResponsibleWithBody Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /v1/admin/agents/{agent}/responsible (the `SetWorkspaceAgentResponsible` operationId).
 	SetWorkspaceAgentResponsibleWithBody(ctx context.Context, agent string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+	// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8267,7 +8267,7 @@ func (c *ClientWithResponses) CreateWorkspaceAgentWithResponse(ctx context.Conte
 	return ParseCreateWorkspaceAgentResponse(rsp)
 }
 
-// SetWorkspaceAgentResponsibleWithBodyWithResponse Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+// SetWorkspaceAgentResponsibleWithBodyWithResponse Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -8280,7 +8280,7 @@ func (c *ClientWithResponses) SetWorkspaceAgentResponsibleWithBodyWithResponse(c
 	return ParseSetWorkspaceAgentResponsibleResponse(rsp)
 }
 
-// SetWorkspaceAgentResponsibleWithResponse Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+// SetWorkspaceAgentResponsibleWithResponse Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

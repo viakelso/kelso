@@ -91,7 +91,7 @@ func TestTeamNamesSharedAccounts(t *testing.T) {
 	h.g.Team.Leaving = &gen.MemberLeaving{SharedTheirs: []gen.LeavingConnection{{Id: sharedID, Label: "github-org", Connector: "github", AccountLabel: &label, Reason: &own},
 		{Id: otherID, Label: "release-bot", Connector: "github", Reason: &signed}},
 		SharedUnknown: []gen.LeavingConnection{{Id: otherID, Label: "team-github", Connector: "github"}},
-		Agents:        []gen.LeavingAgent{{Id: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "deploy", Offered: new(true)}}, Apps: []gen.LeavingApp{}, Personal: []gen.LeavingConnection{}}
+		Agents:        []gen.LeavingAgent{{Id: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "deploy", Offered: new(true)}}, AskedAbout: &[]gen.LeavingAgent{{Id: "agt_w", Name: "nightly"}}, Apps: []gen.LeavingApp{}, Personal: []gen.LeavingConnection{}}
 	r := h.run("team", "leaving", usrB, "--json")
 	if m := r.json(t); r.code != 0 || len(m["shared_theirs"].([]any)) != 2 || len(m["shared_unknown"].([]any)) != 1 || len(h.g.Team.Removed) != 0 {
 		t.Fatalf("leaving: %d %s %s", r.code, r.out, r.err)
@@ -100,7 +100,7 @@ func TestTeamNamesSharedAccounts(t *testing.T) {
 		r := h.run("team", verb, usrB)
 		if r.code != 0 || !strings.Contains(r.err, "github-org") || !strings.Contains(r.err, label) ||
 			!strings.Contains(r.err, "kelso connections disable "+sharedID) || !strings.Contains(r.err, "1 other shared") ||
-			!strings.Contains(r.err, "ends their agents (deploy)") || !strings.Contains(r.err, "kelso team agent accept agt_aaaaaaaaaaaaaaaaaaaaaaaaaa") ||
+			!strings.Contains(r.err, "ends their agents (deploy)") || !strings.Contains(r.err, "which go on: nightly.") || !strings.Contains(r.err, "kelso team agent accept agt_aaaaaaaaaaaaaaaaaaaaaaaaaa") ||
 			!strings.Contains(r.err, "github-org goes on with this member's account") || !strings.Contains(r.err, "This member signed in the shared connection release-bot") {
 			t.Fatalf("%s: %d %s", verb, r.code, r.err)
 		}

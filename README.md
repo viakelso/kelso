@@ -138,6 +138,9 @@ runs, delete the file, and use the same imported directory in `KELSO_CONFIG_DIR`
 own login. [Claude Code's MCP guide](https://code.claude.com/docs/en/mcp) and
 [codex's MCP guide](https://developers.openai.com/codex/mcp/) describe their client settings.
 
+An agent that a person pairs or makes is theirs and ends when they leave the workspace. In a team, automation that has to
+outlast a person is made as [an agent of the workspace](docs/setup/workspace-agents.md) from the start.
+
 ## Building a product on kelso
 
 Your product can let its own customers connect their accounts through kelso, without giving them kelso accounts: it gets

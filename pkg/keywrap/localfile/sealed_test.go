@@ -247,6 +247,55 @@ func TestSealIsNotUndoneByAnOlderReader(t *testing.T) {
 	}
 }
 
+// anyKMS seals without binding anything, so that what the file itself binds shows.
+type anyKMS struct{ seen *[]map[string]string }
+
+func (anyKMS) Backend() string { return "any" }
+func (anyKMS) KeyID() string   { return "key-1" }
+func (a anyKMS) Encrypt(_ context.Context, b []byte, c map[string]string) ([]byte, error) {
+	*a.seen = append(*a.seen, c)
+	return bytes.Clone(b), nil
+}
+func (anyKMS) Decrypt(_ context.Context, b []byte, _ map[string]string) ([]byte, error) {
+	return bytes.Clone(b), nil
+}
+
+// The content belongs to the service, the key and the file that its header names, and the service is told the file too: a data key
+// of one file doesn't open another.
+func TestSealIsBoundToItsHeader(t *testing.T) {
+	ctx := context.Background()
+	var seen []map[string]string
+	by := anyKMS{&seen}
+	find := func(string, string) (localfile.Sealer, error) { return by, nil }
+	path, _, _ := keyringWith(t)
+	k, err := localfile.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := k.Seal(ctx, "broker", by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := seen[1]["kelso:keyring"]
+	if id == "" || id == seen[0]["kelso:keyring"] || seen[1]["kelso:role"] != "broker" {
+		t.Fatalf("the service was told %v", seen)
+	}
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][2]string{{"", ""}, {`"any"`, `"other"`}, {`"key-1"`, `"key-2"`}, {id, seen[0]["kelso:keyring"]}} {
+		b := bytes.Replace(good, []byte(c[0]), []byte(c[1]), 1)
+		if err := os.WriteFile(path, b, 0o600); err != nil { //nolint:gosec // G703: the folder of this test
+			t.Fatal(err)
+		}
+		if _, err := localfile.Open(ctx, path, "broker", find); (err == nil) != (c[0] == "") {
+			t.Errorf("%s instead of %s: %v", c[1], c[0], err)
+		}
+	}
+}
+
 // Another program's file, a changed one, and a key that this machine may not open with.
 func TestSealRefusals(t *testing.T) {
 	f := awskmstest.Start(t)

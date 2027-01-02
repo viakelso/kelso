@@ -22,7 +22,7 @@ import (
 func init() {
 	register(&command{
 		name:    "agent key",
-		summary: "Give this machine the new key of an agent that was reset in the web admin (Devices > New key)",
+		summary: "Give this machine the new key of an agent that got one: with New key on its page in the web admin, or with `kelso team agent key` or `kelso team agent accept`",
 		examples: []string{
 			"kelso agent key agt_… --out ~/.config/kelso-agent-triage",
 			"kelso agent key agt_… --out ~/.config/kelso-agent-triage --gateway https://… --gateway-identity kelso-gw:…",

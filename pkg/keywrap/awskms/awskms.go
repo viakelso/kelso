@@ -46,6 +46,11 @@ var reKeyARN = regexp.MustCompile(`^arn:(aws|aws-us-gov|aws-cn):kms:([a-z]{2}(?:
 // ErrKeyARN is returned by New for anything but the ARN of a KMS key.
 var ErrKeyARN = errors.New("awskms: the key must be named by its ARN, arn:aws:kms:REGION:ACCOUNT:key/ID (not an alias)")
 
+// ErrPartition is returned by New for a key in a part of AWS that has other addresses than the ones known here.
+var ErrPartition = errors.New("awskms: this part of AWS isn't supported, only arn:aws, arn:aws-us-gov and arn:aws-cn")
+
+var rePartition = regexp.MustCompile(`^arn:aws-[a-z-]+:kms:`)
+
 // Error is a refusal of KMS. It holds the error's name only, since the message names the account and the role.
 type Error struct {
 	Status int
@@ -61,6 +66,8 @@ func (e *Error) Error() string {
 		s += ": the key is disabled or about to be deleted"
 	case "NotFoundException":
 		s += ": there is no such key"
+	case "InvalidSignatureException":
+		s += ": this machine's clock is wrong by more than a few minutes, or the secret access key is"
 	case "InvalidCiphertextException", "IncorrectKeyException":
 		s += ": this key didn't seal it, or it was changed"
 	}
@@ -88,12 +95,16 @@ type Client struct {
 	hc          *http.Client
 	creds       source
 	opts        Options
+	limit       time.Duration // for one attempt
 }
 
 // New returns a Client for the key with the given ARN. It sends nothing.
 func New(keyARN string, opts Options) (*Client, error) {
 	m := reKeyARN.FindStringSubmatch(keyARN)
 	if m == nil {
+		if rePartition.MatchString(keyARN) && !strings.HasPrefix(keyARN, "arn:aws-cn:") && !strings.HasPrefix(keyARN, "arn:aws-us-gov:") {
+			return nil, ErrPartition
+		}
 		return nil, ErrKeyARN
 	}
 	host := "kms." + m[2] + ".amazonaws.com"
@@ -113,7 +124,7 @@ func New(keyARN string, opts Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{key: keyARN, region: m[2], url: u, creds: creds, opts: opts, hc: &http.Client{
+	return &Client{key: keyARN, region: m[2], url: u, creds: creds, opts: opts, limit: attemptTimeout, hc: &http.Client{
 		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true, DisableKeepAlives: true},
 		CheckRedirect: noRedirect,
 	}}, nil
@@ -202,7 +213,7 @@ func (c *Client) call(ctx context.Context, op string, in request) (answer, error
 var errFinal = errors.New("")
 
 func (c *Client) attempt(ctx context.Context, op string, body []byte) (answer, error) {
-	ctx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.limit)
 	defer cancel()
 	cr, err := c.creds.get(ctx)
 	if err != nil {
