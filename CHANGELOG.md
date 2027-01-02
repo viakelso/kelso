@@ -6,6 +6,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- The installer no longer stops on macOS with `unbound variable` while it waits for the gateway.
+
 - Any text can be typed and pasted into a browser profile's live picture: accents, Cyrillic, €, emoji and other scripts,
   also in password fields, the address bar and on pages that forbid pasting. Nothing of it goes through the browser's
   clipboard. A few rare characters can't be typed; the page names them. Run `kelso browser setup` on the worker's machine
