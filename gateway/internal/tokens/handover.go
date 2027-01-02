@@ -106,7 +106,7 @@ func checkOffer(req core.AgentOfferRequest) error {
 	case !req.Accept && req.Name != "":
 		return kelso.New(problem.InvalidInput, "name: whoever accepts the offer chooses it")
 	case req.Name != "" && !validAgentName(req.Name):
-		return kelso.New(problem.InvalidInput, "name")
+		return kelso.New(problem.InvalidInput, agentNameRule)
 	}
 	return nil
 }
@@ -368,7 +368,7 @@ func (s *Service) AcceptAgentOffer(ctx context.Context, p core.Principal, agent 
 		return core.AgentKeyCode{}, err
 	}
 	if req.Name != "" && !validAgentName(req.Name) {
-		return core.AgentKeyCode{}, kelso.New(problem.InvalidInput, "name")
+		return core.AgentKeyCode{}, kelso.New(problem.InvalidInput, agentNameRule)
 	}
 	st := s.standing(ctx, p.Workspace)
 	if st.App != "" {

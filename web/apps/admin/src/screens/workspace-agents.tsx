@@ -2,12 +2,12 @@
 // a new one with its login, other connections, a new key, and its end. What gives one more is a step-up. Before one is made, and before a policy
 // is saved, the page names the rules about roles that hold for these agents too, because they were written for people.
 
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Dialog, Field, Input, PlainText, Select, useStepUp } from "@kelso/ui";
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Dialog, Field, PlainText, Select, useStepUp } from "@kelso/ui";
 import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { useEffect, useState } from "react";
 
 import { allConnections } from "../lib/connection-names";
-import { agentKey, loginFile, slug } from "../lib/agent-login";
+import { agentKey, agentName, loginFile, slug } from "../lib/agent-login";
 import { Link } from "../lib/router";
 import { identityOf } from "../lib/install";
 import { scopeInfo, scopeTitle } from "../lib/scopes";
@@ -17,6 +17,7 @@ import { useAction, useLoad } from "../lib/use-async";
 import { AccessEnd } from "./access-end";
 import { defaultScopes, endsUnder, type Issued, IssuedLogin, ttls } from "./connect";
 import { AgentOffers } from "./agent-offers";
+import { AgentNameField } from "./agent-name";
 import { NewKey } from "./new-key";
 import { allUsers, isManager, TeamTabs } from "./users";
 
@@ -406,7 +407,7 @@ function Make({ shared, error, onMade }: { shared: Schemas["Connection"][] | und
   const [ttl, setTTL] = useState("168h");
   const [issued, setIssued] = useState<Issued | null>(null);
   const make = useAction(async () => {
-    const n = name.trim();
+    const n = agentName(name);
     // Read first: afterwards nothing may stand between the person and the only sight of the login.
     const identity = await identityOf(await api.getDiscovery());
     const key = await agentKey();
@@ -445,9 +446,7 @@ function Make({ shared, error, onMade }: { shared: Schemas["Connection"][] | und
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <Field label="Agent name" htmlFor="workspace-agent-name" hint="Letters, digits and . _ - only. It shows in the audit log.">
-            <Input id="workspace-agent-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="nightly" required />
-          </Field>
+          <AgentNameField id="workspace-agent-name" value={name} onChange={setName} hint="Shown in the audit log." placeholder="nightly" />
           <ErrorAlert error={error} />
           {shared ? <ChoiceFields id="new" shared={shared} c={choice} set={setChoice} /> : error ? null : <Loading what="connections" />}
           {complete(choice) ? <HeldRoleRules query={queryOf(choice)} /> : null}

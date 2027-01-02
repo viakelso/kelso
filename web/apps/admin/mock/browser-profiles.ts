@@ -45,6 +45,13 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
     return s;
   });
   route("GET", "/v1/admin/browser-hosts", {}, () => ({ items: w.hosts, complete: true }));
+  route("POST", "/v1/admin/browser-hosts/{host}/pause", { stepUp: true }, (c) => {
+    const h = w.hosts.find((h) => h.id === c.params.host);
+    if (!h) throw new MockError(404, "not_found", "worker");
+    h.status = "paused";
+    w.workers = w.workers.filter((x) => x.id !== h.id);
+    return { host: h, unreached: [] };
+  });
   route("POST", "/v1/admin/browser-hosts/{host}/resume", { stepUp: true }, (c) => {
     const h = w.hosts.find((h) => h.id === c.params.host);
     if (!h) throw new MockError(404, "not_found", "worker");

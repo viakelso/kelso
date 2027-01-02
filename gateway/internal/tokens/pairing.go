@@ -29,8 +29,11 @@ func startPairing(req core.DeviceAuthorizationRequest, c Client, jkt *string) ([
 	if c.ID != "kelso-cli" || !c.DeviceBound || c.App != "" || jkt == nil {
 		return nil, oauthErr("unauthorized_client", "agent pairing needs kelso's key-bound CLI")
 	}
-	if !validAgentName(r.Name) || strings.TrimSpace(r.Machine) == "" || len(r.Machine) > 100 {
-		return nil, oauthErr("invalid_request", "agent name or machine")
+	if !validAgentName(r.Name) {
+		return nil, oauthErr("invalid_request", agentNameRule)
+	}
+	if strings.TrimSpace(r.Machine) == "" || len(r.Machine) > 100 {
+		return nil, oauthErr("invalid_request", "agent machine")
 	}
 	if r.Connection != "" && ids.Check(ids.PrefixConnection, r.Connection) != nil {
 		return nil, oauthErr("invalid_request", "agent connection")
