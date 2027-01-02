@@ -50,7 +50,7 @@ func TestProductOnARealGateway(t *testing.T) {
 		return func() { t.Logf("%s: %s", what, time.Since(began).Round(time.Millisecond)) }
 	}
 	backup := newStackBackup(t, s, pool, db, dir, measure)
-	pt, err := s.ProductTarget(target, pool, backup.save, func() error {
+	pt, err := s.ProductTarget(t.Context(), target, pool, backup.save, func() error {
 		if err := backup.putBack(); err != nil {
 			return err
 		}
