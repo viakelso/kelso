@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 )
 
 // Keeper is the fake's keeper account.
@@ -241,6 +242,17 @@ func (n *Neko) Connected(name string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.sockets[name] != nil
+}
+
+// LeaveOut tells a viewer that a key of it wasn't pressed, as Neko with browser/image/neko-keys.patch does.
+func (n *Neko) LeaveOut(name string, keysym uint32) error {
+	n.mu.Lock()
+	ws := n.sockets[name]
+	n.mu.Unlock()
+	if ws == nil {
+		return net.ErrClosed
+	}
+	return wsjson.Write(context.Background(), ws, map[string]any{"event": "kelso/left_out", "payload": map[string]uint32{"keysym": keysym}})
 }
 
 // Host is the viewer that has control, "" for none.

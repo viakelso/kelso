@@ -364,10 +364,11 @@ func TestWrongFramesOnAStream(t *testing.T) {
 		f   *v1.CarryUp
 		why v1.Closed_Reason
 	}{
-		"a picture for an agent": {&v1.CarryUp{Frame: &v1.CarryUp_Picture{Picture: &v1.Picture{}}}, v1.Closed_REASON_FAULT},
-		"a second Attach":        {&v1.CarryUp{Frame: &v1.CarryUp_Attach{Attach: &v1.Attach{}}}, v1.Closed_REASON_FAULT},
-		"nothing":                {&v1.CarryUp{}, v1.Closed_REASON_FAULT},
-		"a piece too large":      {up(make([]byte, piece+1), false), v1.Closed_REASON_LIMIT},
+		"a picture for an agent":      {&v1.CarryUp{Frame: &v1.CarryUp_Picture{Picture: &v1.Picture{}}}, v1.Closed_REASON_FAULT},
+		"a left out key for an agent": {&v1.CarryUp{Frame: &v1.CarryUp_LeftOut{LeftOut: &v1.LeftOut{}}}, v1.Closed_REASON_FAULT},
+		"a second Attach":             {&v1.CarryUp{Frame: &v1.CarryUp_Attach{Attach: &v1.Attach{}}}, v1.Closed_REASON_FAULT},
+		"nothing":                     {&v1.CarryUp{}, v1.Closed_REASON_FAULT},
+		"a piece too large":           {up(make([]byte, piece+1), false), v1.Closed_REASON_LIMIT},
 	} {
 		st, host := r.stream()
 		go func() { _ = host.Send(c.f) }() // more than a window holds waits for the gateway to read

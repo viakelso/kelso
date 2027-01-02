@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -109,7 +110,7 @@ func (s *Service) viewer(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	defer timer.Stop()
-	info, _ := json.Marshal(map[string]any{"ends_at": a.endsAt, "control": a.control})
+	info, _ := json.Marshal(map[string]any{"ends_at": a.endsAt, "control": a.control, "any_character": st.anyCharacter})
 	if conn.Write(st.ctx, websocket.MessageText, info) != nil {
 		return
 	}
@@ -169,6 +170,20 @@ func toViewer(conn *websocket.Conn, st *Stream, awaiting *atomic.Uint64) v1.Clos
 		f, err := st.Receive()
 		if err != nil {
 			return v1.Closed_REASON_ENDED
+		}
+		if l := f.GetLeftOut(); l != nil {
+			n := l.Keysym
+			if n >= 0x01000000 { // how a keysym names a character beyond Latin-1
+				n -= 0x01000000
+			}
+			if n > utf8.MaxRune || !utf8.ValidRune(rune(n)) {
+				return v1.Closed_REASON_FAULT
+			}
+			said, _ := json.Marshal(map[string]string{"left_out": string(rune(n))})
+			if conn.Write(st.ctx, websocket.MessageText, said) != nil {
+				return v1.Closed_REASON_ENDED
+			}
+			continue
 		}
 		p := f.GetPicture()
 		if p == nil || p.Counter == 0 || p.Width == 0 || p.Height == 0 || p.Width > 4096 || p.Height > 4096 || uint64(p.Width)*uint64(p.Height) > 4096*2160 {

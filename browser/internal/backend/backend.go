@@ -33,6 +33,9 @@ type Backend interface {
 	// Sandbox reports whether browsers run with Chromium's own sandbox. Without it, a page that breaks into Chromium has
 	// only the walls around the whole browser before it.
 	Sandbox() bool
+	// AnyCharacter reports whether the browsers' screens take a key for any character, as often as it comes, and not only
+	// for those of a US keyboard.
+	AnyCharacter() bool
 }
 
 // Spec is one session.

@@ -20,7 +20,9 @@ Rebuilding with unchanged dates installs the same Chromium and security packages
 
 The refresh script needs Bash and curl. It checks both archive locations before replacing either default. The archive can
 refuse a date whose import isn't complete yet; nothing changes then, and an earlier time works.
-Base-image and Neko source pins are reviewed separately. Images remain local; these commands publish nothing.
+Base-image and Neko source pins are reviewed separately. `neko-keys.patch` changes how Neko's server types characters that
+a US keyboard has no key for; its head says why. A new Neko commit that it doesn't fit fails the build. Images remain
+local; these commands publish nothing.
 Independent browser revision delivery is separate work. There is no automatic browser update here.
 
 ## Inventory

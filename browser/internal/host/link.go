@@ -127,7 +127,8 @@ func (h *Host) attach(end context.CancelFunc) *conn {
 	}
 	h.drop(h.conn)
 	h.conn = &conn{out: make(chan *v1.HostFrame, backlog), end: end}
-	hello := &v1.Hello{Version: h.cfg.Version, FreeSlots: uint32(max(h.cfg.Slots-h.running(), 0)), Limits: h.cfg.Limits} //nolint:gosec // a small number
+	hello := &v1.Hello{Version: h.cfg.Version, FreeSlots: uint32(max(h.cfg.Slots-h.running(), 0)), Limits: h.cfg.Limits, //nolint:gosec // a small number
+		AnyCharacter: h.cfg.Backend.AnyCharacter()}
 	for id, p := range h.profiles {
 		st := &v1.ProfileState{ProfileId: id, Number: p.want.GetNumber(), Presence: presence(p)}
 		// Also one that starts, or that isn't gone yet: without it the gateway would take the session for ended while its

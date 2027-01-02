@@ -710,9 +710,44 @@ held since before the picture had the focus counts too for a key or a click, whi
 modifier's key-up. It doesn't for a wheel: a wheel gives no focus, and a trackpad's pinch is a wheel with Ctrl that no key
 made. The Ctrl and Alt that a system reports for AltGr aren't taken for held ones. A Mac reports no key-up for a letter pressed with Cmd, so letting Cmd
 go lets those letters go. A key with Ctrl, Alt or Meta is a shortcut, except that AltGr, and Option on a Mac, write characters. Each
-key-up releases what its key-down pressed. Neko maps a character without a US key to a spare key and never frees that one,
-so after about 20 different ones the rest is lost without an error. The picture sends them with a warning that names them;
-paste and Keyboard refuse them. Pictures and keys are neither stored nor logged by the gateway or worker. The audit says
+key-up releases what its key-down pressed.
+
+Any other character, from paste, Keyboard or a key on the picture, goes as a key too, so it keeps its place among the keys
+around it. Its keysym names the character, and the screen's keyboard gives it one of its about 16 spare keys. kelso's
+change to Neko (`browser/image/neko-keys.patch`) takes back the key whose use is the longest ago, but only once the window
+with the focus has answered that it has read every key before, and presses it only once that window has seen the change.
+If the window doesn't answer within two seconds, as when Chromium's own process hangs, the character isn't pressed: another
+one could come out. Neko tells the worker, the worker the gateway (`LeftOut`), and the page names it. The window manager is
+told not to set up its shortcuts again for each change; otherwise clicks would wait for it.
+
+Pages can see the keyboard, so a spare key must not tell one site what was typed on another. Three things see to that:
+
+- `navigator.keyboard.getLayoutMap()` gives every secure page, also one in a hidden tab, what the writing keys write. Two
+  spare keys are among them (IntlRo and IntlYen), and they are never used.
+- Chromium names a pressed key (`KeyboardEvent.key`) from a copy of the keyboard that it takes when the X server changes to
+  another keyboard, and not when a key gets another character. That happened with the first key that Neko pressed, and the
+  copy kept that letter. Neko now presses Shift once when it starts, so the copy is taken while the spare keys are empty. A
+  page gets the text, and a `keydown` whose `key` is the character U+0000 for each of these letters.
+- Which key was pressed (`KeyboardEvent.code`) could tell that a letter still had its key from before. So all spare keys are
+  emptied after a click, after a key that writes nothing such as Enter or Ctrl, and after a second without such a letter; the
+  next letters get them in the same order as ever. One case is left: a page that changes to another site, or takes the
+  focus from another site's frame or window, without a click or such a key and within a second of the last letter. It could
+  learn which of the letters typed on it had been typed since the last click, such key or pause, and roughly how many
+  different ones that were. A page that can take the focus gets the next letters themselves anyway.
+
+The worker says in its `Hello` that its image takes any character. To one that doesn't say so the page sends only ASCII,
+names the rest and says that the worker needs an update. Chromium's input method takes characters for the start of a
+composition by their last 16 bits (07AE, FE50 to FE8C and FF20, in every plane; about 60 are in use); these, control
+characters and broken halves of a pair are named and not sent. Text that is composed (input methods, dead keys, phone
+keyboards) goes from Keyboard when the composition is finished. A key on the picture that writes two characters, as the
+Arabic lam-alef does, counts as text.
+
+Two other ways were tried against real pages and not taken. **Pasting** leaves the text, a password too, in the browser's
+clipboard, in place of what was there; pages can refuse it, and a program of its own would have to tell when the browser has
+read it. **DevTools' `Input.insertText`** leaves no trace, but it overtakes keys that were sent before
+it, and text meant for the address bar lands in the page below it.
+
+Pictures and keys are neither stored nor logged by the gateway or worker. The audit says
 that a person signed in to the profile, without naming sites or recording input.
 
 Ending asks the browser to write its profile before it is stopped. The page says the sign-ins are saved only after the

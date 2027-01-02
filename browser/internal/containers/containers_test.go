@@ -68,6 +68,17 @@ func TestSandboxIsSaid(t *testing.T) {
 	}
 }
 
+// An image without the changed keyboard loses letters silently, so only its own word counts.
+func TestAnyCharacterIsTheImagesWord(t *testing.T) {
+	for says, want := range map[string]bool{"yes": true, "": false, "<no value>": false} {
+		fakeDocker(t, `case "$1" in version) echo 29.0.0;; run) echo yes;; image) echo "`+says+`";; esac`)
+		b, err := Open(t.Context(), Config{Name: "h", Image: "i", Dir: t.TempDir(), Memory: 1, View: netip.MustParseAddrPort("192.0.2.1:8443")})
+		if err != nil || b.AnyCharacter() != want {
+			t.Errorf("%q: %v, want %v", says, err, want)
+		}
+	}
+}
+
 // The sandbox is given up only if Chromium starts without it and then again not with it: the first start may be the slow one
 // after a boot. What Chromium said about it is in the log.
 func TestSandboxGetsASecondTry(t *testing.T) {
