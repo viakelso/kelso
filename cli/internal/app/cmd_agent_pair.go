@@ -171,7 +171,7 @@ func (inv *invocation) offerAgentMCPClients(ctx context.Context, dir string) {
 	if err != nil {
 		executable = "kelso"
 	}
-	commands := [][]string{{"claude", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--transport", "stdio", "--", executable, "mcp"}, {"codex", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--", executable, "mcp"}}
+	commands := [][]string{{"claude", "mcp", "add", "--scope", "user", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--transport", "stdio", "--", executable, "mcp"}, {"codex", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--", executable, "mcp"}}
 	installed := [][]string{}
 	for _, command := range commands {
 		inv.note("%s", shellJoin(command))
@@ -179,6 +179,7 @@ func (inv *invocation) offerAgentMCPClients(ctx context.Context, dir string) {
 			installed = append(installed, append([]string{path}, command[1:]...))
 		}
 	}
+	inv.note("They give you kelso in every folder. For one project only, run the Claude Code command in its folder with --scope local instead; for codex, put the entry into that project's .codex/config.toml.")
 	if !inv.interactive() || inv.flag("no_prompts") || len(installed) == 0 {
 		return
 	}
@@ -186,14 +187,43 @@ func (inv *invocation) offerAgentMCPClients(ctx context.Context, dir string) {
 	for _, command := range installed {
 		names = append(names, filepath.Base(command[0]))
 	}
-	inv.note("Run the shown commands for %s? This may replace an existing entry named kelso in these clients. (yes or no) [no]", strings.Join(names, ", "))
+	inv.note("Run the shown commands for %s? This may replace an existing entry named kelso in these clients, in Claude Code also the one for this folder alone. (yes or no) [no]", strings.Join(names, ", "))
 	answer, err := readLineContext(ctx, inv.env.Stdin)
 	if err != nil || !strings.EqualFold(strings.TrimSpace(answer), "yes") {
 		return
 	}
 	for _, command := range installed {
-		if err := machine.Run(ctx, command); err != nil {
-			inv.note("Client setup did not finish for %s; use its printed command, with another entry name if needed.", filepath.Base(command[0]))
+		client := filepath.Base(command[0])
+		if err := registerMCPClient(ctx, machine, command); err != nil {
+			inv.note("Client setup did not finish for %s; use its printed command, with another entry name if needed.", client)
+			continue
+		}
+		inv.note("Added kelso to %s.", client)
+		if strings.HasPrefix(client, "claude") {
+			inv.note("If you once added kelso in another folder, Claude Code still uses that entry there. To remove it, run in that folder: claude mcp remove --scope local kelso")
 		}
 	}
+}
+
+// registerMCPClient runs a client's add command so that exactly this entry counts afterwards. codex replaces an entry of
+// the same name. Claude Code refuses one that the scope has already, and an entry for the folder alone hides the
+// person's own, so both make room.
+func registerMCPClient(ctx context.Context, machine mcpClientCommands, add []string) error {
+	err := machine.Run(ctx, add)
+	if !strings.HasPrefix(filepath.Base(add[0]), "claude") {
+		return err
+	}
+	remove := func(scope string) error {
+		return machine.Run(ctx, []string{add[0], "mcp", "remove", "--scope", scope, "kelso"})
+	}
+	if err != nil {
+		if remove("user") != nil {
+			return err
+		}
+		if err = machine.Run(ctx, add); err != nil {
+			return err
+		}
+	}
+	_ = remove("local") // fails where there is none
+	return nil
 }

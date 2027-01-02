@@ -124,6 +124,22 @@ func init() {
 	})
 }
 
+// loginBeside is the login line for a second gateway, in a profile of its own, with what the person gave about that
+// gateway: without its identity a local CA's certificate isn't trusted.
+func (inv *invocation) loginBeside(gw string) string {
+	words := []string{"--gateway", gw}
+	if id := inv.str("gateway_identity"); id != "" {
+		words = append(words, "--gateway-identity", id)
+	}
+	if inv.flag("tls_binding_only") {
+		words = append(words, "--tls-binding-only")
+	}
+	if scope := inv.str("scope"); scope != "" {
+		words = append(words, "--scope", scope)
+	}
+	return "kelso login --profile <new> " + output.Clean(shellJoin(words))
+}
+
 func runLogin(ctx context.Context, inv *invocation) error {
 	lt, err := inv.loginTarget(ctx)
 	if err != nil {
@@ -137,7 +153,7 @@ func runLogin(ctx context.Context, inv *invocation) error {
 	gw := inv.str("gateway")
 	if gw != "" && lt.gateway != "" && canonicalGateway(trimBase(gw)) != canonicalGateway(lt.gateway) {
 		return clierr.New("signed_in_elsewhere", clierr.ExitDenied, "profile "+lt.name+" signs in to "+lt.gateway+"; a login never moves a profile to another gateway",
-			"for another gateway, create a profile: `kelso login --profile <new> --gateway "+output.Clean(gw)+"`")
+			"for another gateway, create a profile: `"+inv.loginBeside(gw)+"`")
 	}
 	if gw == "" {
 		gw = cfg.Gateway
@@ -162,7 +178,7 @@ func runLogin(ctx context.Context, inv *invocation) error {
 	if cfg.Gateway != "" && canonicalGateway(cfg.Gateway) != gw {
 		if signedIn {
 			return clierr.New("signed_in_elsewhere", clierr.ExitDenied, "signed in to another gateway ("+cfg.Gateway+")",
-				"run `kelso logout` first")
+				"to keep that sign-in, add a profile: `"+inv.loginBeside(gw)+"`; or end it first with `kelso logout`")
 		}
 		// Broker pins name broker keys, not gateways, so they stay (each one's join_gid is checked at its next use).
 		cfg = &config.Config{Gateway: gw, Pins: cfg.Pins}
