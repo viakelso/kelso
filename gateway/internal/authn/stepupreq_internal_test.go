@@ -410,7 +410,7 @@ func TestStepUpShowsEveryProperty(t *testing.T) {
 			if slices.Contains(r.Opaque, name) {
 				// Delta review, decision 2: a protocol value (a digest, a challenge, a sealed blob) is named, bound by
 				// the hash, not spelled out in the lines (the request carries it).
-				if strings.Contains(all, probe) || !slices.Contains(lines, name+": "+opaqueShown) {
+				if strings.Contains(all, probe) || !slices.Contains(lines, opaqueLine(name)) {
 					t.Fatalf("%s: opaque %s: %q", key, name, all)
 				}
 			} else if slices.ContainsFunc(wo[key], func(p []string) bool { return slices.Equal(p, []string{name}) }) {
@@ -511,6 +511,16 @@ func TestStepUpOpaqueValues(t *testing.T) {
 func TestStepUpOpaqueValueWording(t *testing.T) {
 	if strings.Contains(opaqueShown, "not shown") || !strings.Contains(opaqueShown, "not a secret") {
 		t.Fatalf("opaque: %q", opaqueShown)
+	}
+	for _, name := range []string{"sealed", "number", "plan"} {
+		line := opaqueLine(name)
+		if !strings.HasPrefix(line, name+": ") || !strings.HasSuffix(line, "bound as the request sends it") || strings.Contains(line, "not shown") {
+			t.Errorf("%s: %q", name, line)
+		}
+	}
+	// Who stores a first token reads what it is, not that it is a protocol value.
+	if strings.Contains(opaqueLine("sealed")+opaqueLine("number"), "protocol value") {
+		t.Errorf("%q, %q", opaqueLine("sealed"), opaqueLine("number"))
 	}
 	if !strings.Contains(secretShown, "not shown") {
 		t.Fatalf("write-only: %q", secretShown)

@@ -24,6 +24,7 @@ import { putSealed, sealTarget } from "../lib/sealing";
 import { useSession } from "../lib/session";
 import { BackLink, Command, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
+import { bringIntoView } from "../lib/view";
 import { isWizard, type Kinds, kindsOf, mustChoose } from "../lib/oauth-wizard";
 import { BrowserProfileDetail } from "./browser-profiles";
 import { OAuthAppWizard, ServiceLink, SignInAsks } from "./oauth-wizard";
@@ -472,7 +473,7 @@ export function NewConnection() {
           </CardFooter>
         </form>
       </Card>
-      {confirming ? <ConfirmHost st={confirming.st} broker={confirming.prep.broker} busy={confirm.busy} error={confirm.error} onConfirm={() => void confirm.run()} onCancel={invalidate} /> : null}
+      {confirming ? <ConfirmHost second={firstAccess.saved} st={confirming.st} broker={confirming.prep.broker} busy={confirm.busy} error={confirm.error} onConfirm={() => void confirm.run()} onCancel={invalidate} /> : null}
     </Page>
     </div>
     </PageLang>
@@ -519,13 +520,17 @@ function SendsTo({ urls, provider, ready, t }: { urls: string[]; provider: boole
 
 /** ConfirmHost shows what the owner confirms, from the statement's own bytes (not from what the gateway says beside
  * it), and asks for the passkey. */
-function ConfirmHost({ st, broker, busy, error, onConfirm, onCancel }: { st: connstatement.ConnectionStatement; broker: string; busy: boolean; error: unknown; onConfirm: () => void; onCancel: () => void }) {
+function ConfirmHost({ second, st, broker, busy, error, onConfirm, onCancel }: { second: boolean; st: connstatement.ConnectionStatement; broker: string; busy: boolean; error: unknown; onConfirm: () => void; onCancel: () => void }) {
   const tc = useText().t.create;
+  // It appears below the form, often below the window's edge, where the button that led here was.
+  const card = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => bringIntoView(card.current, heading.current), []);
   return (
-    <Card data-testid="confirm-host">
+    <Card ref={card} data-testid="confirm-host" className="scroll-mt-20">
       <CardHeader>
-        <CardTitle>{tc.confirmTitle}</CardTitle>
-        <CardDescription>{tc.confirmBody}</CardDescription>
+        <CardTitle ref={heading} tabIndex={-1} className="outline-none">{tc.confirmTitle}</CardTitle>
+        <CardDescription>{second ? "1 of 2 saved: what your agent may do. This is 2 of 2, the connection. " : null}{tc.confirmBody}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 text-sm">
         <StatementDetails st={st} broker={broker} />
@@ -622,6 +627,12 @@ export function ConnectionDetail({ id }: { id: string }) {
   const { loc } = useRouter();
   const conn = useLoad(() => api.getConnection(id), [api, id]);
   const c = conn.data?.data;
+  const ready = !!c && connState(c) === "ready" && c.health === "ok";
+  // Whether the account was connected on this page just now: what comes next then appears at its top, far above.
+  const [arrived, setArrived] = useState(false);
+  // A page opened without a credential leads with the place for it, and keeps it there.
+  const [leads, setLeads] = useState<boolean>();
+  if (c && leads === undefined) setLeads(connState(c) === "needs_credential");
   const signIn = useOAuthSignIn(id, c?.label ?? id, c ? accessOf(c) : undefined, c?.health_checked_at ?? null, conn.reload, loc.query, kindsOf(c ?? {}));
   const { lang, t } = useText();
   const d = t.details;
@@ -649,6 +660,7 @@ export function ConnectionDetail({ id }: { id: string }) {
       </PageLang>
     );
   }
+  const credential = c.status === "active" && !c.deleted_at_broker && !hostKeepsCredential(c) ? <Credential c={c} onDone={() => { if (!ready) setArrived(true); conn.reload(); }} signIn={signIn} reconnect={connState(c) === "reconnect"} /> : null;
   return (
     <PageLang value={lang}>
     <div lang={lang} className="contents" data-testid="connection-page">
@@ -660,13 +672,14 @@ export function ConnectionDetail({ id }: { id: string }) {
       } actions={<BackLink to="/connections">{t.allConnections}</BackLink>}>
       {signIn.outcome && (signIn.outcome.result !== "connected" || signIn.verified || confirmed(signIn.pending, c)) ? <OAuthOutcomeBanner c={c} o={signIn.outcome} signIn={signIn} /> : null}
       <ErrorAlert error={conn.error} />
-      {connState(c) === "ready" && c.health === "ok" ? <FirstAgent connection={c} requested={loc.query.get("for_agent") === "1"} /> : loc.query.get("for_agent") === "1" ? <Alert>Connect the account below. Pairing your agent comes next; this connection stays here if you need to return later.</Alert> : null}
+      {ready ? <FirstAgent connection={c} requested={loc.query.get("for_agent") === "1"} arrived={arrived} /> : loc.query.get("for_agent") === "1" ? <Alert>Connect the account below. Pairing your agent comes next; this connection stays here if you need to return later.</Alert> : null}
       {c.no_access ? <Alert data-testid="no-access">{connText[lang].noAccessHint}</Alert> : null}
       <AppAccess c={c} query={loc.query} lang={lang} />
       <AdminTokenWarning c={c} lang={lang} />
       {c.scope === "personal" ? <KeptNotice c={c} lang={lang} onFollowed={conn.reload} /> : null}
       <PersonSharedWarning c={c} lang={lang} onChanged={() => conn.reload({ background: true })} />
       <AtAGlance c={c} credentialHere={c.status === "active" && !hostKeepsCredential(c)} />
+      {leads ? credential : null}
       <Card>
         <CardContent className="pt-4 sm:pt-6">
           <dl className="grid min-w-0 gap-x-4 gap-y-0.5 text-sm max-sm:[&>dd]:mb-2 sm:grid-cols-[auto_1fr] sm:gap-y-1" data-testid="connection-details">
@@ -754,7 +767,7 @@ export function ConnectionDetail({ id }: { id: string }) {
       {c.status === "pending" ? <Adopt c={c} onDone={conn.reload} /> : null}
       {c.stored_ceiling && (c.status === "active" || c.status === "disabled") ? <AgentsMayDo c={c} /> : null}
       {c.status === "active" && !c.deleted_at_broker && hostKeepsCredential(c) ? <Locked c={c} /> : null}
-      {c.status === "active" && !c.deleted_at_broker && !hostKeepsCredential(c) ? <Credential c={c} onDone={conn.reload} signIn={signIn} reconnect={connState(c) === "reconnect"} /> : null}
+      {leads ? null : credential}
       {c.status === "active" && !c.deleted_at_broker && !hostKeepsCredential(c) ? <MCPSignIn c={c} signIn={signIn} onDone={conn.reload} /> : null}
       {c.status === "active" && c.stored_ceiling && c.stored_ceiling.mcp !== "deny" ? <VendorTools c={c} lang={lang} /> : null}
       {c.status !== "removed" ? <ConnectionWatches c={c} /> : null}

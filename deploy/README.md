@@ -18,10 +18,12 @@ The [operations design](../docs/design/16-operations.md#install) describes the d
   container runs as a non-root user on a read-only root file system, with no capabilities and no privilege escalation.
   The files in `secrets/` are 0644 because the containers read their bind-mounted secrets as their own users; the 0700
   directory keeps other users out. The broker's container is on the `edge` network alone and can't reach Postgres,
-  which is on the internal `db` network; it reaches the gateway by its origin, as any broker does. With a loopback
-  origin or `--listen` address (`https://localhost:8443` is the default) nothing but the gateway's own network
-  namespace reaches it, so there the broker shares that namespace, and with it the `db` network; it holds no database
-  password. `KELSO_BROKER_NETWORK` in `.env` says which one it is.
+  which is on the internal `db` network; it reaches the gateway by its origin, as any broker does. Where the origin
+  leads to this host's loopback (`https://localhost:8443` is the default), the broker goes to the gateway's container
+  instead, which `KELSO_BROKER_GATEWAY_HOST` in `compose.yaml` names; what it checks about the gateway is the same. After
+  a restart of the gateway, of its container or of the computer the broker connects again by itself. An installation from
+  before shared the gateway's network there and lost it at each restart: run the installer again, once. A broker pool that
+  you put beside such an installation has to be made anew then; the installer names it and prints the command.
   Settings of your own (limits, timeouts, retention: the
   [gateway's variables](../gateway/cmd/kelso-gateway/README.md#environment) and the broker's `KELSO_BROKER_*`) go into
   `gateway.env` and `broker.env` there, a `NAME=value` a line. The installer makes both files once and never rewrites
@@ -150,10 +152,14 @@ brokers keep their limits and confirmation mode. The installer's end says what i
 operator can change new-connection limits with `kelso-broker settings apply`, a connection's limit with
 `kelso-broker ceiling apply`, and the broker's confirmation mode with `kelso-broker manage set`.
 
-Use `--interactive` for the configuration questions on a new install. **Who will open kelso?** Only this computer
-(the default), or others too, then the full DNS address they open it at. Passkeys belong to that address, which is
-kept for good. `--origin` supplies it directly. Others need an address of kelso's own, chosen at installation;
-today moving an existing installation needs a fresh installation. Invites remain available at localhost.
+Use `--interactive` for the configuration questions on a new install. **Who will open kelso?** Only this computer (the
+default), or others too, then the full DNS address they open it at. Passkeys belong to that address, which is kept for
+good. `--origin` supplies it directly. Others need an address of kelso's own, chosen at installation; today moving an
+existing installation needs a fresh installation. If another program uses the port, the installer stops before it writes
+anything and names an address with a free one. For an installation that was never finished the installer prints the
+commands that remove it, so that you can take another address. It first asks the installation's database: if somebody
+enrolled or a broker joined, on whatever computer, it prints none, and if the database doesn't answer, it says to look
+first. Files in the folder that aren't the installer's stay. Invites remain available at localhost.
 
 Interactive setup, an address for other computers, and sign-in without passkey confirmations keep the host's
 question: **May connections added in the browser also change things?** Yes raises the broker's creation limit for
@@ -166,14 +172,16 @@ The local CA has one separate consent: the installer shows the exact trust comma
 them. `--no-prompts` asks nothing and changes no trust; no terminal does the same. `--trust-ca` supplies consent in
 advance. `--no-prompts` cannot be combined with `--interactive` or `--trust-ca`.
 
-Every run, an upgrade too, ends with the address to open and the CLI's sign-in line, a new installation also with the
-next step: **Connect an account for my agent**, on Home. If an earlier run left a connection on this host without an
-account, the installer names it and says how to go on.
+Every run, an upgrade too, prints the CLI's sign-in line and what else is for later, and ends with the address to open,
+a new installation also with the next step: **Connect an account for my agent**, on Home. If an earlier run left a
+connection on this host without an account, the installer names it and says how to go on.
 
 With Docker Compose the programs are only in the containers. The installer writes two scripts for them into the install
 folder, `~/kelso/kelso-gateway` and `~/kelso/kelso-broker`. Run these where a page or a message names `kelso-gateway` or
-`kelso-broker`; they also read standard input from a pipe. A file named on the command line is looked for in the
-container, so give its content on standard input where the command takes it there.
+`kelso-broker`; they also read standard input from a pipe. At a localhost address the pages' commands start with the
+path of the CLI in that folder. The folder has a `.gitignore` that covers all of it, so a repository around it, such as
+a home folder under git, doesn't take its keys. A file named on the command line is looked for in the container, so give
+its content on standard input where the command takes it there.
 
 Prompts read the terminal, so `curl … | sh` works; `--answers-from-stdin` reads them from standard input instead,
 which can't be combined with `curl … | sh` (there standard input is the script). The script is one function called
@@ -263,7 +271,8 @@ installation and asks once; `--no-prompts` or no terminal prints the commands wi
 same user who added NSS trust. Keep the folder until removal succeeds: `$DIR/ca/trusted/` holds public certificates
 and receipts for attempted additions, including partially failed imports or store refreshes. Retry the command after
 fixing a failure. Certificates that were already trusted before assistance are left alone; manually imported copies
-need manual removal from their store or browser. Installed NSS tools are kept. Never remove the whole NSS database.
+need manual removal from their store or browser. Two installations on one computer have a CA each; the removal finds its
+own by the fingerprint and leaves the other. Installed NSS tools are kept. Never remove the whole NSS database.
 
 **Renewal.** Running the installer again keeps the certificate until it has less than 30 days left, then signs a new
 one with the same CA and restarts the gateway: nothing has to be trusted again, and brokers need nothing (the
@@ -332,7 +341,7 @@ What stays, for you to remove where you want it gone:
 - **Images.** `docker image ls` lists `kelso-gateway`, `kelso-broker` and `postgres`; `docker image rm` removes one.
   Another installation may use the same ones.
 - **Sign-ins of CLIs and agents**, on each computer that has one: `~/.config/kelso` and the folder given to
-  `kelso agent pair --out`, and the client's entry (`claude mcp remove kelso`, `codex mcp remove kelso`).
+  `kelso agent pair --out`, and the client's entry (`claude mcp remove --scope user kelso`, `codex mcp remove kelso`).
 - **The passkey** for this address in your browser or password manager, and a CA certificate you imported by hand.
 - **The repository** you built from, with `dist/`.
 - **Browser workers.** `kelso browser remove`, on the computer that runs one, before you remove kelso.

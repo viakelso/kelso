@@ -65,7 +65,7 @@ services:
     environment:
       KELSO_STATE_DIR: /home/nonroot/gateway
       KELSO_ORIGIN: ${KELSO_ORIGIN:?install.sh sets the gateway origin in .env}
-      # The gateway listens on its origin's port, so a localhost origin also works for a broker in its network namespace.
+      # The gateway listens on its origin's port, where the broker dials it too.
       KELSO_LISTEN: ":${KELSO_PORT:-8443}"
       KELSO_TLS_CERT: /run/secrets/tls_cert
       KELSO_TLS_KEY: /run/secrets/tls_key
@@ -76,6 +76,8 @@ services:
       KELSO_DATABASE_ALLOW_UNVERIFIED_TLS: "true"
       # The pages name the scripts in the install folder: the programs are only in the containers.
       KELSO_COMPOSE: "true"
+      # Where this computer has the CLI, for the pages' commands (empty: they name it kelso).
+      KELSO_CLI: ${KELSO_CLI:-}
       # The identity provider's private roots, when install.sh --upstream-ca-file gave them (empty: none).
       KELSO_UPSTREAM_CA_FILE: ${KELSO_UPSTREAM_CA_FILE:-}
       # The release's CLI builds, which "Connect a CLI or agent" offers; install.sh checks and writes them.
@@ -102,13 +104,15 @@ services:
     # self-signed gateway certificate it was joined with --binding-only: the identity-signed TLS binding
     # authenticates the gateway; with --ca-file, the installer joined it with /run/secrets/kelso_ca.
     #
-    # install.sh puts it on the edge network, where it can't reach Postgres. A gateway on this host's loopback alone (a
-    # localhost origin, the default) is reachable from nowhere else, so there the broker shares the gateway's network
-    # namespace, and with it the db network: it could open a connection to Postgres, but has no database password.
-    network_mode: "${KELSO_BROKER_NETWORK:?install.sh sets the broker's network in .env}"
+    # It is on the edge network alone, where it can't reach Postgres. Don't let it share the gateway's network namespace
+    # (network_mode: service:gateway): a container keeps the namespace it started with, so it would lose the gateway at
+    # every restart of it.
+    networks: [edge]
     env_file: ./broker.env # the operator's own settings, as for the gateway
     environment:
       KELSO_BROKER_HOME: /home/nonroot/broker
+      # A gateway on this host's loopback alone (a localhost origin, the default) is the gateway's container from here.
+      KELSO_BROKER_GATEWAY_HOST: gateway
     secrets: [kelso_ca]
     volumes:
       - broker:/home/nonroot

@@ -5,7 +5,7 @@ import { createContext, type ReactNode, useContext, useId, useState } from "reac
 
 import { changeSetsText } from "./changesets-i18n";
 import { describe } from "./errors";
-import { hostCommand } from "./install";
+import { hostCommand, withCLI } from "./install";
 import type { Lang } from "./permissions";
 import { Link } from "./router";
 import { useInstall } from "./session";
@@ -131,7 +131,7 @@ const commandText = {
  */
 export function Command({ command: given, label, lang }: { command: string | undefined; label: string; lang?: Lang }) {
   const install = useInstall();
-  const command = given && hostCommand(given, install);
+  const command = given && withCLI(hostCommand(given, install), install);
   const compose = given && !install ? hostCommand(given, { compose: true, private_ca: false }) : given;
   const [copied, setCopied] = useState(false);
   const ctx = useContext(PageLang);
@@ -168,7 +168,7 @@ export function Command({ command: given, label, lang }: { command: string | und
           {copied ? t.copied : t.copy}
         </Button>
       </div>
-      {command !== given ? <p className="text-xs text-muted-foreground">{command.startsWith("./kelso-broker") ? t.folderBroker : t.folder}</p> : null}
+      {command.startsWith("./") ? <p className="text-xs text-muted-foreground">{command.startsWith("./kelso-broker") ? t.folderBroker : t.folder}</p> : null}
       {compose && compose !== given ? <Command command={compose} label="With Docker Compose, run in the install folder:" lang={lang} /> : null}
     </div>
   );

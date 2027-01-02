@@ -40,8 +40,8 @@ func docker(t *testing.T, args ...string) string {
 // The kelso images are built from deploy/Dockerfile with static binaries of this tree and pushed to a registry on
 // loopback, so the release names them by digest as a real one does. Postgres creates the roles from the initdb
 // script, the installer runs the migrations as kelso_owner, the gateway serves the self-signed certificate, the
-// owner enrols, the broker joins with --binding-only in the gateway's network namespace and connects; every
-// container runs hardened; a second run upgrades in place.
+// owner enrols, the broker joins with --binding-only and connects; every container runs hardened; the broker comes back
+// by itself after everything that stops or replaces the gateway's container; a second run keeps the installation.
 func TestInstallComposeWithDocker(t *testing.T) {
 	installComposeWithDocker(t, false)
 }
@@ -52,8 +52,8 @@ func TestInstallComposeWithDocker(t *testing.T) {
 // reaches it with no traffic from a container to the host, and the test's browsers reach it on a loopback port. The
 // owner links their identity with the enrol code and the installer then approves the broker it started; no
 // passkey anywhere. The re-run with the same options confirms the provider's hosts again. Its origin is a name,
-// not localhost, so the broker runs on the edge network, without a way to Postgres, and reaches the gateway by that name
-// as it would through DNS: a container on the edge network carries it and forwards to the gateway.
+// not localhost, so the broker reaches the gateway by that name as it would through DNS: a container on the edge network
+// carries it and forwards to the gateway.
 func TestInstallComposeUpstreamWithDocker(t *testing.T) {
 	installComposeWithDocker(t, true)
 }
@@ -191,6 +191,7 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 			"--confirm", "upstream", "--floor-passkey", "off", "--upstream-amr-any", "mfa")
 		rerunStdin = "yes\n" // the provider's hosts, confirmed again
 	}
+	w.releasePort() // the installer refuses a port that somebody listens on
 	inst := w.start("install.sh (compose)", env, answers, "sh", args...)
 	if upstream {
 		w.waitOutput(inst, regexp.MustCompile(`(Are these your provider's hosts\?)`), 5*time.Minute)
@@ -268,14 +269,10 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 		}
 	}
 
-	// The broker's networks: the gateway's own on a loopback origin, else the edge network alone.
+	// The broker is on the edge network alone, whatever the origin: no way to Postgres.
 	broker := docker(t, "inspect", "--format", "{{.HostConfig.NetworkMode}} {{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}",
 		dc("ps", "-q", "broker"))
-	want := "container:" + docker(t, "inspect", "--format", "{{.Id}}", dc("ps", "-q", "gateway"))
-	if upstream {
-		want = name + "_edge " + name + "_edge"
-	}
-	if strings.TrimSpace(broker) != want {
+	if want := name + "_edge " + name + "_edge"; strings.TrimSpace(broker) != want {
 		t.Errorf("the broker's networks are %q, want %q", broker, want)
 	}
 
@@ -286,9 +283,13 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 		}
 	}
 
-	// A second run upgrades in place: no new join, the broker comes back on its enrolment.
+	if !upstream {
+		w.brokerSurvivesRestarts(b, h.id, dir, string(pg[1]), dc)
+	}
+
+	// A second run goes on in place: no new join, the broker comes back on its enrolment.
 	out, err = runInstaller(t, env, rerunStdin, args[1:]...)
-	if err != nil || !strings.Contains(out, "Upgraded to kelso v0.0.0-e2e\nGateway identity: "+w.gid) {
+	if err != nil || !strings.Contains(out, "Already on kelso v0.0.0-e2e\nGateway identity: "+w.gid) {
 		t.Fatalf("re-run: %v\n%s", err, out)
 	}
 	// The scripts in the install folder are the commands that the pages name, for the programs in the containers.
@@ -300,6 +301,71 @@ func installComposeWithDocker(t *testing.T, upstream bool) {
 		}
 	}
 	waitFor(t, "the broker to reconnect", 2*time.Minute, func() bool { return w.brokerConnected(b, h.id) })
+}
+
+// brokerSurvivesRestarts: after whatever stops, ends or replaces the gateway's container, the broker is connected again
+// and nobody has to do anything. Its own container is left alone in the first three cases.
+func (w *world) brokerSurvivesRestarts(b *browser, broker, dir, image string, dc func(args ...string) string) {
+	t := w.t
+	t.Helper()
+	started := func(svc string) string {
+		return docker(t, "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", dc("ps", "-a", "-q", svc))
+	}
+	connects := func(t *testing.T, before string) {
+		t.Helper()
+		waitFor(t, "another start of the gateway", time.Minute, func() bool { return started("gateway") != before })
+		waitFor(t, "the gateway to answer", time.Minute, func() bool {
+			res, err := b.hc.Get(w.origin + "/healthz")
+			if err == nil {
+				_ = res.Body.Close()
+			}
+			return err == nil // any answer: the browser's session cookie alone gets a 401 there
+		})
+		waitFor(t, "the broker to connect again", 2*time.Minute, func() bool { return w.brokerConnected(b, broker) })
+	}
+	for _, tc := range []struct {
+		name string
+		do   func(t *testing.T)
+		same bool // the broker's container wasn't touched
+	}{
+		{"the gateway is restarted", func(*testing.T) { dc("restart", "gateway") }, true},
+		{"the gateway crashes", func(*testing.T) {
+			// SIGQUIT ends a Go program with an error; the restart policy starts it again.
+			docker(t, "run", "--rm", "--pid", "container:"+dc("ps", "-q", "gateway"), "--user", "65532:65532", "--network", "none",
+				"--entrypoint", "kill", image, "-QUIT", "1")
+		}, true},
+		{"the gateway gets a new container", func(t *testing.T) {
+			f, err := os.OpenFile(filepath.Join(dir, "gateway.env"), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.WriteString("KELSO_ADMIN_SESSION_MAX=11h\n")
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			dc("up", "-d")
+		}, true},
+		{"everything is restarted", func(*testing.T) { dc("restart") }, false},
+		// As after a restart of the machine: each container is started by itself, in any order.
+		{"everything stops, and the broker starts first", func(*testing.T) {
+			ids := map[string]string{}
+			for _, svc := range []string{"postgres", "gateway", "broker"} {
+				ids[svc] = dc("ps", "-q", svc)
+			}
+			dc("stop")
+			docker(t, "start", ids["broker"])
+			docker(t, "start", ids["gateway"])
+			docker(t, "start", ids["postgres"])
+		}, false},
+	} {
+		gateway, own := started("gateway"), started("broker")
+		tc.do(t)
+		t.Log(tc.name)
+		connects(t, gateway)
+		if tc.same && started("broker") != own {
+			t.Errorf("%s: the broker's container was started again", tc.name)
+		}
+	}
 }
 
 // startProviderContainer runs the fake provider (conformance/cmd/kelso-fake-oidc, the static binary bin) in a

@@ -398,13 +398,9 @@ repository and the number of an issue that the account can see, and press **Read
 - **"GitHub can't be connected at the moment":** kelso answered `ceiling_denied`, and the product's terminal says why.
   `no_oauth_app`: the host list of step 7 or the OAuth app of step 8 is missing, or was entered for another `app_…`.
   `outside_ceiling` or `turned_off`: `github` is missing in step 3 or 4.
-- **Nothing connects after the gateway was restarted or upgraded.** On `localhost` the brokers lose its network. Make
-  their containers anew; the volumes stay:
-
-  ```sh
-  (cd ~/kelso && docker compose -f compose.yaml -f pool.yaml up -d --force-recreate --no-deps broker pool)
-  ```
-
+- **The pool lost the gateway after the installer ran again:** a pool on `localhost` from before the broker had a network
+  of its own shared the gateway's, which went with the old container. Make the pool's container anew; its volume stays:
+  `(cd ~/kelso && docker compose -f compose.yaml -f pool.yaml up -d pool)`. The installer's end says so too.
 - **Docker Compose warns about orphan containers:** it means the pool; never add `--remove-orphans`, which removes it.
 
 ## Before real customers

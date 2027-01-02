@@ -38,7 +38,7 @@ func init() {
 		summary: "Run a stdio MCP server that forwards to the gateway's /mcp with your DPoP-bound token: one profile, or all of the folder's together",
 		examples: []string{
 			"kelso mcp",
-			`claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transport stdio -- kelso mcp`,
+			`claude mcp add --scope user kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transport stdio -- kelso mcp`,
 			`codex mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" -- kelso mcp`,
 			"kelso mcp --services github,jira",
 			"kelso mcp --folder ~/work/acme",
