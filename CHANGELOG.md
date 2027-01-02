@@ -6,6 +6,37 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A service's own question in Approvals is answered, not approved. The button says "Send this answer with passkey", and the
+  page, the history and the audit log name what was chosen, also when it was "Don't allow". Hard to read addresses get a
+  second line, marked as kelso's reading, below the service's exact words. The time until which the service waits is shown
+  as a time, a request of a service's tool names the tool, and the service's question appears on the page of the approved
+  call without a reload.
+
+- Changed contract: a decision on a service's question has the verdict `answer`, with the chosen `service_answers` for
+  those who may decide it. `approve` is refused there, in the gateway's own decision and in an app's signed one, and the
+  statement to sign has `dec: "answer"` and names each choice in `bind` (`service_answer.1`). Migration 0107 renames the
+  decisions already recorded; audit entries stay as they are and still verify. A page that had such a question open during
+  the update builds its statement again.
+
+- Questions of a service end when nobody can answer them any more: when the agent or its person loses access, or the use of
+  the account is no longer agreed to. Before, they stayed in Approvals until their deadline and kept their place at the
+  broker.
+
+- An agent whose service question got no answer now reads why in a sentence, and that no answer was sent; the problem has
+  `unanswered: true`. Before, it read a code, and that the service may have received the request. `service_code` is empty
+  when nothing failed.
+
+- The answer to a held call (`approval_required`) has `page_url`, kelso's page where a person decides, and agents get it in
+  the text too. Managed workspaces have none.
+
+- An approval has `tool`, the name of the service's tool that the call uses.
+
+- A connection from before its connector had a credential slot says "Update the connector first" on its page, with the way
+  there, and has `update_first` in the API. Before, its page showed "The broker refused the change".
+
+- `kelso-broker connection set` asks for `--account ''` only where the account really has to be named again, not for a
+  setting such as `one_app`.
+
 - `kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that a product's customers connect from now on be
   changed, in all its workspaces at once: also with uploads, requests kelso doesn't recognise (raw requests) and the services' own tools.
   Without the flag they stay read only, as before, and the command says so. Accounts that are connected already keep what they may do.

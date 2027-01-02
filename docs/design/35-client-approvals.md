@@ -193,7 +193,7 @@ Claims (all required unless marked; unknown members are refused):
 | `sub` | the approving principal: the person's user id (`usr_…`), the subject of the client's access token |
 | `aid` | the approval id, the same as the path's |
 | `st_hash` | base64url (no padding) of SHA-256 of the statement bytes from `client-statement`; a reject may leave it out (`null` counts as left out, an empty text is refused) |
-| `decision` | `approve` or `reject` |
+| `decision` | `approve`, `answer` or `reject`. `answer` is for a service's own question (`kind: service`), and only for that: `approve` is refused there |
 | `amr` | the step-up methods the client used, a non-empty array of `passkey`, `totp`, `password`, or `["none"]` alone |
 | `auth_time` | when the step-up happened (NumericDate); required unless `amr` is `["none"]`, where it is ignored |
 | `iat` | when the decision was signed (NumericDate) |
@@ -226,6 +226,10 @@ Content-Type: application/json
 
 {"decision": "eyJ0eXAiOiJrZWxzby1hcHByb3ZhbCtqd3QiLCJhbGciOiJFUzI1NiIsImtpZCI6ImsxIn0.eyJpc3Mi….MEUCIQ…"}
 ```
+
+A statement of an answer has `dec: "answer"`, and its `bind` has one member per question beside those the approval shows:
+`service_answer.1` and so on, with `choice 2`, `accept` or `decline`. A client that compares `bind` with the approval
+compares these with what its user chose.
 
 ### Verification
 
