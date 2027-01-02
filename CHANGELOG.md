@@ -97,10 +97,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - `listManagedConnectors` says for every way to sign in what the service asks the person for, also at Slack, GitLab, Linear, Notion
   and Google, and without a `workspace` too, so that a product can explain it to somebody new.
 
-- An account that is signed in to again only to read isn't changed any more while that sign-in is in use, at every service and for
+- In a managed workspace, an account that is signed in to again only to read isn't changed any more while that sign-in is in use, at every service and for
   operations, raw requests, GraphQL, MCP tools and files: `use_not_permitted`, with the new reason `signed_in_to_read` or, if the service gave more than was chosen, `scopes_not_agreed`. Signing in again
-  without naming a way never asks for more than before: where kelso can't tell how the connection is signed in to, it refuses with
-  `check_unavailable`, and the broker refuses too.
+  to a named `connection` without naming a way never asks for more than before: where kelso can't tell how the connection is signed in
+  to, it refuses with `check_unavailable`, and with `invalid_input` where there is no way to keep, as with a pasted token. The broker refuses too.
+  A session that names no `connection` takes the default, also for an account that is connected already.
 
 - The fake gateway for products (`kelso-fake-managed`) offers Slack beside GitHub, with the bot and the person, also only to read, and
   can play a host that lets new accounts only be read. Its README says how to reach each case.

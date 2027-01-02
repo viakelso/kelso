@@ -739,14 +739,18 @@ POST /v1/managed-workspaces/{ws}/connect-sessions
 - **Without a choice** the one marked `default` is taken, and the session names none. When `connection` is given, its own way is
   kept, and the session names it: another could ask for more than the person agreed to, or end with `other_account`. Only the pool knows
   that way. While the gateway hasn't heard it, as after a restart or when the pool is away, the session is refused with
-  `check_unavailable`, unless the product names a way. The broker holds to it too: asked to sign in to a connection again without a way, it
+  `check_unavailable`, unless the product names a way. If the pool has reported and there is no way to keep, as with a token that was
+  pasted on its host, trying again doesn't help: the session is refused with `invalid_input`, detail `sign_in`, until the product names
+  one. Without `connection` nothing is kept, also when the person then signs in to an account they have connected: the default is taken,
+  which may ask for more than before. The broker holds to it too: asked to sign in to a connection again without a way, it
   takes the one of the credential there, and refuses if it can't tell.
 - **Only to read** holds whatever the service grants. A new connection gets a ceiling that only reads, and that becomes
   [the account's limit](#the-account-keeps-its-limit): who later connects the same account with a way that writes still only reads, with
   `limited: true`, until the pool's host opens it. An account that is connected already and is signed in to again only to read keeps its
   ceiling, but while that sign-in is in use the broker takes the connection as `access: read`, whatever the token could do: for operations,
   raw requests, GraphQL, MCP tools and files, also after a renewal. A change is refused with `use_not_permitted`, reason
-  `signed_in_to_read`, or `scopes_not_agreed` if the service gave more than was chosen, which the gateway sees before the broker; signing in again with the other way brings changes back.
+  `signed_in_to_read`, or `scopes_not_agreed` if the service gave more than was chosen, which the gateway sees before the broker; signing in again with the other way brings changes
+  back. On the host, `ceiling show` prints the ceiling without that and says it beside.
 - **Slack has one bot for each of its workspaces.** If another user has it connected, the session fails with `bot_already_connected`, and
   the product can offer a way with `signs_in_as: person`.
 

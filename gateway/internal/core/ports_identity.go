@@ -294,7 +294,8 @@ type ManagedConnection struct {
 	AccountIDSteady *bool
 	AccountHost     string
 	AccountLabel    string
-	SignIn          string // the connector's authorization variant that its credential was made with; empty: not known
+	SignIn          string // the connector's authorization variant that its credential was made with; empty: none, or not known
+	SignInReported  bool   // the pool has said what its credential is: an empty SignIn then stays so, as for a pasted token
 	Limited         bool   // the pool's host limits it further
 	Created         time.Time
 	Destroyed       *time.Time // in ManagedDestroyed: when the pool first confirmed the last of it

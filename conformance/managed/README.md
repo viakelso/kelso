@@ -300,6 +300,7 @@ order `ceiling`, or `check -ceiling`) and the workspace's policy have `"outward"
 | an account that stays read only, `limited: true` | connect it first with `oauth_user_read` and then again, also after disconnecting it, with `oauth_user`. In this workspace nothing lifts that at the fake |
 | a working account that is only read for a while | connect it with `oauth_user`, and sign in to this `connection` again with `oauth_user_read`. A write is refused with `use_not_permitted`, reason `signed_in_to_read`, or `scopes_not_agreed` if the service gave more than was chosen, until the person signs in with `oauth_user` again |
 | a connection that keeps its way | sign in to a `connection` again without `sign_in`: the session names the way |
+| a connection without a way to keep: `invalid_input`, detail `sign_in` | the order `paste_token` with its `account`, as if the pool's host had pasted a token there. Then sign in to this `connection` again without `sign_in` |
 | a host that lets new accounts only be read | the order `new_accounts` with `read_only`; `changes_allowed` ends it. It also holds for GitHub |
 | a pool that doesn't say what new accounts may do | the same order with `not_known`: `new_accounts` is absent. New accounts are then read only, so that a product which takes silence for a permission notices |
 | `invalid_input` | a `sign_in` that the service doesn't have |
@@ -307,6 +308,7 @@ order `ceiling`, or `check -ceiling`) and the workspace's policy have `"outward"
 
 ```sh
 order '{"do": "new_accounts", "new_accounts": "read_only"}'
+order '{"do": "paste_token", "account": "T0FAKE:U0OCTOCAT"}'
 order '{"do": "sign_in", "sign_in": {"result": "ok", "account": "T0FAKE:U0OCTOCAT", "label": "octocat", "wider": true}}'
 order '{"do": "answer", "answer": {"operation": "createConnectSession", "code": "ceiling_denied", "detail": "slack oauth_user"}}'
 order '{"do": "answer", "answer": {"operation": "createConnectSession", "code": "check_unavailable"}}'

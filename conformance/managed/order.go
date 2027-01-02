@@ -47,6 +47,7 @@ const (
 	BrokerOff   = "broker_off"   // the broker is offline: nothing is activated or destroyed
 	BrokerOn    = "broker_on"    // and is back
 	NewAccounts = "new_accounts" // the pool's host lets accounts that are connected from now on do NewAccounts, in every workspace
+	PasteToken  = "paste_token"  // the pool's host pastes a token into every connection to Account: they have no way to sign in any more
 	Advance     = "advance"      // time passes: Seconds. Signatures are still checked against the real clock
 	Backup      = "backup"       // the operator takes a backup, of everything
 	Rollback    = "rollback"     // and restores it: a new history, all tokens ended, every app stopped

@@ -208,11 +208,14 @@ func TestConnectAgainKeepsTheWay(t *testing.T) {
 		}
 	}
 	// The default could ask for more than the person agreed to, so without a known way nobody is sent anywhere.
-	for has, code := range map[string]problem.Code{"": problem.CheckUnavailable, "user_token": problem.InvalidInput} {
+	for reported, code := range map[bool]problem.Code{false: problem.CheckUnavailable, true: problem.InvalidInput} { // true: a pasted token
 		id := core.ConnectionID(ids.New(ids.PrefixConnection))
-		a.list[id] = core.ManagedConnection{ID: id, User: "u1", Connector: "slack", State: core.ManagedActive, SignIn: has}
+		a.list[id] = core.ManagedConnection{ID: id, User: "u1", Connector: "slack", State: core.ManagedActive, SignInReported: reported}
 		_, err := w.tryChoose("slack", "", id)
 		want(t, err, code)
+		if s := w.choose("slack", "oauth_user", id); s.SignIn != "oauth_user" {
+			t.Errorf("named, it is %q", s.SignIn)
+		}
 	}
 }
 

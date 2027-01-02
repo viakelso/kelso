@@ -38,7 +38,7 @@ type connection struct {
 	Generation, Newest          int       // of the sign-in in use, and the newest ever staged for it
 	Created, Destroyed          time.Time // Destroyed: the first confirmation
 	Repeated                    bool      // ordered destroyed again since, and not confirmed yet
-	SignIn                      string    // the way of the sign-in in use
+	SignIn                      string    // the way of the sign-in in use; empty: a pasted token
 	Wider                       bool      // the service gave that sign-in more than was chosen
 	ReadOnly                    bool      // no sign-in makes it write
 	Unended                     string    // why nothing ended the access at the service, as ManagedServiceAccess.reason
@@ -292,7 +292,9 @@ func (g *Gateway) createSession(c *call) (int, any, *refusal) {
 			return 0, nil, no(problem.NotFound, "connection")
 		}
 		if chosen == "" && g.has("way kept") {
-			chosen = k.SignIn
+			if chosen = k.SignIn; chosen == "" && g.has("no way to keep") {
+				return 0, nil, no(problem.InvalidInput, "sign_in")
+			}
 		}
 	}
 	s := &session{ID: "cse_" + managed.Random(26), User: c.text("user"), Connector: c.text("connector"), ReturnURL: c.text("return_url"),

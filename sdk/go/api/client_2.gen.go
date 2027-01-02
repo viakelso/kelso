@@ -5762,8 +5762,9 @@ type ClientWithResponsesInterface interface {
 	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
 	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
 	// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
-	// in to: try again, or name the way. If it was made without a sign-in, `sign_in` has to be named (invalid_input). The link
-	// is given once, so a lost answer means a new session.
+	// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+	// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+	// a lost answer means a new session.
 	//
 	// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 	// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
@@ -5785,8 +5786,9 @@ type ClientWithResponsesInterface interface {
 	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
 	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
 	// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
-	// in to: try again, or name the way. If it was made without a sign-in, `sign_in` has to be named (invalid_input). The link
-	// is given once, so a lost answer means a new session.
+	// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+	// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+	// a lost answer means a new session.
 	//
 	// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 	// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
@@ -9145,8 +9147,9 @@ func (c *ClientWithResponses) GetManagedWorkspaceWithResponse(ctx context.Contex
 // A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
 // registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
 // `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
-// in to: try again, or name the way. If it was made without a sign-in, `sign_in` has to be named (invalid_input). The link
-// is given once, so a lost answer means a new session.
+// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+// a lost answer means a new session.
 //
 // What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 // given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
@@ -9174,8 +9177,9 @@ func (c *ClientWithResponses) CreateConnectSessionWithBodyWithResponse(ctx conte
 // A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
 // registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
 // `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
-// in to: try again, or name the way. If it was made without a sign-in, `sign_in` has to be named (invalid_input). The link
-// is given once, so a lost answer means a new session.
+// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+// a lost answer means a new session.
 //
 // What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 // given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never

@@ -216,7 +216,7 @@ func (a *Admin) managedView(c store.Connection, orders []tunnelhub.Order) core.M
 			v.Limited = locked || a.clipped(c)
 			for _, cs := range mgmt.Credentials[c.ID] {
 				if cs.Slot == brokerlocal.SlotDefault {
-					v.SignIn = cs.Variant
+					v.SignIn, v.SignInReported = cs.Variant, true
 				}
 			}
 		}

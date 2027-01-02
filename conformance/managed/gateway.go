@@ -661,6 +661,14 @@ func caseSignInChoice(r *run) {
 	r.check(a.body["sign_in"] == nil, "a session without a choice names one")
 	r.check(a.text("new_accounts") == list.text("new_accounts"), "the session says new_accounts %q, the list %q", a.text("new_accounts"), list.text("new_accounts"))
 	r.refusedInput(r.manage(post, path, with("no_such_way")))
+
+	// A pasted token has no way to keep, and waiting gives it none.
+	again := maps.Clone(create)
+	again["connection"] = r.connected(ws, "u1", octocat)
+	r.order(Order{Do: PasteToken, Account: octocat.Account})
+	r.refusedInput(r.manage(post, path, again))
+	again["sign_in"] = "oauth_app"
+	r.is(r.manage(post, path, again), http.StatusCreated)
 }
 
 func (r *run) codeRefused(a answer) { r.refused(a, "connect_code_invalid", "") }

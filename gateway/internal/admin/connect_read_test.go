@@ -128,11 +128,19 @@ func TestConnectPortKeepsWhatNewAccountsMay(t *testing.T) {
 func TestManagedConnectionSaysItsSignIn(t *testing.T) {
 	w := newWorld(t)
 	id := w.ofUser("a", "u-1")
-	if v := w.managed(id); v.SignIn != "" {
+	if v := w.managed(id); v.SignIn != "" || v.SignInReported {
 		t.Errorf("without the broker's word: %q", v.SignIn)
 	}
 	w.broker.mgmt.Credentials = map[string][]tunnelhub.CredentialSlot{string(id): {{Slot: "other", Variant: "oauth_app"}, {Slot: brokerlocal.SlotDefault, Variant: "oauth_user"}}}
-	if v := w.managed(id); v.SignIn != "oauth_user" {
+	if v := w.managed(id); v.SignIn != "oauth_user" || !v.SignInReported {
 		t.Errorf("%q", v.SignIn)
+	}
+	w.broker.mgmt.Credentials = map[string][]tunnelhub.CredentialSlot{string(id): {{Slot: brokerlocal.SlotDefault, Kind: "token"}}}
+	if v := w.managed(id); v.SignIn != "" || !v.SignInReported {
+		t.Errorf("a pasted token: %q, reported %v", v.SignIn, v.SignInReported)
+	}
+	w.broker.mgmt.Credentials = map[string][]tunnelhub.CredentialSlot{string(id): {{Slot: "mcp", Kind: "oauth2", Variant: "oauth_user"}}}
+	if v := w.managed(id); v.SignIn != "" || v.SignInReported {
+		t.Errorf("another slot's sign-in: %q, reported %v", v.SignIn, v.SignInReported)
 	}
 }

@@ -124,7 +124,7 @@ var Checks = []string{
 	"assertion type", "assertion signature", "assertion key set", "assertion issuer", "assertion audience",
 	"assertion unknown claim", "assertion lifetime", "assertion clock", "assertion replay", "scope beside",
 	"token expiry", "ownership", "ownership first", "stop", "blind", "workspace state", "user removed", "user disabled",
-	"ceiling scope", "ceiling connector", "unknown sign-in", "chosen sign-in", "sign-ins without a workspace", "way kept", "bot told apart",
+	"ceiling scope", "ceiling connector", "unknown sign-in", "chosen sign-in", "sign-ins without a workspace", "way kept", "no way to keep", "bot told apart",
 	"read-only way", "read-only way lasts", "new accounts only read", "account keeps its limit", "ceiling policy", "policy", "grace", "limit users", "limit from the last token", "limit destructions",
 	"operator suspension", "operator deletion", "history", "new history", "tokens after a restore",
 	"link once", "link deadline", "cookie", "origin", "return address", "code hidden", "code", "code deadline", "other person",
@@ -263,6 +263,18 @@ func (g *Gateway) do(o managed.Order) (managed.Reply, error) {
 		g.s.Limited = slices.DeleteFunc(g.s.Limited, func(a string) bool { return a == o.Account })
 		if o.Do == managed.Limit {
 			g.s.Limited = append(g.s.Limited, o.Account)
+		}
+	case managed.PasteToken:
+		found := false
+		for _, w := range g.s.Workspaces {
+			for _, k := range w.Connections {
+				if k.State == "active" && k.Account == o.Account {
+					k.SignIn, k.Wider, found = "", false, true
+				}
+			}
+		}
+		if err := needs("account", found); err != nil {
+			return r, err
 		}
 	case managed.Blind, managed.See:
 		g.blind = o.Do == managed.Blind
