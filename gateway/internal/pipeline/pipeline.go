@@ -1089,8 +1089,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		}
 	}
 	if r.service != nil && r.service.claim != nil && r.service.claim.Recover && err != nil {
-		// Only a refusal the service itself gave is one: kelso's own says nothing of the answer that may have been sent.
-		if known, ok := errors.AsType[*kelso.Error](err); !ok || !known.Sent {
+		// The service's own answer stands. Kelso's or the broker's error says nothing of the answer that may have been sent,
+		// nor does one of connector code that never came to it.
+		if _, answered := errors.AsType[*kit.Error](err); !answered || r.service.flow.Journal.Finish() != nil {
 			err = recovered(err)
 		}
 	}

@@ -78,7 +78,8 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 	}{{false, 1, false, false, ""}, {true, 1, false, false, ""}, {false, 2, false, false, ""}, {true, 2, false, false, ""}, {false, 1, true, false, ""}, {true, 1, true, false, ""}, {false, 1, false, true, ""}, {true, 1, false, true, ""},
 		{false, 1, false, false, "answered"}, {true, 2, false, false, "answered"}, {true, 1, true, false, "withdrawn"}, {false, 1, false, false, "ended"}, {true, 1, false, false, "ended"}, {false, 1, false, false, "refused"}, {false, 1, false, false, "offline"}, {false, 1, false, false, "not held"},
 		{true, 1, false, false, "noticed"}, {true, 1, false, false, "restarted"}, {true, 1, false, false, "expired"},
-		{true, 1, false, false, "cancelled"}, {true, 1, false, true, "recovered without consent"}, {true, 1, false, true, "recovered past its rule"}, {true, 1, false, true, "recovered from a broker that refuses"}, {false, 1, false, true, "recovered by a changed connector"}} {
+		{true, 1, false, false, "cancelled"}, {true, 1, false, true, "recovered without consent"}, {true, 1, false, true, "recovered past its rule"}, {true, 1, false, true, "recovered from a broker that refuses"}, {false, 1, false, true, "recovered by a changed connector"},
+		{false, 1, false, true, "recovered by a connector that stops early"}, {true, 1, false, true, "recovered to a refusal"}, {false, 1, false, true, "recovered to a saved refusal"}} {
 		ownApproval := tc.own
 		name := "allowed by kelso"
 		if ownApproval {
@@ -112,7 +113,11 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				return core.Decision{Outcome: core.OutcomeAllow}
 			}
 			changed := "" // what another version of the connector adds to its request
+			stopsEarly := false
 			c := kit.Connector{ID: "github", Major: 1, Ops: []kit.AnyOp{kit.Op[servicePipelineInput, servicePipelineOutput]{ID: "github.issue.comment.create", Version: 1, Title: "Create", Summary: "Create {body}", Run: func(ctx kit.Ctx, in servicePipelineInput) (out servicePipelineOutput, err error) {
+				if stopsEarly {
+					return out, &kit.Error{Class: kit.ErrNotFound}
+				}
 				return out, kit.CallTool(ctx, "docs/create", map[string]any{"body": in.Body + changed}, &out)
 			}, Preview: func(_ kit.Ctx, in servicePipelineInput) (kit.Preview, error) { return kit.Preview{Text: in.Body}, nil }}}}
 			m := manifest.Manifest{ID: "github", Version: "1.0.0", Contract: manifest.ContractVersion, Auth: manifest.Auth{Variants: []manifest.AuthVariant{{ID: "token", Kind: "bearer"}}}, Fence: map[string][]string{"default": {"https://mcp.demo.example/docs"}}, MCP: manifest.MCPServers{{ID: "docs", URL: "https://mcp.demo.example/docs"}}, Ops: []manifest.Op{{ID: "github.issue.comment.create", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireSingle, Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Tool: &manifest.ToolRoute{Name: "docs/create", Returns: map[string]string{"id": "string"}}}}}}}
@@ -156,7 +161,7 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				if refusesLookup {
 					return core.ExecResult{Run: run, Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), CredentialSlot: "default", Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCredentialMissing}}, nil
 				}
-				if raw := req.Exec.GetMcp().GetReply(); len(raw) != 0 && (tc.live == "offline" || tc.live == "recovered from a broker that refuses") {
+				if raw := req.Exec.GetMcp().GetReply(); len(raw) != 0 && (tc.live == "offline" || tc.live == "recovered from a broker that refuses" || tc.live == "recovered to a refusal" && len(w.broker.Requests) == 2) {
 					return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "no broker")
 				} else if len(raw) != 0 && (tc.live == "ended" || tc.live == "refused") {
 					res := &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), CredentialSlot: "default", Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionClosed, RefusalDetail: "service_question_no_response"}
@@ -171,11 +176,15 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 					if responses > 0 {
 						expected = pending2
 					}
-					if err != nil || expected.CheckAnswer(reply) != nil {
+					lookup := err == nil && tc.live == "recovered to a refusal" && reply.Mode == "result" && reply.Continuation == expected.Continuation
+					if err != nil || !lookup && expected.CheckAnswer(reply) != nil {
 						t.Fatal("invalid human response", err)
 					}
 					responses++
 					body = []byte(`{"result":{"structuredContent":{"id":"created"}}}`)
+					if strings.HasSuffix(tc.live, "refusal") {
+						body = []byte(`{"error":{"code":-32602,"message":"no such repository"}}`)
+					}
 					if tc.rounds == 2 && responses == 1 {
 						body = question2
 					}
@@ -377,7 +386,7 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				}
 				closingAudit.fail.Store(false)
 				if tc.live != "" {
-					w.recoveredUnknown(pl, id, tc.live, func() { consentGone = true }, func() { refusesLookup = true }, func() { changed = " again" })
+					w.recovered(pl, id, tc.live, func() { consentGone = true }, func() { refusesLookup = true }, func() { changed = " again" }, func() { stopsEarly = true })
 					return
 				}
 				if _, err := activeStarts.Recover(w.ctx, w.wsp); err != nil {
@@ -493,8 +502,9 @@ func (w *world) liveUnanswered(pl *pipeline.Pipeline, err error, id, parent core
 	}
 }
 
-// recoveredUnknown ends a call whose answer was sent and whose recovery is refused: nobody may read that it wasn't sent.
-func (w *world) recoveredUnknown(pl *pipeline.Pipeline, id core.ApprovalID, why string, withdraw, refuse, change func()) {
+// recovered ends a call whose answer was sent. Where kelso refuses its recovery nobody may read that it wasn't sent, and
+// what the service itself answered is no unknown outcome.
+func (w *world) recovered(pl *pipeline.Pipeline, id core.ApprovalID, why string, withdraw, refuse, change, stop func()) {
 	w.t.Helper()
 	sent := len(w.broker.Requests)
 	switch why {
@@ -505,15 +515,35 @@ func (w *world) recoveredUnknown(pl *pipeline.Pipeline, id core.ApprovalID, why 
 		sent++ // it is asked for the result
 	case "recovered by a changed connector":
 		change()
+	case "recovered by a connector that stops early":
+		stop()
+	case "recovered to a refusal":
+		sent++ // it is asked for the result
+	case "recovered to a saved refusal":
 	default:
 		w.policy.Func = func(_ core.Descriptor, dc core.DecisionContext) core.Decision {
 			return core.Decision{Outcome: core.OutcomeDeny}
 		}
 	}
-	if err := pl.MaintainServiceQuestions(w.ctx, w.wsp); err != nil && kelso.CodeOf(err) != problem.UnknownOutcome {
+	ends := problem.UnknownOutcome
+	if strings.HasSuffix(why, "refusal") {
+		ends = problem.InvalidInput
+	}
+	if err := pl.MaintainServiceQuestions(w.ctx, w.wsp); err != nil && kelso.CodeOf(err) != ends {
 		w.t.Fatal(err)
 	}
 	a, err := w.svc.Get(w.ctx, w.wsp, id)
+	if strings.HasSuffix(why, "refusal") {
+		if err != nil || a.Status != core.ApprovalFailed || a.ServiceStatus != "refused" || len(w.broker.Requests) != sent {
+			w.t.Fatal("the service's own refusal was not kept", err, a.Status, a.ServiceStatus, a.ServiceDetail)
+		}
+		stored, found, err := w.svc.StoredServiceResult(w.ctx, w.agent, a)
+		if err != nil || !found || !strings.Contains(string(stored.Payload), string(problem.InvalidInput)) || !strings.Contains(string(stored.Payload), "rejected by the service") {
+			w.t.Fatal("the agent is not told what the service said", err, string(stored.Payload))
+		}
+		clear(stored.Payload)
+		return
+	}
 	if err != nil || a.ServiceStatus != "unknown" {
 		w.t.Fatal("a recovered call ended with a definite outcome", err, a.Status, a.ServiceStatus)
 	}
