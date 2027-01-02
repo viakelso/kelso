@@ -15,7 +15,7 @@ import (
 const (
 	mailConnector = "mail"
 
-	connectMicrosoft = "Mail at Microsoft 365, Outlook.com, Hotmail or Live can't be connected in this way, because Microsoft doesn't take passwords from other programs any more, app passwords included."
+	connectMicrosoft = "Mail at Microsoft 365, Outlook.com, Hotmail and Live doesn't work here: Microsoft doesn't take passwords from other programs any more, not even app passwords."
 	connectOneLogin  = "Sending uses the same login and password as reading. A separate SMTP login or password is not supported yet."
 )
 
@@ -93,7 +93,7 @@ func connectMailFields(p managed.ConnectPage, out connectPage, view string) conn
 // connectMailPassword is the form of the password.
 func connectMailPassword(p managed.ConnectPage, out connectPage) connectPage {
 	f := p.Form
-	out.Text = []string{"Your browser encrypts the password before it leaves this page. Only kelso's store for credentials can read it, and uses it only at " + connectHosts(f.Servers) + "."}
+	out.Text = []string{"Your browser encrypts the password before it leaves this page. Only kelso's store for credentials can read it, and uses it only at the servers below."}
 	out.Facts = connectMailFacts(p)
 	if f.Config["smtp_host"] != "" {
 		out.Text = append(out.Text, connectOneLogin)

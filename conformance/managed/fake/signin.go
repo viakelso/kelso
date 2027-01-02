@@ -304,7 +304,7 @@ func tokenPage(s *session, action, note string) shown {
 // passwordUnavailable is an address whose provider takes no password: the person hears it before they could type one.
 const (
 	passwordUnavailable = "password_unavailable"
-	noMicrosoft         = "Mail at Microsoft 365, Outlook.com, Hotmail or Live can't be connected in this way, because Microsoft doesn't take passwords from other programs any more, app passwords included."
+	noMicrosoft         = "Mail at Microsoft 365, Outlook.com, Hotmail and Live doesn't work here: Microsoft doesn't take passwords from other programs any more, not even app passwords."
 )
 
 // refusedToken counts a token that the service didn't accept. The person may paste another until the tries are used up.

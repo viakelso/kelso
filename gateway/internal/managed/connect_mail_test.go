@@ -163,7 +163,7 @@ func TestConnectMailPage(t *testing.T) {
 	s.offersTokens()
 	c := s.choose("mail", "")
 	b := s.browser()
-	const microsoft = "Mail at Microsoft 365, Outlook.com, Hotmail or Live can't be connected in this way"
+	const microsoft = "Mail at Microsoft 365, Outlook.com, Hotmail and Live doesn't work here"
 	b.get(link(c)).has(t, http.StatusOK, "<h1>Connect your mailbox</h1>", "Board never gets it", microsoft, "Send mail in your name", "An app password can be taken back there")
 	b.press(link(c), "start")
 	fill := func(typed ...string) shown {
@@ -198,7 +198,7 @@ func TestConnectMailPage(t *testing.T) {
 	r.has(t, http.StatusOK, "kelso doesn't know the servers of this address.", `value="anna@example.com"`, `name="imap_host"`, `name="imap_port"`, `<select id="field-imap_tls" name="imap_tls">`, `name="smtp_host"`,
 		"Sending uses the same login and password as reading. A separate SMTP login or password is not supported yet.", `href="?address"`)
 	r = fill("login", "anna@web.de")
-	r.has(t, http.StatusOK, "access by IMAP has to be turned on first", "https://hilfe.web.de/pop-imap/einschalten.html", "imap.web.de, port 993", "smtp.web.de, port 587", "uses it only at ")
+	r.has(t, http.StatusOK, "access by IMAP has to be turned on first", "https://hilfe.web.de/pop-imap/einschalten.html", "imap.web.de, port 993", "smtp.web.de, port 587", "uses it only at the servers below.")
 	r = fill("login", "anna@gmail.com")
 	r.has(t, http.StatusOK, `id="secret" type="password"`, `data-what="password"`, "imap.gmail.com, port 993", "Google may refuse your usual password here.", "https://support.google.com/accounts/answer/185833", `href="?address"`)
 	another := b.get(page(c) + "?address")

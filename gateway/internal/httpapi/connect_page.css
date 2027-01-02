@@ -14,7 +14,7 @@ form + form, .other + form { margin-top: .75rem; }
 label { font-weight: 600; }
 input, select { width: 100%; padding: .75rem; border: 1px solid #5c6672; border-radius: .5rem; background: transparent; color: inherit; font: inherit; }
 .hint { margin: 0 0 .5rem; font-size: .875rem; color: #4d5763; }
-select { background: Canvas; }
+select { margin-bottom: .5rem; background: Canvas; }
 .hint a { color: inherit; }
 .fault { margin: 0; font-weight: 600; }
 .fault:empty { display: none; }
