@@ -7,6 +7,9 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.30.0 Sending mail, and saving, changing and sending drafts by the tools of Google's Gmail MCP server too. A saved draft may lack
+#          its version; a sent mail's labels are unknown, and draft_kept says that a draft sent this way is still there. Brokers
+#          first: an older one refuses these calls.
 #   1.29.0 Labels, the trash and reading drafts by the tools of Google's Gmail MCP server too. A listed draft may lack its version,
 #          a draft with an attachment is read with details_missing, and after a move to or from the trash the labels are unknown.
 #          Brokers first: an older one refuses these calls.
@@ -77,7 +80,7 @@
 # it. The account is Google's stable id from OIDC userinfo, which needs the openid and email scopes; its address,
 # lower-cased, is what rules and the ops name it by (06 Identity probe).
 id: google
-version: 1.29.0
+version: 1.30.0
 contract: 1
 title: "Google (Gmail, Calendar and Drive)"
 end_access:
@@ -658,6 +661,12 @@ ops:
     bind: [to, cc, bcc]
     routes:
       - { method: POST, path: /users/me/messages/send }
+      - tool:
+          name: gmail/send_message
+          returns: { "id": string, "threadId": string }
+          hints: { readOnlyHint: false, destructiveHint: false }
+        rate_group: gmail_tools
+        rate_cost: 1
   # --- mail: threads, labels, history, drafts ---
   - id: google.thread.get
     version: 1
@@ -1154,8 +1163,15 @@ ops:
     wire: single
     idempotency: at_most_once
     bind: [to, cc, bcc]
+    reads: [google.message.get, google.thread.get]
     routes:
       - { method: POST, path: /users/me/drafts }
+      - tool:
+          name: gmail/create_draft
+          returns: { "id": string, "messageId": string, "threadId": string }
+          hints: { readOnlyHint: false, destructiveHint: false }
+        rate_group: gmail_tools
+        rate_cost: 1
   # 1.8.0: mail with staged files attached, on Gmail's media upload path (multipart/related: the thread or
   # draft metadata, then the RFC 5322 message whose attachment parts the broker base64-encodes as it streams).
   - id: google.message.attach.send
@@ -1205,6 +1221,12 @@ ops:
     locks: [{ name: google.mail.draft, field: id }]
     routes:
       - { method: PUT, path: "/users/me/drafts/{id}" }
+      - tool:
+          name: gmail/update_draft
+          returns: { "id": string, "messageId": string, "threadId": string }
+          hints: { readOnlyHint: false, destructiveHint: false }
+        rate_group: gmail_tools
+        rate_cost: 1
   - id: google.draft.delete
     version: 1
     rate_group: gmail
@@ -1238,6 +1260,12 @@ ops:
     locks: [{ name: google.mail.draft, field: id, hold: true }]
     routes:
       - { method: POST, path: /users/me/drafts/send }
+      - tool:
+          name: gmail/send_message
+          returns: { "id": string, "threadId": string }
+          hints: { readOnlyHint: false, destructiveHint: false }
+        rate_group: gmail_tools
+        rate_cost: 1
   # Deleting an event is destructive (a floor op) and outward when it mails a cancellation (send_updates all or
   # external_only; the default is none), then to the attendees the input names (rule field attendee), checked
   # against the event in Run; the DELETE carries the checked version as If-Match.

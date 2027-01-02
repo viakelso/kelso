@@ -352,8 +352,14 @@ func (op Op[In, Out]) Invoke(ctx Ctx, raw json.RawMessage) (any, error) {
 	if err := checkCuts(ov, m.out, "output"); err != nil {
 		return nil, err
 	}
+	rest := "" // the cursor that a declared read's page is given without
 	if m.paginated {
 		next := ov.FieldByIndex(m.next.index)
+		if _, one := ctx.(OnePage); one && next.String() != "" {
+			rest = next.String()
+			next.SetString("")
+			ov.FieldByIndex(m.completeOK.index).SetBool(false)
+		}
 		if next.String() != "" {
 			sealer, ok := ctx.(CursorSealer)
 			if !ok {
@@ -374,8 +380,8 @@ func (op Op[In, Out]) Invoke(ctx Ctx, raw json.RawMessage) (any, error) {
 		}
 	}
 	if ps, ok := any(&out).(pageStater); ok {
-		next := ""
-		if m.next != nil {
+		next := rest
+		if m.next != nil && rest == "" {
 			next = ov.FieldByIndex(m.next.index).String()
 		}
 		if err := checkPageState(ps.pageState(), next); err != nil {

@@ -32,7 +32,7 @@ func (d *toolDraft) summary(sz draftSizes) (DraftSummary, bool) {
 		return DraftSummary{}, false
 	}
 	m := d.toolMessage.summary(summarySizes{chars: sz.chars, recipients: sz.recipients})
-	s := DraftSummary{ID: d.ID, To: m.To, Cc: m.Cc, Subject: m.Subject, Snippet: m.Snippet, Truncated: m.Truncated}
+	s := DraftSummary{ID: d.ID, To: m.To, Cc: m.Cc, Subject: m.Subject, Snippet: ownLinks(m.Snippet), Truncated: m.Truncated}
 	for i, a := range d.Bcc {
 		if i == sz.recipients {
 			s.Truncated.Cut("bcc", len(d.Bcc))
@@ -47,7 +47,7 @@ func (d *toolDraft) summary(sz draftSizes) (DraftSummary, bool) {
 		s.ThreadID = d.ThreadID
 	}
 	if s.Snippet == "" { // a list has the text instead
-		s.Snippet = snippetOf(bodyText(d.payload()).Text)
+		s.Snippet = snippetOf(ownLinks(bodyText(d.payload()).Text))
 	}
 	return s, true
 }
@@ -110,7 +110,8 @@ func draftByTool(ctx kit.Ctx, id string, full bool, sz draftSizes) (Draft, error
 	}
 	out := Draft{DraftSummary: s, DetailsMissing: true}
 	if full {
-		out.Body = cutText(bodyText(d.payload()).Text, sz.body, "body", &out.Truncated)
+		out.Body = cutText(ownLinks(bodyText(d.payload()).Text), sz.body, "body", &out.Truncated)
+		out.Formatted = d.HTML != ""
 	}
 	return out, nil
 }
@@ -130,7 +131,7 @@ func rawDraftByTool(ctx kit.Ctx, id string) (*gmailDraft, error) {
 	if p == nil {
 		return nil, errRawUnreadable
 	}
-	return &gmailDraft{ID: d.ID, Message: &gmailMessage{ID: d.MessageID, ThreadID: d.ThreadID, Snippet: snippetOf(bodyText(p).Text), Payload: p}}, nil
+	return &gmailDraft{ID: d.ID, byTool: true, Message: &gmailMessage{ID: d.MessageID, ThreadID: d.ThreadID, Snippet: snippetOf(ownLinks(bodyText(p).Text)), Payload: p}}, nil
 }
 
 // draftAsSentByTool is rawDraftByTool for a caller that needs the whole draft: one that Google doesn't show whole is refused.

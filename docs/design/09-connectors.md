@@ -501,7 +501,8 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   and enforces a case's `Reads` the same way.
 - **By a tool.** A read op with a [tool route](31-rules-and-reach.md#operations-through-a-tool) reads through it where its own
   call would, for instance under a [provider's rule](#a-providers-rule), with the same checks, limits and entry. Only
-  `kit.ReadOp` can do that: `kit.Read` sends a request to the API. The tool has to be one that `hints` binds to
+  `kit.ReadOp` can do that: `kit.Read` sends a request to the API. An error of a tool fails the call only if the read op ends with it
+  and doesn't go on with another form. Of a list `kit.ReadOp` gives the first page, without a cursor. The tool has to be one that `hints` binds to
   `readOnlyHint: true`, which the broker checks before each call. A call counts towards the server's daily limit.
 - **How it is sent.** Each declared read is its own execution with its own grant: `op` is the read op, class `read`
   with no effects, under the caller's connection, chain and call id, with `rules: ["kelso.read.<purpose>"]`
@@ -891,11 +892,11 @@ first. A name and a text are free text of whoever may edit the file.
 
 The three operations that read Drive (1.22.0), and `google.message.list`, `search` and `get`, `google.thread.get` and
 `google.label.list` (1.24.0), `google.calendar.list`, `google.calendar.event.list` and `get` (1.25.0), and `google.message.labels.update`, `trash` and `untrash`,
-`google.draft.list`, `get` and `raw.get` (1.29.0) have a second way: the tools
-of Google's MCP servers for Drive, Gmail and Calendar
+`google.draft.list`, `get` and `raw.get` (1.29.0), `google.message.send` and `google.draft.create`, `update` and `send` (1.30.0) have a
+second way: the tools of Google's MCP servers for Drive, Gmail and Calendar
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Agents take it from 1 February 2027 on, and before that wherever the connection has the
 sign-in for it ([a provider's rule](#a-providers-rule), 1.28.0): Google's terms let an outside AI agent use these services by its MCP servers only.
-Everything else has the API alone, so agents lose it that day: sending, writing drafts, changes of events, attachments of a
+Everything else has the API alone, so agents lose it that day: mail with files attached, deleting a draft, changes of events, attachments of a
 mail, the mailbox history, both watches and raw requests.
 Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
 `mcp`) of their own, one for all. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the
@@ -941,6 +942,24 @@ Mail:
   `details_missing: true`: `attachments` and `in_reply_to` are unknown, not empty. `google.draft.raw.get`, the draft as it is sent, is
   refused (`conflict`). A limit or a failure ends the read, as with a message.
 - **A list of drafts takes one call** and has addresses without names. A draft has no `version` where Google doesn't give it.
+- **Sending and writing drafts need kelso's own approval as by the API**, whatever Google asks or doesn't: it can send a mail without a
+  question (tried in December 2026). Google's tools take addresses without names and no headers of a reply, so the
+  preview shows a mail without them, and `thread_id` alone makes a reply. Google files a sent reply in its conversation but writes no
+  `In-Reply-To` into it, so another mail program may show it as a new conversation; a reply draft has it. A sent mail's `labels` are
+  unknown (`truncated`).
+- **Google changes the web addresses in a text.** Each one goes out as an address of google.com that leads to it, also one written
+  without `https://`. kelso can't turn that off; the preview says so. When an agent reads a draft, `body` has its own addresses again
+  (Google would change them once more at each write). A program that reads it by the API sees Google's, which it would send.
+- **A reply draft answers the newest message of its conversation,** which kelso reads and screens first, because Google copies that
+  message's text into the draft. The preview says that it doesn't show the copied text. Before a draft is sent, the approver sees it.
+- **A draft is changed only if Google's tool can make it what the approver saw.** The tool keeps what it is given empty, drops attachments and
+  formatting, and leaves the draft in its conversation, with the quoted message below it (`quoted`). So `google.draft.update` is refused (`conflict`) when it would empty the text or
+  a list of recipients that isn't empty, move the draft to another conversation, or replace more than plain text. The HTML form that Google's tool adds to every plain text is no formatting (`formatted` is
+  absent): kelso knows it by its exact shape, and any other HTML counts as a person's.
+- **`google.draft.send` sends the draft's text as a new mail, and the draft stays** (`draft_kept: true`). Google's tool could send the
+  draft itself, but as it is at that moment, so a change after the approval would go out unseen. The draft is read again before, and
+  the send is refused as by the API if its version or its recipients changed, and also if it has more than its text or a longer one than
+  the approver saw. Formatting is lost. No tool of Google's deletes a draft, so a person does that in Gmail.
 - **The server's own tools** are closed while the filter holds sensitive text back (`tools: filtered`).
 
 Calendars:
