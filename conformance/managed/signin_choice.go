@@ -188,7 +188,8 @@ func (r *run) offer(ws, connector, newAccounts string) map[string]any {
 		a := r.is(r.manage(get, "/connectors?workspace="+ws, nil), http.StatusOK)
 		if said := a.text("new_accounts"); said == newAccounts || newAccounts == "" && said != "" {
 			for _, k := range a.items() {
-				if k["connector"] == connector {
+				// Until the new workspace's pool has reported, offered is absent.
+				if k["connector"] == connector && (k["offered"] != nil || time.Now().After(until)) {
 					r.check(k["offered"] == true, "%s isn't offered: %v", connector, k)
 					return k
 				}

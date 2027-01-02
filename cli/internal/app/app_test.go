@@ -630,9 +630,13 @@ func TestLoginElsewhereKeepsBrokerPins(t *testing.T) {
 	h.login()
 	h.pinBroker()
 	other := fakegw.Start(t)
-	r := h.run("login", "--gateway", other.URL())
+	r := h.run("login", "--gateway", other.URL(), "--gateway-identity", other.Fingerprint(), "--tls-binding-only")
 	if r.code != 4 || r.errJSON(t)["code"] != "signed_in_elsewhere" {
 		t.Fatalf("exit %d: %s", r.code, r.err)
+	}
+	// The line for a second gateway works as it is: it repeats what was given about that gateway.
+	if want := "kelso login --profile <new> --gateway " + other.URL() + " --gateway-identity " + other.Fingerprint() + " --tls-binding-only"; !strings.Contains(r.errJSON(t)["hint"].(string), want) {
+		t.Fatalf("no %q in %s", want, r.err)
 	}
 	if r := h.run("logout"); r.code != 0 {
 		t.Fatal(r.err)

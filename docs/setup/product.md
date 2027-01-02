@@ -463,13 +463,9 @@ The sample product connects GitHub only. Its `connect` takes the connector and t
   `outside_ceiling` or `turned_off`: `github` is missing in step 3 or 4.
 - **GitLab, Mattermost or mail isn't offered,** and `not_offered` is `needs_operator`, or `no_oauth_app` for GitLab: no server is
   admitted ([step 11](#11-let-customers-paste-tokens)). If kelso's page says that accounts on a server can't be connected, that one isn't.
-- **Nothing connects after the gateway was restarted or upgraded.** On `localhost` the brokers lose its network. Make
-  their containers anew; the volumes stay:
-
-  ```sh
-  (cd ~/kelso && docker compose -f compose.yaml -f pool.yaml up -d --force-recreate --no-deps broker pool)
-  ```
-
+- **The pool lost the gateway after the installer ran again:** a pool on `localhost` from before the broker had a network
+  of its own shared the gateway's, which went with the old container. Make the pool's container anew; its volume stays:
+  `(cd ~/kelso && docker compose -f compose.yaml -f pool.yaml up -d pool)`. The installer's end says so too.
 - **Docker Compose warns about orphan containers:** it means the pool; never add `--remove-orphans`, which removes it.
 
 ## Before real customers

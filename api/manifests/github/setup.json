@@ -137,7 +137,7 @@
             "label": "github.com/settings/tokens/new",
             "url": "https://github.com/settings/tokens/new?scopes=repo"
           },
-          "text": "Or create a classic token with the repo scope (and delete_repo only if the connection may delete repositories); it reaches every repository you can."
+          "text": "Or, in place of steps 1 and 2, create a classic token with the repo scope (and delete_repo only if the connection may delete repositories); it reaches every repository you can."
         },
         {
           "show": "token_command",

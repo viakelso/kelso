@@ -5552,6 +5552,8 @@ export interface components {
             compose: boolean;
             /** @description No public authority vouches for the certificate the gateway serves here, so a CLI needs --tls-binding-only with the gateway identity. False too when a proxy serves the certificate: the gateway doesn't see that one. */
             private_ca: boolean;
+            /** @description Where the kelso CLI is on the gateway's host, when the gateway's address leads only there and a bare kelso isn't this CLI: an absolute path of letters, digits and . _ / - that goes into a command as it is. Absent otherwise. */
+            cli?: string;
         };
         Passkey: {
             id: string;
