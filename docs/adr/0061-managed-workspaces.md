@@ -1,6 +1,6 @@
 # ADR-0061: Let an outside product run workspaces for its customers, within limits the operator sets
 
-- Status: proposed; not built
+- Status: proposed; largely built, as the state at the top of 37 says
 - Date: 2026-12-30
 - Deciders: owner, maintainers
 - Related: [37 Managed workspaces](../design/37-managed-workspaces.md) (the design),

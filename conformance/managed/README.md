@@ -2,6 +2,7 @@
 
 For whoever builds a product on managed workspaces, or the gateway's side of them. The rules are in
 [design 37](../../docs/design/37-managed-workspaces.md), the shapes in [the OpenAPI document](../../api/openapi/kelso.v1.yaml).
+New to kelso? [Build a product on kelso](../../docs/setup/product.md) comes first.
 
 - `fake`: a gateway in memory, with the broker and the service it needs. It speaks HTTPS on loopback and follows the
   contract: DPoP with a nonce each time, assertions, the refusals, both state machines, one event queue.
@@ -103,6 +104,10 @@ counts only their requests. Other customers may connect, call and delete at the 
 
 ## Using the TypeScript sample
 
+[Build a product on kelso](../../docs/setup/product.md) starts a small product made of the sample, with one command:
+[managed-product-main.ts](../../web/packages/sdk-ts/examples/managed-product-main.ts) adds the HTTPS server, a test
+sign-in and the store for tests. This section is for a program of your own.
+
 The sample and the fragments below are TypeScript modules, not a complete `main.ts` that `node main.ts` starts.
 The SDK is not published: use the source checkout, preserving the sample's relative imports, or link the local
 `web/packages/sdk-ts` package into your own project.
@@ -120,8 +125,9 @@ methods describe the transactions your store must preserve. You also supply an H
 handler that passes the returned address to `product.connected`, and the person's authenticated browser session.
 The factory below creates a client; it does not start that server.
 
-The real gateway currently ignores `kelso_work` and returns no work-state field. It keeps one logical reader session
-and one agents' session per user across assertions, until the user is removed. This is safe but asks more: accumulated
+The real gateway currently ignores `kelso_work` and returns no work-state field. It keeps one session for a user's own
+tokens and one for all their agents across assertions, until the user is removed. In an `interactive` product each of the
+user's own tokens reads under a separate session, which marks neither. This is safe but asks more: accumulated
 taint does not clear when a new conversation begins. A product still states the starting taint of older material it
 hands to an agent, as design 37 requires. Work keys remain a later feature.
 
@@ -193,7 +199,7 @@ import { readFileSync } from "node:fs";
 
 import { importClientKey, type PrivateJWK } from "../src/app";
 import { createDPoPKey } from "../src/dpop";
-import { Product, type Store } from "./managed-product";
+import { Product, type ProductOptions, type Store } from "./managed-product";
 
 interface Info {
   gateway: string;
@@ -203,7 +209,7 @@ interface Info {
   return_url: string;
 }
 
-export async function productFromInfo(file: string, store: Store): Promise<Product> {
+export async function productFromInfo(file: string, store: Store, more: Partial<ProductOptions> = {}): Promise<Product> {
   const info = JSON.parse(readFileSync(file, "utf8")) as Info;
   return new Product({
     issuer: info.gateway,
@@ -215,6 +221,7 @@ export async function productFromInfo(file: string, store: Store): Promise<Produ
     actDPoP: await createDPoPKey(),
     store,
     poll: 50,
+    ...more,
   });
 }
 ```

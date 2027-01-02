@@ -6,6 +6,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- [Build a product on kelso](docs/setup/product.md) is a guide from nothing to the first customer's call. Its small product starts with
+  `pnpm sample-product FOLDER` in `web/packages/sdk-ts`. The buttons of the fake gateway's pages now work in a real browser.
+
+- The installer no longer stops on macOS with `unbound variable` while it waits for the gateway.
+
 - A service's own question in Approvals is answered, not approved. The button says "Send this answer with passkey", and the
   page, the history and the audit log name what was chosen, also when it was "Don't allow". Hard to read addresses get a
   second line, marked as kelso's reading, below the service's exact words. The time until which the service waits is shown

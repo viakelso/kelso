@@ -2680,7 +2680,7 @@ main() {
 	state_set tls "$TLS"
 
 	start kelso-gateway
-	say "Waiting for the gateway at $ORIGIN…"
+	say "Waiting for the gateway at ${ORIGIN}…"
 	wait_until 300 "the gateway at $ORIGIN" gateway_up
 	GW_STOPPED=
 	# Only now does the address open.
