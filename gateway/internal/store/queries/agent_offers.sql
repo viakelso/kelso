@@ -39,11 +39,29 @@ WHERE workspace_id = @workspace_id AND id = @id AND owner_user_id = @was::text A
 RETURNING *;
 
 -- name: SetAgentResponsible :one
--- Only an active member can be asked about it.
-UPDATE agents a SET responsible = @responsible::text
+-- Only an active member can be asked about it. Everybody replaced in the last 7 days stays noted, since two changes can come before
+-- somebody looks. Whoever makes a change knows of it and isn't.
+UPDATE agents a SET responsible = @responsible::text,
+  responsible_was = CASE a.responsible WHEN @responsible::text THEN a.responsible_was ELSE (
+    SELECT coalesce(jsonb_object_agg(w.key, w.value), '{}')
+    FROM jsonb_each_text(a.responsible_was || CASE WHEN a.responsible IS NULL THEN '{}' ELSE jsonb_build_object(a.responsible, clock_timestamp()) END) w
+    WHERE w.key NOT IN (@responsible::text, @by::text) AND w.value::timestamptz > clock_timestamp() - interval '7 days') END,
+  responsible_since = CASE a.responsible WHEN @responsible::text THEN a.responsible_since ELSE clock_timestamp() END
 WHERE a.workspace_id = @workspace_id AND a.id = @id AND a.owner_user_id IS NULL AND a.status = 'active'
   AND EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = a.workspace_id AND u.id = @responsible::text AND u.status = 'active')
 RETURNING *;
+
+-- name: AgentsAskedAbout :many
+-- The agents of the workspace about which somebody is asked, and for 7 days after a change those about which they no longer are, with
+-- who is asked instead. changed_at is the epoch for what didn't change in that time.
+SELECT a.id, a.name, coalesce(a.responsible = @user_id::text, false)::boolean AS asked,
+  coalesce(nullif(u.display_name, ''), u.handle, a.responsible, '')::text AS now_named,
+  coalesce(CASE WHEN c.at > clock_timestamp() - interval '7 days' THEN c.at END, 'epoch')::timestamptz AS changed_at
+FROM agents a LEFT JOIN users u ON u.workspace_id = a.workspace_id AND u.id = a.responsible
+CROSS JOIN LATERAL (SELECT CASE a.responsible WHEN @user_id::text THEN a.responsible_since ELSE (a.responsible_was->>(@user_id::text))::timestamptz END AS at) c
+WHERE a.workspace_id = @workspace_id AND a.owner_user_id IS NULL AND a.status = 'active'
+  AND (a.responsible = @user_id::text OR c.at > clock_timestamp() - interval '7 days')
+ORDER BY a.name, a.id;
 
 -- name: RevokeHelpersOf :many
 -- The agents that an agent registered, and theirs: they belong to its person, so none goes over with it.
