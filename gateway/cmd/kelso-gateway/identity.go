@@ -65,7 +65,7 @@ func cmdIdentityRotate(ctx context.Context, args []string, stdout, stderr io.Wri
 		return errors.New("identity rotate needs --yes: brokers and CLIs accept the new key only through the chain the old key signs")
 	}
 	st := state{dir: *dir}
-	kr, unlock, err := st.lockedKeyring(ctx, false, stderr)
+	kr, unlock, err := st.lockedKeyring(ctx, stderr)
 	if err != nil {
 		return err
 	}
@@ -75,5 +75,6 @@ func cmdIdentityRotate(ctx context.Context, args []string, stdout, stderr io.Wri
 		return err
 	}
 	fmt.Fprintln(stdout, "new gateway identity", gatewayid.Fingerprint(gatewayid.GID(pub)), "- restart the gateway to serve it")
+	fmt.Fprintln(stdout, "make a new keyring export now (keys export --to-recovery-key): older exports would bring back the old identity")
 	return nil
 }

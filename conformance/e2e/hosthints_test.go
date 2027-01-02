@@ -26,7 +26,7 @@ var hostGrammar = map[string]map[string][]string{
 		"tls":          {"bind"},
 		"identity":     {"rotate"},
 		"admin":        {"restored", "enrol-code", "join-token", "approve-broker", "apps", "managing-apps", "managed-workspaces", "broker-pools", "browser-gone", "audit-pin", "audit-outbox", "unreachable-accounts", "audit-export", "upstream", "confirmations", "access-limits"},
-		"keys":         {"export", "restore", "rotate-root", "prune-root", "rotate-signing", "rotate-mac", "rotate-workspace", "rewrap"},
+		"keys":         {"export", "restore", "rotate-root", "prune-root", "rotate-signing", "rotate-mac", "rotate-workspace", "rewrap", "seal", "unseal"},
 		"recovery-key": {"show", "new"},
 	},
 	"kelso-broker": {

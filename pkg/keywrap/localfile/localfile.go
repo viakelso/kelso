@@ -11,6 +11,8 @@
 //     (Ed25519, the signing purposes) and MAC (HMAC-SHA-256, purpose mac) operate inside it.
 //   - A keyring belongs to one process at a time. Processes that change it offline (rotate, prune, init) take its
 //     writer lock (Lock) first, so two of them can't each write a copy that lacks the other's change.
+//   - The file is plain by default. It can be sealed by a key service (Seal, Open): then a copy of it opens only with
+//     that service.
 //
 // Keys are created by Rotate: the first Rotate for a workspace and purpose creates version 1.
 package localfile
@@ -106,6 +108,7 @@ type Keyring struct {
 	path string
 	mu   sync.RWMutex
 	f    file
+	seal *seal // nil for a plain file
 
 	// Test hooks.
 	beforeRename func() error
@@ -120,12 +123,13 @@ var (
 // Create writes a new, empty keyring file at path with mode 0600, creating its directory with mode 0700 if
 // needed. It refuses to overwrite an existing file.
 func Create(path string) error {
+	return CreateFrom(context.Background(), path, nil, "", nil)
+}
+
+// create writes b to a new file at path.
+func create(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("localfile: create directory: %w", err)
-	}
-	b, err := encode(file{V: FormatVersion, Keys: []fileKey{}})
-	if err != nil {
-		return err
 	}
 	fh, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // path is operator configuration
 	if errors.Is(err, os.ErrExist) {
@@ -154,35 +158,22 @@ func Create(path string) error {
 //
 // A symlinked path is resolved once here, so later replacements write the real file. The directory holding the file
 // must not be writable by group or others, or another user could delete or swap the keyring.
+//
+// A sealed file is ErrSealed: Open reads both kinds.
 func New(path string) (*Keyring, error) {
-	resolved, err := filepath.EvalSymlinks(path)
+	path, b, err := read(path)
 	if err != nil {
-		return nil, fmt.Errorf("localfile: open keyring: %w", err)
+		return nil, err
 	}
-	path = resolved
-	dst, err := os.Stat(filepath.Dir(path))
-	if err != nil {
-		return nil, fmt.Errorf("localfile: stat keyring directory: %w", err)
+	if _, sealed, err := decodeSealed(b); err != nil {
+		return nil, err
+	} else if sealed {
+		return nil, ErrSealed
 	}
-	if dst.Mode().Perm()&0o022 != 0 {
-		return nil, ErrInsecureFile
-	}
-	fh, err := os.Open(path) //nolint:gosec // path is operator configuration
-	if err != nil {
-		return nil, fmt.Errorf("localfile: open keyring: %w", err)
-	}
-	defer fh.Close()
-	st, err := fh.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("localfile: stat keyring: %w", err)
-	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 || !ownedByCurrentUser(st) {
-		return nil, ErrInsecureFile
-	}
-	b, err := io.ReadAll(io.LimitReader(fh, MaxFileSize+1))
-	if err != nil {
-		return nil, fmt.Errorf("localfile: read keyring: %w", err)
-	}
+	return openPlain(path, b)
+}
+
+func openPlain(path string, b []byte) (*Keyring, error) {
 	if len(b) > MaxFileSize {
 		return nil, errors.New("localfile: keyring file too large")
 	}
@@ -191,6 +182,42 @@ func New(path string) (*Keyring, error) {
 		return nil, err
 	}
 	return &Keyring{path: path, f: f}, nil
+}
+
+// read returns the content of a private keyring file, and its path without symlinks.
+func read(path string) (string, []byte, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", nil, fmt.Errorf("localfile: open keyring: %w", err)
+	}
+	path = resolved
+	dst, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return "", nil, fmt.Errorf("localfile: stat keyring directory: %w", err)
+	}
+	if dst.Mode().Perm()&0o022 != 0 {
+		return "", nil, ErrInsecureFile
+	}
+	fh, err := os.Open(path) //nolint:gosec // path is operator configuration
+	if err != nil {
+		return "", nil, fmt.Errorf("localfile: open keyring: %w", err)
+	}
+	defer fh.Close()
+	st, err := fh.Stat()
+	if err != nil {
+		return "", nil, fmt.Errorf("localfile: stat keyring: %w", err)
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 || !ownedByCurrentUser(st) {
+		return "", nil, ErrInsecureFile
+	}
+	b, err := io.ReadAll(io.LimitReader(fh, maxSealedSize+1))
+	if err != nil {
+		return "", nil, fmt.Errorf("localfile: read keyring: %w", err)
+	}
+	if len(b) > maxSealedSize {
+		return "", nil, errors.New("localfile: keyring file too large")
+	}
+	return path, b, nil
 }
 
 func encode(f file) ([]byte, error) {
@@ -640,6 +667,11 @@ func (k *Keyring) commit(next file) error {
 	if err != nil {
 		return err
 	}
+	if k.seal != nil {
+		if b, err = k.seal.encode(b); err != nil {
+			return err
+		}
+	}
 	if err := k.replace(b); err != nil {
 		return err
 	}
@@ -698,7 +730,11 @@ func (k *Keyring) replace(b []byte) (err error) {
 	if !bytes.Equal(back, b) {
 		return errors.New("localfile: keyring read back differs from what was written; keeping the old keyring")
 	}
-	if _, err = decode(back); err != nil {
+	check := decode
+	if k.seal != nil {
+		check = k.seal.decode
+	}
+	if _, err = check(back); err != nil {
 		return err
 	}
 	if k.beforeRename != nil {

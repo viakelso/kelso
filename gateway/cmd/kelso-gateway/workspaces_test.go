@@ -106,7 +106,7 @@ func newSides(t *testing.T, mod ...func(*serveFlags)) (home, other *side, op *fa
 		return g.keys.Provision(ctx, q, wsp)
 	})
 	sd := state{dir: dir}
-	kr, err := sd.keyring(false)
+	kr, err := sd.keyring(context.Background(), false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

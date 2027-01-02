@@ -29,6 +29,7 @@ More about particular services:
 - [Mattermost](mattermost.md)
 - [Approval notifications](notifications.md)
 
+Running kelso on AWS: [Sealing the keyring with AWS KMS](aws-kms.md).
 For automation that has to go on when people leave, make [an agent of the workspace](workspace-agents.md).
 
 [Permission settings](../design/30-agent-permissions.md) explains Full access, Ask for changes and the narrower choices.

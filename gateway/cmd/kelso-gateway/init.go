@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -99,7 +100,13 @@ func conversions() []store.Conversion {
 }
 
 // checkUpgrade is init --check.
-func checkUpgrade(ctx context.Context, stdout io.Writer) error {
+func checkUpgrade(ctx context.Context, st state, stdout io.Writer) error {
+	// A gateway in service doesn't notice that the KMS key of its keyring is gone. Once it is stopped it couldn't start again.
+	if _, err := os.Stat(st.path("keyring.json")); err == nil {
+		if _, err := st.keyring(ctx, false, ""); err != nil {
+			return fmt.Errorf("the keyring doesn't open, so the gateway would not start again once it is stopped: %w", err)
+		}
+	}
 	dsn, err := secretEnv("KELSO_MIGRATE_DATABASE_URL")
 	if err != nil {
 		return err
@@ -135,12 +142,13 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	asJSON := fs.Bool("json", false, "print the result as one line of JSON (for the installer and scripts); progress goes to stderr")
 	tunnelOrigin := fs.String("tunnel-origin", env("KELSO_TUNNEL_ORIGIN", ""),
 		"the origin brokers dial when the tunnel has its own listener (serve --tunnel-origin): the join command names it")
+	kmsKey := fs.String("kms-key", "", "make the keyring sealed from the start: "+kmsKeyUsage)
 	upf := addUpstreamFlags(fs, "upstream-")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *check {
-		return checkUpgrade(ctx, stdout)
+		return checkUpgrade(ctx, state{dir: *dir}, stdout)
 	}
 	upf.set = flagsGiven(fs)
 	withUpstream := *upf.issuer != ""
@@ -151,11 +159,18 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 	}
 	st := state{dir: *dir}
-	kr, unlock, err := st.lockedKeyring(ctx, true, stderr)
+	unlock, err := st.lockKeyring(ctx, true, stderr)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	kr, err := st.keyring(ctx, true, *kmsKey)
+	if err != nil {
+		return err
+	}
+	if _, key, _ := kr.SealedBy(); *kmsKey != "" && key != *kmsKey {
+		return errors.New("the gateway has a keyring already, and that KMS key doesn't seal it: run kelso-gateway keys seal --kms-key")
+	}
 	pub, created, err := system.InitIdentity(ctx, kr)
 	if err != nil {
 		return err
@@ -171,6 +186,12 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 	} else if err := ensureRoot(ctx, kr); err != nil {
 		return err
+	}
+	if *kmsKey != "" {
+		fmt.Fprintf(stderr, "the keyring is sealed by %s.\n%s\n", *kmsKey, sealProtects)
+		if _, err := sayRecoveryCopy(ctx, st, kr, stderr); err != nil {
+			return err
+		}
 	}
 	res := initResult{GatewayIdentity: gatewayid.Fingerprint(gatewayid.GID(pub)), IdentityCreated: created}
 	// What init did, printed once at the end: sections for people, one JSON object for scripts. Migrations are

@@ -212,8 +212,9 @@ flowchart TB
 
 - **One root key per deployment wraps each workspace's keys**
   ([ADR-0046](../adr/0046-root-key-and-workspace-keys-in-the-database.md)). The root key never leaves its backend:
-  by default the keyring file (0600, refuses to start if group or world-readable), next to the gateway identity key;
-  a KMS key or OpenBao/Vault transit is planned. Each workspace's keys (one per purpose and version) are stored in
+  by default the keyring file (0600, refuses to start if group or world-readable), next to the gateway identity key.
+  An AWS KMS key can [seal that file](../adr/0069-seal-the-keyring-file-with-a-kms-key.md), so that a copy of it doesn't
+  open; a root key inside a KMS or in OpenBao/Vault transit is planned. Each workspace's keys (one per purpose and version) are stored in
   the database wrapped by it, with the workspace id, purpose, key id, version and algorithm as associated data (KMS:
   encryption context), so a wrapped key moved to another workspace doesn't open. `envelope` implements `KeyWrapper`
   over `rootkey.Root` and that store; a workspace could get a key of its own behind the same interface.

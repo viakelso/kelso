@@ -1,6 +1,7 @@
 # ADR-0046: One root key per deployment wraps each workspace's keys, which the database keeps
 
-- Status: accepted; amends [ADR-0012](0012-envelope-encryption-keywrapper.md)
+- Status: accepted; amends [ADR-0012](0012-envelope-encryption-keywrapper.md); its AWS KMS row is amended below
+  ([A KMS key seals the file](#a-kms-key-seals-the-file))
 - Date: 2026-12-09
 - Deciders: maintainers
 - Related: [ADR-0012](0012-envelope-encryption-keywrapper.md) (amends its "one KEK per tenant per purpose" in the
@@ -82,7 +83,7 @@ which grows with the number of workspaces even when most of them are idle.
    | Backend | Root key | AAD | Rotation | Status |
    |---|---|---|---|---|
    | Keyring file (default, self-hosted) | `PurposeRoot` under `wsp_deployment` in `keyring.json` | AES-GCM associated data | new keyring version; old versions kept until pruned | built |
-   | AWS KMS | one symmetric key | `EncryptionContext` (the AAD under one key) | on-demand or yearly key rotation; the adapter counts rotations for `Ref.Version` | `rootkey.Client` adapter, later |
+   | AWS KMS | one symmetric key | `EncryptionContext` (the AAD under one key) | on-demand or yearly key rotation; the adapter counts rotations for `Ref.Version` | not built; [a KMS key seals the keyring file](#a-kms-key-seals-the-file) instead |
    | Google Cloud KMS | one `ENCRYPT_DECRYPT` key | `additionalAuthenticatedData` | new primary version | adapter later |
    | Vault/OpenBao transit | one `aes256-gcm96` key | `associated_data` | `rotate`, `min_decryption_version` to retire | adapter later |
    | PKCS#11 | an AES key on the token | GCM AAD | new key object | later |
@@ -150,6 +151,25 @@ as before.
 - Signing keys are no longer non-exportable from a KMS or HSM. An install that needs that keeps them in a KMS-backed
   KeyWrapper for its workspace (point 9).
 - Each key operation reads its stored row: one short read per call, besides the key record `keys.Manager` reads.
+
+## A KMS key seals the file
+
+Amended on 2027-01-02 ([ADR-0069](0069-seal-the-keyring-file-with-a-kms-key.md)). With AWS KMS, the root key stays in the keyring file,
+and a KMS key seals that file. KMS is asked once, when the gateway starts, and not for each workspace key as point 8 foresaw.
+
+What this gives up, against a root key inside KMS:
+
+- **The root key is in the gateway's memory.** Somebody who breaks into the running machine can copy it, and can then open the
+  workspaces' keys in any copy of the database that they have, also after they are locked out, until the root key is rotated
+  and for older copies for good. With a root key inside KMS they could only ask KMS while they are in. But they could ask for
+  every workspace key in that time, and keep the answers.
+- **KMS logs one opening for each start,** not one for each workspace key. What an intruder opens doesn't show there.
+- **Disabling the KMS key doesn't stop a running gateway.** With a root key inside KMS it would stop within the five minutes of
+  the key cache.
+
+What it gives: an outage of KMS doesn't touch a running gateway, the recovery export opens the database without KMS, the file's
+identity key is protected too, and the broker, which destroys single key versions at once, works the same way. A root key inside
+KMS can still be added behind `rootkey.Client`.
 
 ## Signing keys
 

@@ -433,9 +433,10 @@ database and the state directory hold only ciphertext and public values, and the
      /dev/stdin < keyring-DATE.json` (`-e` with a name only passes the value from the environment, never on a
      command line), and `unset KELSO_RECOVERY_KEY`.
 3. **The rest of the state directory** (`KELSO_STATE_DIR`; compose: the `gateway` volume, mounted at
-   `/home/nonroot`): `gateway.json` (workspace and origin), `identity-chain.json`, `tls-keys.json`, `recovery.pub` and
-   `audit-pins/` (the audit log's anchor, sealed under the workspace's data key). Copy it **without** `keyring.json`:
-   that file is the unsealed keyring, and a copy of it next to the dump defeats step 2. Copy it with every dump:
+   `/home/nonroot`): `gateway.json` (workspace and origin), `identity-chain.json`, `tls-keys.json`, `recovery.pub`,
+   `keyring-exported.json` and `audit-pins/` (the audit log's anchor, sealed under the workspace's data key). Copy it **without** `keyring.json`:
+   unless [a KMS key seals it](../setup/aws-kms.md), that file holds the keys in the clear, and a copy of it next to the dump
+   defeats step 2. Sealed, a copy is no substitute for the export: it opens only with the KMS key. Copy the rest with every dump:
    `identity rotate` changes `identity-chain.json`, and the pins move with every checkpoint. After `keys restore`,
    copy these files back next to the restored keyring, owned by the gateway's user (compose: uid 65532; the image
    has no shell, so use any image with `tar`, e.g. the pinned Postgres image, with the `gateway` volume mounted, and

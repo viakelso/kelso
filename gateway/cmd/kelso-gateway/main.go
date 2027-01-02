@@ -90,7 +90,11 @@ commands:
   admin audit-export  write the audit log up to its latest checkpoint for offline verification (--out FILE|-;
                     --from SEQ): kelso audit verify-approval --export FILE
   keys export       seal the keyring to the recovery key (--to-recovery-key --out FILE)
-  keys restore      restore a keyring export into an empty state directory (--from FILE; the key on stdin)
+  keys restore      restore a keyring export into an empty state directory (--from FILE; the key on stdin;
+                    --kms-key ARN seals it)
+  keys seal         seal the keyring file with an AWS KMS key (--kms-key ARN), so that a copy of it doesn't open without
+                    that key; the gateway then needs KMS to start. It doesn't protect a running machine. keys unseal
+                    makes it a plain file again. Needs a keyring export first, or --without-recovery-copy
   keys rotate-root  rotate the root key and rewrap every workspace's keys under it, with the gateway stopped
                     (--rewrap-only finishes an interrupted run; ADR-0046)
   keys prune-root   retire the old root key versions no stored key and no backup still needs
@@ -187,6 +191,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	case "keys":
 		if len(args) > 1 && (args[1] == "export" || args[1] == "restore") {
 			return cmdKeys(ctx, args[1], args[2:], os.Stdin, stdout, stderr)
+		}
+		if len(args) > 1 && (args[1] == "seal" || args[1] == "unseal") {
+			return cmdKeysSeal(ctx, args[1], args[2:], stdout, stderr)
 		}
 		if len(args) > 1 && args[1] == "rotate-root" {
 			return cmdKeysRotateRoot(ctx, args[2:], stdout, stderr)
