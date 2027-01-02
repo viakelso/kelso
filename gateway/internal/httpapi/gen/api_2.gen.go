@@ -845,6 +845,9 @@ type Connection struct {
 
 // ConnectionAbilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
 type ConnectionAbilities struct {
+	// Agents Present where the service's provider lets AI agents in only by its MCP servers from a date on. It is the provider's rule and no setting of kelso. Every login and app counts as an agent unless its person or an admin stated that no AI agent or model is behind it, which kelso can't check.
+	Agents *ConnectionAgents `json:"agents,omitempty"`
+
 	// History history: reading everything from a date on in one go. Ordinary reads don't depend on it.
 	History *ConnectionAbility `json:"history,omitempty"`
 

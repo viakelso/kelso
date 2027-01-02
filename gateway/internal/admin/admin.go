@@ -123,6 +123,8 @@ type Config struct {
 	// Histories, optional, says of connections whether the caller may read whole histories there (*catalog.Catalog.Histories).
 	// Without it connections carry no history ability.
 	Histories func(ctx context.Context, p core.Principal, cons ...core.ConnectionID) (map[core.ConnectionID]catalog.Ability, error)
+	// AgentRules, optional, says of connections what a rule of the service's provider about AI agents means there (*catalog.Catalog.AgentRules).
+	AgentRules func(ctx context.Context, wsp core.WorkspaceID, cons ...core.ConnectionID) (map[core.ConnectionID]catalog.AgentRule, error)
 	// Hosts, optional, enrols and changes browser hosts (*tunnelhub.Hub). Without it their routes are unavailable.
 	Hosts BrowserHosts
 	// Cut, optional, ends a browser host's connections numbered below below on every gateway process, and names those

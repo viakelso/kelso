@@ -1763,6 +1763,24 @@ func (e ConnectionAdoptScope) Valid() bool {
 	}
 }
 
+// Defines values for ConnectionAgentsWay.
+const (
+	ConnectionAgentsWayApi  ConnectionAgentsWay = "api"
+	ConnectionAgentsWayTool ConnectionAgentsWay = "tool"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionAgentsWay enum.
+func (e ConnectionAgentsWay) Valid() bool {
+	switch e {
+	case ConnectionAgentsWayApi:
+		return true
+	case ConnectionAgentsWayTool:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectionCreateScope.
 const (
 	ConnectionCreateScopePersonal ConnectionCreateScope = "personal"
@@ -1880,6 +1898,7 @@ func (e ConnectionHealthFixAction) Valid() bool {
 // Defines values for ConnectionHealthIssueCode.
 const (
 	ConnectionHealthIssueCodeAccountMismatch       ConnectionHealthIssueCode = "account_mismatch"
+	ConnectionHealthIssueCodeAgentSignInMissing    ConnectionHealthIssueCode = "agent_sign_in_missing"
 	ConnectionHealthIssueCodeBrokerOffline         ConnectionHealthIssueCode = "broker_offline"
 	ConnectionHealthIssueCodeBrokerUnassigned      ConnectionHealthIssueCode = "broker_unassigned"
 	ConnectionHealthIssueCodeCallsFailing          ConnectionHealthIssueCode = "calls_failing"
@@ -1906,6 +1925,8 @@ const (
 func (e ConnectionHealthIssueCode) Valid() bool {
 	switch e {
 	case ConnectionHealthIssueCodeAccountMismatch:
+		return true
+	case ConnectionHealthIssueCodeAgentSignInMissing:
 		return true
 	case ConnectionHealthIssueCodeBrokerOffline:
 		return true
@@ -6583,6 +6604,9 @@ type CatalogOp struct {
 		Connection          string                      `json:"connection"`
 		Label               *string                     `json:"label,omitempty"`
 		Outcome             CatalogOpConnectionsOutcome `json:"outcome"`
+
+		// ProviderRule Present where a rule of the service's provider leaves the caller no way to the operation, as a sentence: every call is refused as `provider_rule`, whatever outcome says. No setting of kelso changes that.
+		ProviderRule *string `json:"provider_rule,omitempty"`
 	} `json:"connections"`
 	Effects      []string      `json:"effects"`
 	Hash         string        `json:"hash"`
@@ -7435,6 +7459,9 @@ type ConnectionScope string
 
 // ConnectionAbilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
 type ConnectionAbilities struct {
+	// Agents Present where the service's provider lets AI agents in only by its MCP servers from a date on. It is the provider's rule and no setting of kelso. Every login and app counts as an agent unless its person or an admin stated that no AI agent or model is behind it, which kelso can't check.
+	Agents *ConnectionAgents `json:"agents,omitempty"`
+
 	// History history: reading everything from a date on in one go. Ordinary reads don't depend on it.
 	History *ConnectionAbility `json:"history,omitempty"`
 
@@ -7481,6 +7508,46 @@ type ConnectionAdopt struct {
 
 // ConnectionAdoptScope defines model for ConnectionAdopt.Scope.
 type ConnectionAdoptScope string
+
+// ConnectionAgents Present where the service's provider lets AI agents in only by its MCP servers from a date on. It is the provider's rule and no setting of kelso. Every login and app counts as an agent unless its person or an admin stated that no AI agent or model is behind it, which kelso can't check.
+type ConnectionAgents struct {
+	// ApiOnly The operations that kelso reaches only by the API. Agents can't use them once in_force.
+	ApiOnly []struct {
+		Op    string `json:"op"`
+		Title string `json:"title"`
+	} `json:"api_only"`
+
+	// Detail The rule in a few sentences.
+	Detail string `json:"detail"`
+	From   Time   `json:"from"`
+
+	// InForce That time has come.
+	InForce bool `json:"in_force"`
+
+	// NextStep What an admin does so that agents can work here. Absent when nothing is missing or that isn't known.
+	NextStep *string `json:"next_step,omitempty"`
+
+	// Provider Whose rule it is.
+	Provider string `json:"provider"`
+
+	// RawRequests Whether the connector has raw requests, which agents can't use once in_force.
+	RawRequests bool `json:"raw_requests"`
+
+	// SignedIn Whether the connection holds the sign-in for those servers. Absent while the broker hasn't said.
+	SignedIn *bool `json:"signed_in,omitempty"`
+
+	// Url Where the provider says so.
+	Url string `json:"url"`
+
+	// Watches The watch kinds that agents can't use once in_force.
+	Watches []string `json:"watches"`
+
+	// Way How agents' calls of the operations that have both ways go to the service now: by its API, or by the tools of its MCP servers. It is tool as soon as the connection holds the sign-in for those servers, and for every connection once in_force.
+	Way ConnectionAgentsWay `json:"way"`
+}
+
+// ConnectionAgentsWay How agents' calls of the operations that have both ways go to the service now: by its API, or by the tools of its MCP servers. It is tool as soon as the connection holds the sign-in for those servers, and for every connection once in_force.
+type ConnectionAgentsWay string
 
 // ConnectionCallError The last call that failed after the policy decision, as its audit entry records it.
 type ConnectionCallError struct {
@@ -7649,7 +7716,7 @@ type ConnectionHealthFixAction string
 
 // ConnectionHealthIssue defines model for ConnectionHealthIssue.
 type ConnectionHealthIssue struct {
-	// Code daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+	// Code agent_sign_in_missing: the service's provider lets AI agents in only by its MCP servers, from a date on or already, and the connection has no sign-in for them (abilities.agents). A warning until that date, and info from then on. daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
 	Code ConnectionHealthIssueCode `json:"code"`
 	Fix  ConnectionHealthFix       `json:"fix"`
 
@@ -7661,7 +7728,7 @@ type ConnectionHealthIssue struct {
 	Summary string `json:"summary"`
 }
 
-// ConnectionHealthIssueCode daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+// ConnectionHealthIssueCode agent_sign_in_missing: the service's provider lets AI agents in only by its MCP servers, from a date on or already, and the connection has no sign-in for them (abilities.agents). A warning until that date, and info from then on. daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
 type ConnectionHealthIssueCode string
 
 // ConnectionHealthIssueSeverity defines model for ConnectionHealthIssue.Severity.

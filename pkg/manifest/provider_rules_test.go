@@ -23,25 +23,30 @@ func TestByTool(t *testing.T) {
 		routes  []Route
 		from    string
 		at      time.Time
+		signed  bool
 		byTool  bool
 		refused bool
 	}{
-		"both ways, before the date":    {grant.UseAgent, []Route{api, tool}, "2027-02-01T00:00:00Z", start.Add(-time.Second), false, false},
-		"both ways, from the date on":   {grant.UseAgent, []Route{api, tool}, "2027-02-01T00:00:00Z", start, true, false},
-		"unknown use counts as agent":   {"", []Route{api}, "2027-02-01T00:00:00Z", start, false, true},
-		"without an agent":              {grant.UseWithoutAgent, []Route{api, tool}, "2027-02-01T00:00:00Z", start, false, false},
-		"the API alone":                 {grant.UseAgent, []Route{api}, "2027-02-01T00:00:00Z", start, false, true},
-		"the tool alone, for everybody": {grant.UseWithoutAgent, []Route{tool}, "2027-02-01T00:00:00Z", start, true, false},
-		"no routes (mail)":              {grant.UseAgent, nil, "2027-02-01T00:00:00Z", start, false, true},
-		"a date nobody can read":        {grant.UseAgent, []Route{api}, "soon", start.AddDate(-50, 0, 0), false, true},
+		"both ways, before the date":    {grant.UseAgent, []Route{api, tool}, "2027-02-01T00:00:00Z", start.Add(-time.Second), false, false, false},
+		"both ways, from the date on":   {grant.UseAgent, []Route{api, tool}, "2027-02-01T00:00:00Z", start, false, true, false},
+		"unknown use counts as agent":   {"", []Route{api}, "2027-02-01T00:00:00Z", start, false, false, true},
+		"without an agent":              {grant.UseWithoutAgent, []Route{api, tool}, "2027-02-01T00:00:00Z", start, false, false, false},
+		"the API alone":                 {grant.UseAgent, []Route{api}, "2027-02-01T00:00:00Z", start, false, false, true},
+		"the tool alone, for everybody": {grant.UseWithoutAgent, []Route{tool}, "2027-02-01T00:00:00Z", start, false, true, false},
+		"no routes (mail)":              {grant.UseAgent, nil, "2027-02-01T00:00:00Z", start, false, false, true},
+		"before the date, signed in":    {grant.UseAgent, []Route{api, tool}, "2027-02-01T00:00:00Z", start.Add(-time.Second), true, true, false},
+		"signed in, without an agent":   {grant.UseWithoutAgent, []Route{api, tool}, "2027-02-01T00:00:00Z", start, true, false, false},
+		"signed in, no tool, before":    {grant.UseAgent, []Route{api}, "2027-02-01T00:00:00Z", start.Add(-time.Second), true, false, false},
+		"signed in, no tool, after":     {grant.UseAgent, []Route{api}, "2027-02-01T00:00:00Z", start, true, false, true},
+		"a date nobody can read":        {grant.UseAgent, []Route{api}, "soon", start.AddDate(-50, 0, 0), false, false, true},
 	} {
 		m := ruled(c.from)
-		byTool, rule := m.ByTool(Op{Routes: c.routes}, c.use, c.at)
+		byTool, rule := m.ByTool(Op{Routes: c.routes}, c.use, c.at, c.signed)
 		if byTool != c.byTool || (rule != nil) != c.refused {
 			t.Errorf("%s: by tool %t, refused %t", name, byTool, rule != nil)
 		}
 	}
-	if byTool, rule := (&Manifest{}).ByTool(Op{Routes: []Route{api, tool}}, grant.UseAgent, start); byTool || rule != nil {
+	if byTool, rule := (&Manifest{}).ByTool(Op{Routes: []Route{api, tool}}, grant.UseAgent, start, true); byTool || rule != nil {
 		t.Error("without a rule an operation with both ways takes the API")
 	}
 }

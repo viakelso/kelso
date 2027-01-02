@@ -40,6 +40,7 @@ func googleManifest(t *testing.T) *state.Manifests {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.ProviderRules = nil // these tests use the API on any day; provider_rule_test.go has the rules
 	token := "https://" + fakes.HostOAuth + fakes.OAuthTokenPath
 	for _, v := range m.Auth.Variants {
 		v.OAuth.AuthorizeURL, v.OAuth.TokenURL = "https://"+fakes.HostOAuth+fakes.OAuthAuthorizePath, token

@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi"
@@ -87,6 +88,9 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 	}); err != nil {
 		return nil, err
 	}
+	if hs.agents, err = a.agentRules(ctx, rows...); err != nil {
+		return nil, err
+	}
 	now := a.now()
 	out := gen.ListConnectionHealth200JSONResponse{Items: []gen.ConnectionHealthReport{}, GeneratedAt: now}
 	for _, c := range rows {
@@ -117,6 +121,9 @@ func (a *Admin) GetConnectionHealth(ctx context.Context, req gen.GetConnectionHe
 	}); err != nil {
 		return nil, err
 	}
+	if hs.agents, err = a.agentRules(ctx, c); err != nil {
+		return nil, err
+	}
 	in := hs.input(a, c, a.now())
 	in.holders = a.heldElsewhere(ctx, p, c)
 	if req.Params.Locale != nil {
@@ -135,7 +142,8 @@ type healthSources struct {
 	usage    []store.MCPUsageSinceRow // today's and yesterday's of every connection (health_usage.go)
 	// sharedPerson is the workspace's shared_person_accounts setting (14 Shared and personal connections).
 	sharedPerson bool
-	managed      bool // an app manages the workspace
+	managed      bool                                    // an app manages the workspace
+	agents       map[core.ConnectionID]catalog.AgentRule // agents.go, read apart from the rest
 }
 
 // maxHealthBrokers bounds the brokers read; a workspace has a handful.
@@ -220,7 +228,9 @@ type healthInput struct {
 	// locales.
 	help  map[string]manifests.GuideTrouble
 	usage []gen.ConnectionHealthUsage // of the servers with a daily limit
-	now   time.Time
+	// agents is what a rule of the service's provider about AI agents means here, nil without one.
+	agents *catalog.AgentRule
+	now    time.Time
 	// locale is the language of the summaries and fix labels (a language tag; "" is English).
 	locale string
 }
@@ -263,6 +273,9 @@ func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healt
 	}
 	if x, ok := hs.activity[c.ID]; ok {
 		in.activity = &x
+	}
+	if x, ok := hs.agents[core.ConnectionID(c.ID)]; ok {
+		in.agents = &x
 	}
 	if x, ok := hs.watches[c.ID]; ok {
 		in.watches = &x
@@ -563,6 +576,19 @@ func report(in healthInput) gen.ConnectionHealthReport {
 		r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodeWatchesPausedByPolicy, gen.Warning,
 			t.pausedByPolicy(w.PausedByPolicy),
 			gen.ConnectionHealthFixActionPolicyRule, t.allowReadOp, "kelso policy show"))
+	}
+
+	if in.agents != nil && lacksAgentSignIn(*in.agents) && !in.managed {
+		// Once the rule holds, the calls that it stops say so themselves, and who has no agents shouldn't be warned for good.
+		severity := gen.Warning
+		if in.agents.InForce {
+			severity = gen.Info
+		}
+		is := issue(gen.ConnectionHealthIssueCodeAgentSignInMissing, severity,
+			t.agentSignIn(in.agents.Rule.Provider, in.agents.Rule.Since(), in.agents.InForce),
+			gen.ConnectionHealthFixActionAddCredential, t.signInForAgents, "kelso connections show "+c.Label)
+		is.Help = ptr(agentNextStep(*in.agents, c.Label, configOf(c), false))
+		r.Issues = append(r.Issues, is)
 	}
 
 	if len(in.usage) > 0 {

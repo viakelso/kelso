@@ -709,6 +709,9 @@ func (a *Admin) withAbilities(ctx context.Context, p core.Principal, items []gen
 		}
 	}
 	managed := a.managed(ctx, string(p.Workspace))
+	if err := a.withAgents(ctx, p.Workspace, items, cons, managed); err != nil {
+		return err
+	}
 	var poolBroker core.BrokerID
 	poolRead := false
 	for i := range items {
@@ -724,7 +727,10 @@ func (a *Admin) withAbilities(ctx context.Context, p core.Principal, items []gen
 			if h.App != "" {
 				out.App = ptr(gen.ConnectionAbilityApp(h.App))
 			}
-			item.Abilities = &gen.ConnectionAbilities{History: &out}
+			if item.Abilities == nil {
+				item.Abilities = &gen.ConnectionAbilities{}
+			}
+			item.Abilities.History = &out
 		}
 		if m, ok := a.cfg.Registry.Manifest(item.Connector, item.ConnectorMajor); ok {
 			for _, st := range m.Streams {

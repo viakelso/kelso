@@ -587,11 +587,13 @@ provider_rules:
 There are two ways to a service: its **API** (an operation's request, a raw request, a mail verb) and a **tool** of its MCP
 server (called as such, or [by an operation](31-rules-and-reach.md#operations-through-a-tool)). From the date on:
 
-- **An operation that has both ways takes its tool** for an agent, and the API for everyone else and before the date. Its code asks
+- **An operation that has both ways takes its tool** for an agent, and the API for everyone else. Its code asks
   `kit.ByTool` which it is. The name, the input and the answer stay the same.
 - **A call with no way left is refused** as `provider_rule`, and kelso never steps back to the API. That is decided before the
   policy, so nobody is asked to approve what can't run, and a dry run says it too. Nothing was sent.
 - **It is decided again for each request.** A call that was approved before the date and runs after it is refused.
+- **A call whose tool needs a sign-in that the connection lacks** is refused before anybody is asked (`broker_refused`, with
+  `credential_missing`), and says what an admin does.
 - **The broker decides by itself**, by its own manifest and clock ([06](06-broker-protocol-and-grants.md#the-use-and-a-providers-rule)).
   It takes the gateway's word for the use.
 - **The log says both:** `use` in the entry of each call, and `way` once something was sent ([12](12-audit-log.md#entry-shape)).
@@ -599,6 +601,25 @@ server (called as such, or [by an operation](31-rules-and-reach.md#operations-th
   person can do. One from before stays, gets nothing more, and its source says `provider_rule`. For whose use a watch is, is in
   [23 Source records](23-events-and-watches.md#source-records).
 - **The only way round is what is true of the caller:** its person or an admin states that no AI agent or model is behind it.
+
+**Before the date** an agent's call takes the tool already if the connection holds the sign-in for the service's MCP servers, so that people can
+move over in their own time; without it, and for what has no tool, it takes the API. What counts is which sign-ins the
+connection's broker last reported, never how a request ended: a tool call that fails isn't repeated by the API.
+
+**The rule is named before it stands in the way:**
+
+- **On the connection** (`abilities.agents`; its page and `kelso connections show`): whose rule it is and since when, which way
+  agents' calls take now, what agents lose (operations, watches, raw requests), and the sign-in that is missing with the next step. It lists
+  what kelso has only by the API, whether or not the service offers a tool for it.
+- **In the health report** as `agent_sign_in_missing`: a warning until the date. From then on it is info, since the calls that fail say so
+  themselves and a connection that no agent uses needs nothing.
+- **To an agent:** an operation with no way left is no tool and can't be found among them. The server instructions say that there are
+  such operations, and `kelso_session_info`, `kelso_ops_search` and `kelso_op_describe` name them with the rule. `GET /v1/catalog` says it in
+  `provider_rule` of the operation's connection.
+
+What this protects is the person's account at the service, whose terms they accepted. It is a limit from outside: only the provider can change
+it. kelso guarantees that no call of a use that isn't stated to be without an agent goes to the API from that day on. It can't
+check such a statement, and says so on the connection.
 
 **What kelso keeps and hands out later** follows the rule too, by the way it came. kelso looks at who gets it, and at the day it
 is handed out:
@@ -625,8 +646,12 @@ What an app does with data it has received, kelso can't follow.
 Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
 time as in RFC 3339, `provider` a short plain name and `url` an https address of at most 100 characters.
 
-**Not built yet:** no connector has such a rule. `abilities` and the pages don't show beforehand what a rule takes away. What an
-approver sees of a held call or of a withheld value doesn't ask by which way it came.
+Nor does it cover what an approver sees of a held call or a withheld value: a person looks at it to decide, not an agent.
+
+Google has such a rule ([below](#google-reading-by-its-mcp-servers)).
+
+**Not built yet:** the service's MCP servers for an account that is connected through an app
+([37](37-managed-workspaces.md)), where agents therefore have nothing from the date on.
 
 ## A daily limit
 
@@ -867,7 +892,10 @@ first. A name and a text are free text of whoever may edit the file.
 The three operations that read Drive (1.22.0), and `google.message.list`, `search` and `get`, `google.thread.get` and
 `google.label.list` (1.24.0), and `google.calendar.list`, `google.calendar.event.list` and `get` (1.25.0) have a second way: the tools
 of Google's MCP servers for Drive, Gmail and Calendar
-([31](31-rules-and-reach.md#operations-through-a-tool)). Nothing takes it yet, because no rule of the provider is in the manifest.
+([31](31-rules-and-reach.md#operations-through-a-tool)). Agents take it from 1 February 2027 on, and before that wherever the connection has the
+sign-in for it ([a provider's rule](#a-providers-rule), 1.28.0): Google's terms let an outside AI agent use these services by its MCP servers only.
+Everything else has the API alone, so agents lose it that day: sending, drafts, labels, the trash, changes of events, attachments of a
+mail, the mailbox history, both watches and raw requests.
 Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
 `mcp`) of their own, one for all. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the
 connection's own sign-in never goes to these servers. **One app is enough if it is marked for AI agents:** Google's API takes its

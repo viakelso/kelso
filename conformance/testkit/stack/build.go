@@ -15,10 +15,11 @@ import (
 //
 // The gateway and the broker are built with the kelso_e2e tag, which compiles in each one's end-to-end hook; with
 // its variables unset a hook does nothing, so the binaries then behave as released. The gateway's hook
-// (gateway/cmd/kelso-gateway/e2e_hook.go) is the one difference the stack uses: KELSO_E2E_AUDIT_CHECKPOINT_INTERVAL
+// (gateway/cmd/kelso-gateway/e2e_hook.go) takes KELSO_E2E_AUDIT_CHECKPOINT_INTERVAL, which
 // shortens the audit log's checkpoint interval (CheckpointInterval), so a reconciliation doesn't wait a minute for
 // the checkpoint that covers what it compares. The broker's points its connections at the fakes
-// (KELSO_E2E_SERVICES) and its watch scheduler at the stack's clock (KELSO_E2E_WATCH_CLOCK).
+// (KELSO_E2E_SERVICES) and its watch scheduler at the stack's clock (KELSO_E2E_WATCH_CLOCK). Both date the services' own
+// rules by KELSO_E2E_PROVIDER_RULES_FROM (ProviderRules).
 type Bins struct {
 	Gateway string // kelso-gateway with the kelso_e2e tag
 	Broker  string // kelso-broker with the kelso_e2e tag

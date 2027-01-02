@@ -103,6 +103,22 @@ func (k Known) App(u core.SlotUse) appuse.Whose {
 	}
 }
 
+// Holds reports whether one of the slots holds a credential on con. known is false while con's broker has reported nothing of it, or
+// couldn't read one of them.
+func (k Known) Holds(con core.ConnectionID, slots []string) (holds, known bool) {
+	known = len(k[con]) > 0
+	for _, name := range orDefault(slots) {
+		s, ok := k[con][name]
+		if ok && s.Occupied {
+			return true, true
+		}
+		if ok && s.NoList {
+			known = false
+		}
+	}
+	return false, known
+}
+
 // slotFor is the first slot for u that holds a credential, else the first that is known.
 func (k Known) slotFor(u core.SlotUse) (slot string, of appuse.Slot) {
 	for _, name := range orDefault(u.Slots) {

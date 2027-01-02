@@ -54,6 +54,23 @@ test("the connection explains Socket Mode availability before a watch is tried",
   await expect(page.getByTestId("connection-socket-mode-events")).toHaveText(detail);
 });
 
+test("the connection names the service's rule about AI agents and the next step before a call is refused", async ({ signedIn: page }) => {
+  const agents = {
+    provider: "Demo", url: "https://demo.example/terms", from: "2027-02-01T00:00:00Z", in_force: false, way: "api", signed_in: false,
+    api_only: [{ op: "demo.file.get", title: "Get a file" }], watches: ["demo.mail.received"], raw_requests: true,
+    detail: "From 2027-02-01 on, Demo lets AI agents in only by its MCP servers.", next_step: "An admin has to sign in.",
+  };
+  await page.route(`**/v1/connections/${github}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), abilities: { agents } } });
+  });
+  await go(page, `/connections/${github}`);
+  const row = page.getByTestId("connection-agents");
+  await expect(row).toContainText(agents.detail);
+  await expect(row).toContainText("From then on agents can't use what kelso has only by the API: Get a file, the watch demo.mail.received, raw requests.");
+  await expect(page.getByTestId("connection-agents-next")).toHaveText("The sign-in for agents is missing. An admin has to sign in.");
+});
+
 test("the new-connection form names the reach of a workspace with full access", async ({ signedIn: page }) => {
   await go(page, "/settings/permissions");
   await page.getByRole("radio", { name: /Full access/ }).click();

@@ -140,6 +140,7 @@ func googleManifest(t *testing.T) manifest.Manifest {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.ProviderRules = nil // these tests use the API on any day; provider_rule_test.go has the rules
 	return m
 }
 

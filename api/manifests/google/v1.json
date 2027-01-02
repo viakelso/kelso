@@ -2274,6 +2274,15 @@
       }
     }
   ],
+  "provider_rules": [
+    {
+      "from": "2027-02-01T00:00:00Z",
+      "provider": "Google",
+      "url": "https://workspace.google.com/terms/ai-tools/",
+      "use": "agent",
+      "way": "tool"
+    }
+  ],
   "rate_groups": {
     "calendar": {
       "assumption": "Google Calendar API default limit of 600 queries per minute per user for any registered app (10 per second); kelso assumes half of it",
@@ -2462,7 +2471,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.27.0",
+  "version": "1.28.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

@@ -36,6 +36,8 @@ type healthWords struct {
 	loosen                     string
 	dailyLimit                 func(server string, used, limit int) string
 	untilDayEnds               func(t time.Time) string
+	agentSignIn                func(provider string, from time.Time, inForce bool) string
+	signInForAgents            string
 	watchDegraded              func(n int) string
 	nothingToDo                string
 	pausedByPolicy             func(n int) string
@@ -118,6 +120,15 @@ var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a cred
 	untilDayEnds: func(t time.Time) string {
 		return "Make fewer calls until the service's day ends at " + t.UTC().Format("15:04") + " UTC"
 	},
+	agentSignIn: func(provider string, from time.Time, inForce bool) string {
+		when := "From " + from.UTC().Format(time.DateOnly) + " on, "
+		if inForce {
+			when = "Since " + from.UTC().Format(time.DateOnly) + ", "
+		}
+		return when + provider + " lets AI agents in only by its MCP servers (its own rule, not a setting of kelso), and this " +
+			"connection has no sign-in for them. Without it agents can't use the connection."
+	},
+	signInForAgents: "Add the sign-in for AI agents",
 	watchDegraded: func(n int) string {
 		return plural(n, "event source", "event sources") + " deliver events later than usual (the service limits or slows the polls)."
 	},

@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // e2eCheckpointEnv names the variable of the end-to-end hook. This file is compiled only with the kelso_e2e build
@@ -64,6 +65,25 @@ func e2eHubOptions(c *tunnelhub.Config, log *slog.Logger) error {
 	log.Warn("end-to-end test build: broker certificates live "+d.String()+" ("+e2eCertLifeEnv+
 		"); never run this binary in production", "cert_life", d.String())
 	c.CertLife = d
+	return nil
+}
+
+// e2eProviderRulesEnv names the variable that dates the services' own rules (provider_rules), here and in the broker.
+const e2eProviderRulesEnv = "KELSO_E2E_PROVIDER_RULES_FROM"
+
+// e2eProviderRules lets every rule of m's service begin at KELSO_E2E_PROVIDER_RULES_FROM (RFC 3339): the process has only the
+// real clock, and a test must not change its result on the day a service's rule begins.
+func e2eProviderRules(m *manifest.Manifest) error {
+	from := os.Getenv(e2eProviderRulesEnv)
+	if from == "" {
+		return nil
+	}
+	if _, err := time.Parse(time.RFC3339, from); err != nil {
+		return fmt.Errorf("%s: %w", e2eProviderRulesEnv, err)
+	}
+	for i := range m.ProviderRules {
+		m.ProviderRules[i].From = from
+	}
 	return nil
 }
 

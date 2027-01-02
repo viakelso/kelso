@@ -710,6 +710,9 @@ type OpDef struct {
 	Unkeep      string   `json:"-"`
 	UnkeepField string   `json:"-"`
 	UnkeepMatch []string `json:"-"`
+	// Barred is set where a rule of the service's provider leaves whoever asked no way to the op there (09 A provider's rule): what
+	// the rule tells them. Each call is refused with it. Not part of the op's API form.
+	Barred string `json:"-"`
 	// Browser is what the op does for the gateway at a browser provider (pkg/manifest browsers.go). Nobody else can call it.
 	Browser string `json:"-"`
 	// Labels are the op's label and description for people per locale, from the connector's message catalogs

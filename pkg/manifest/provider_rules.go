@@ -73,11 +73,14 @@ func (m *Manifest) WillForbid(use, way string) *ProviderRule {
 }
 
 // ByTool reports whether a call of op for use goes through its tool at now: when it has no other route, or a provider's rule
-// leaves only that. rule is the one that leaves op no way at all.
-func (m *Manifest) ByTool(op Op, use string, now time.Time) (tool bool, rule *ProviderRule) {
-	hasTool := UsesTools(op)
-	hasAPI := !hasTool || slices.ContainsFunc(op.Routes, func(rt Route) bool { return rt.Tool == nil })
+// leaves only that. With signedIn (the connection holds the sign-in for the tool's server) a rule still to begin is followed
+// already, so that people can move over before its date. rule is the one that leaves op no way at all.
+func (m *Manifest) ByTool(op Op, use string, now time.Time, signedIn bool) (tool bool, rule *ProviderRule) {
+	hasTool, hasAPI := UsesTools(op), HasAPI(op)
 	api, viaTool := m.Forbids(use, WayAPI, now), m.Forbids(use, WayTool, now)
+	if hasTool && signedIn && m.WillForbid(use, WayTool) == nil && m.WillForbid(use, WayAPI) != nil {
+		return true, nil
+	}
 	switch {
 	case hasAPI && api == nil:
 		return false, nil
@@ -88,6 +91,11 @@ func (m *Manifest) ByTool(op Op, use string, now time.Time) (tool bool, rule *Pr
 	default:
 		return true, viaTool
 	}
+}
+
+// HasAPI reports whether op can go by the service's API.
+func HasAPI(op Op) bool {
+	return !UsesTools(op) || slices.ContainsFunc(op.Routes, func(rt Route) bool { return rt.Tool == nil })
 }
 
 func (l *linter) providerRules() {

@@ -137,6 +137,7 @@ func (w *world) baseEnv(home string) []string {
 		"SSL_CERT_DIR=" + filepath.Join(w.dir, "no-cert-dir"),
 		"TZ=UTC",
 		"GORACE=halt_on_error=1",
+		stack.ProviderRules,
 	}
 }
 

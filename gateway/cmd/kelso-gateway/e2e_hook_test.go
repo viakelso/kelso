@@ -15,6 +15,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 func TestE2EAuditCheckpointInterval(t *testing.T) {
@@ -110,5 +112,25 @@ func TestE2EDeletionDeletionInterval(t *testing.T) {
 	}
 	if next, err := all[0].Run(t.Context(), "wsp_test"); next != time.Minute || !errors.Is(err, failed) {
 		t.Fatalf("changed a failed round: %v %v", next, err)
+	}
+}
+
+// The hook moves the day a service's rule begins in the manifests the gateway serves by.
+func TestE2EProviderRules(t *testing.T) {
+	for from, forbids := range map[string]bool{"2020-01-01T00:00:00Z": true, "2200-01-01T00:00:00Z": false} {
+		t.Setenv(e2eProviderRulesEnv, from)
+		_, _, srcs, err := registry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range srcs {
+			if s.Manifest.ID == "google" && (s.Manifest.Forbids(grant.UseAgent, manifest.WayAPI, time.Now()) != nil) != forbids {
+				t.Errorf("from %s: forbids %v", from, !forbids)
+			}
+		}
+	}
+	t.Setenv(e2eProviderRulesEnv, "tomorrow")
+	if _, _, _, err := registry(); err == nil {
+		t.Error("a date that is none was taken")
 	}
 }

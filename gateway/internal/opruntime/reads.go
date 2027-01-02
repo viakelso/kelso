@@ -802,7 +802,7 @@ func (rd *reader) readOp(ctx context.Context, now time.Time, readOp string, inpu
 	if err != nil {
 		return nil, err
 	}
-	byTool, err := way(rd.m, ro, rd.p, now)
+	byTool, err := rd.rt.way(ctx, rd.m, ro, rd.conn, rd.p, now)
 	if err != nil {
 		return nil, rd.refuse(ctx, &ro, reasonProvider, asError(err))
 	}
@@ -1195,7 +1195,7 @@ func (rd *reader) entry(ctx context.Context, kind core.AuditKind, event string, 
 	}
 	if ro != nil {
 		f["op"] = manifest.OpRef(*ro)
-		if byTool, _ := rd.m.ByTool(*ro, string(rd.p.Use()), rd.rt.cfg.Clock.Now()); byTool {
+		if byTool, _ := rd.rt.way(ctx, rd.m, *ro, rd.conn, rd.p, rd.rt.cfg.Clock.Now()); byTool {
 			audit.AddSlots(f, rd.m.ToolSlots(*ro, rd.conn.Config))
 		}
 	}

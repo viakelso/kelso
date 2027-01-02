@@ -315,6 +315,12 @@ const (
 	ConnectionAccountKindPerson ConnectionAccountKind = "person"
 )
 
+// Defines values for ConnectionAgentsWay.
+const (
+	ConnectionAgentsWayApi  ConnectionAgentsWay = "api"
+	ConnectionAgentsWayTool ConnectionAgentsWay = "tool"
+)
+
 // Valid indicates whether the value is a known member of the ConnectionHealthReportState enum.
 func (e ConnectionHealthReportState) Valid() bool {
 	switch e {
@@ -884,6 +890,9 @@ type ConnectSessionFailedReason string
 // ConnectionAccountKind Chat actors: the account's kind from the identity probe (a person's or a bot's token); absent when the connector doesn't say, which counts as a person.
 type ConnectionAccountKind string
 
+// ConnectionAgentsWay How agents' calls of the operations that have both ways go to the service now: by its API, or by the tools of its MCP servers. It is tool as soon as the connection holds the sign-in for those servers, and for every connection once in_force.
+type ConnectionAgentsWay string
+
 // ConnectionHealthCredential defines model for ConnectionHealthCredential.
 type ConnectionHealthCredential struct {
 	// AccountLabel Display-escaped.
@@ -901,7 +910,7 @@ type ConnectionHealthCredential struct {
 
 // ConnectionHealthIssue defines model for ConnectionHealthIssue.
 type ConnectionHealthIssue struct {
-	// Code daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+	// Code agent_sign_in_missing: the service's provider lets AI agents in only by its MCP servers, from a date on or already, and the connection has no sign-in for them (abilities.agents). A warning until that date, and info from then on. daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
 	Code ConnectionHealthIssueCode `json:"code"`
 	Fix  ConnectionHealthFix       `json:"fix"`
 

@@ -132,6 +132,7 @@ type Config struct {
 	Clock       core.Clock           // default: the system clock
 	Usage       MCPUsage             // optional: counts the calls to servers with a daily limit
 	Sensitive   SensitiveText        // optional: kit.HoldsBack is true without it
+	SignIns     consents.Loader      // optional: which sign-ins a connection holds (way); without it, calls keep to the API until a rule begins
 	Issuer      string               // grant iss: the gateway's canonical origin
 	Timeout     time.Duration        // default DefaultTimeout
 	// OnReceiptError is told when a receipt doesn't verify (the call already ran; alerting, not a refusal).
@@ -264,7 +265,7 @@ func (r *Runtime) Describe(ctx context.Context, p core.Principal, def core.OpDef
 		return core.Descriptor{}, "", err
 	}
 	now := r.cfg.Clock.Now()
-	byTool, err := way(e.Manifest, e.Op, p, now)
+	byTool, err := r.way(ctx, e.Manifest, e.Op, conn, p, now)
 	if err != nil {
 		return core.Descriptor{}, "", err
 	}
@@ -313,7 +314,7 @@ func (r *Runtime) Preview(ctx context.Context, p core.Principal, def core.OpDef,
 		return kit.Preview{}, err
 	}
 	now := r.cfg.Clock.Now()
-	byTool, err := way(e.Manifest, e.Op, p, now)
+	byTool, err := r.way(ctx, e.Manifest, e.Op, conn, p, now)
 	if err != nil {
 		return kit.Preview{}, err
 	}
@@ -361,7 +362,7 @@ func (r *Runtime) Plan(ctx context.Context, p core.Principal, def core.OpDef, op
 		return Plan{}, err
 	}
 	now := r.cfg.Clock.Now()
-	byTool, err := way(e.Manifest, e.Op, p, now)
+	byTool, err := r.way(ctx, e.Manifest, e.Op, conn, p, now)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -457,7 +458,7 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 	if journal := core.CallJournalFrom(ctx); journal != nil {
 		now = journal.Started()
 	}
-	byTool, err := way(e.Manifest, e.Op, d.Principal, now)
+	byTool, err := r.way(ctx, e.Manifest, e.Op, conn, d.Principal, now)
 	if err != nil {
 		return core.RunResult{}, err
 	}

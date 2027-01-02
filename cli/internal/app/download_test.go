@@ -133,6 +133,7 @@ func withDownloadOp(g *fakegw.Gateway) {
 		Connection          string                          `json:"connection"`
 		Label               *string                         `json:"label,omitempty"`
 		Outcome             gen.CatalogOpConnectionsOutcome `json:"outcome"`
+		ProviderRule        *string                         `json:"provider_rule,omitempty"`
 	}{Connection: conID, Label: label("work-jira"), Outcome: gen.CatalogOpConnectionsOutcomeAllow})
 	g.Catalog = gen.Catalog{Ops: []gen.CatalogOp{op}}
 }

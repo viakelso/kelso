@@ -69,6 +69,7 @@ func fullAccess(t *testing.T, connector string, alter func(*manifest.Manifest)) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.ProviderRules = nil // a service's rule begins on a day; this test holds on any
 	if alter != nil {
 		alter(&m)
 	}
