@@ -214,3 +214,39 @@ export function tokens(escaped: string): Token[] {
   if (at < escaped.length) out.push({ text: escaped.slice(at) });
   return out;
 }
+
+/** Reading is an escaped text as most programs show it (readable), escaped again, and what makes it differ. */
+export interface Reading {
+  text: string;
+  /** Invisible characters left out. */
+  invisible: number;
+  /** Fullwidth characters shown as the ordinary ones. */
+  wide: number;
+}
+
+// Characters with no look and no effect on the order or the look of the text around them.
+const harmless = (r: number) => r === 0x00ad || (r >= 0x200b && r <= 0x200d) || r === 0x2060 || r === 0xfeff || (r >= 0xfe00 && r <= 0xfe0f);
+
+/**
+ * readable reads an escaped text for a person, next to the exact one and never in its place: harmless invisible
+ * characters are left out and fullwidth ASCII becomes ASCII. Null when nothing would change, or when the text holds
+ * anything else that had to be escaped (a direction control, a tag, a control character, an invalid byte, a look-alike
+ * letter), also once read: such a text has no honest plain reading.
+ */
+export function readable(escaped: string): Reading | null {
+  let raw = "";
+  let invisible = 0;
+  let wide = 0;
+  for (const t of tokens(escaped)) {
+    if ("text" in t) raw += t.text;
+    else if ("backslash" in t) raw += "\\";
+    else if (t.codePoint !== undefined && harmless(t.codePoint)) invisible++;
+    else if (t.codePoint !== undefined && fullwidth(t.codePoint)) {
+      raw += ch(t.codePoint - 0xfee0);
+      wide++;
+    } else return null;
+  }
+  if (!invisible && !wide) return null;
+  const read = escapeForDisplay(raw);
+  return read.hidden || read.confusables ? null : { text: read.text, invisible, wide };
+}

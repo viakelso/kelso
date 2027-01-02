@@ -7,7 +7,7 @@
 
 import { githubID } from "./ids";
 import { mockIssuer } from "./issuer";
-import { b64url, cbor, connstatement, display, hpke, recovery, type Schemas, statement, stepup } from "@kelso/sdk-ts";
+import { b64url, canonicalize, cbor, connstatement, display, hpke, recovery, type Schemas, statement, stepup } from "@kelso/sdk-ts";
 import { http, HttpResponse } from "msw/http";
 
 import githubManifest from "../../../../api/manifests/github/v1.json" with { type: "json" };
@@ -69,6 +69,8 @@ interface Challenge {
   requestHash?: string;
   summary?: string;
   approvals?: string[];
+  /** The answers to a service's question that the statement binds. */
+  answers?: S["ServiceQuestionAnswers"];
   /** A CLI step-up handed off to the browser (/step-up/{id}): its bound request and, once confirmed, the assertion. */
   handOff?: { request: stepup.StepUpTarget; deposited?: stepup.StepUpAssertion; denied?: boolean; expiresAt: string; requestedBy?: S["StepUpRequester"] };
   enrol?: { handle?: string; display_name?: string };
@@ -247,6 +249,8 @@ export class World {
   notifyTests = 0;
   sessions = new Map<string, Session>();
   challenges = new Map<string, Challenge>();
+  /** asksNext holds, by approval, the service's question its call ends up waiting for. */
+  asksNext = new Map<string, string>();
   /** Owner confirmations a CLI handed off to the browser (28), by challenge id. optionsChallenge, when set, is the
    * challenge the page's options carry instead of the statement's (a gateway asking to sign something else). */
   connectionHandOffs = new Map<string, { statement: string; challenge: string; optionsChallenge?: string; expiresAt: string; deposited?: boolean }>();
@@ -488,7 +492,7 @@ export class World {
     return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], use: "without_agent", session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(s.user === this.user ? { ...this.endingSoon(), ...(this.ended.length ? { ended: this.ended } : {}) } : {}), ...(this.team.others(s.user) ? { with_others: true } : {}), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
   }
 
-  async buildStatement(ids: string[]): Promise<S["ApprovalStatement"]> {
+  async buildStatement(ids: string[], answers?: S["ServiceQuestionAnswers"]): Promise<S["ApprovalStatement"]> {
     const items = ids.map((x) => {
       const a = this.approvals.get(x);
       if (!a) throw new MockError(404, "not_found");
@@ -499,6 +503,16 @@ export class World {
     const alone = items.length > 1 ? items.find((a) => a.single_reason) : undefined;
     if (alone) throw new MockError(409, "not_groupable", `${alone.id}: ${alone.single_reason}`);
     const now = Math.floor(Date.now() / 1000);
+    const asked = items.find((a) => a.kind === "service")?.service_question;
+    if (!asked !== !answers) throw new MockError(400, "invalid_input", "service_answers");
+    const bound = asked && answers ? {
+      bind: answers.map((x, i) => [`service_answer.${i + 1}`, x.action === "decline" ? "decline" : x.choice === undefined ? "accept" : `choice ${x.choice + 1}`] as const),
+      bh: new Map([
+        ["service_question", hexBytes(asked.question_digest)],
+        ["service_display", hexBytes(asked.display_digest)],
+        ["service_answer", await sha256({ v: 1, mode: "answer", continuation: asked.continuation, question_digest: asked.question_digest, answers })],
+      ]),
+    } : undefined;
     const st = items.map((a) => ({
       v: 2,
       ten: workspace,
@@ -513,9 +527,10 @@ export class World {
       root: a.requester.root,
       ch: rnd(32),
       dh: rnd(32),
-      bind: new Map(Object.entries(a.bind ?? {})),
+      bind: new Map([...Object.entries(a.bind ?? {}), ...(bound?.bind ?? [])]),
+      ...(bound ? { bh: bound.bh } : {}),
       n: 1,
-      dec: "approve",
+      dec: bound ? "answer" : "approve",
     }));
     const bytes = cbor.encode((st.length === 1 ? st[0] : { v: 2, items: st }) as cbor.EncodableValue);
     const challenge = b64url.encode(await statement.challenge(bytes));
@@ -527,9 +542,25 @@ export class World {
       return { ...out, challenge_id: ch.id, method: "upstream", ...(ch.floor ? { floor: true } : {}) };
     }
     const challenge_id = id("cch_");
-    this.challenges.set(challenge_id, { kind: "approval", challenge, approvals: ids });
+    this.challenges.set(challenge_id, { kind: "approval", challenge, approvals: ids, answers });
     return { ...out, challenge_id, method: "passkey" };
   }
+}
+
+const hexBytes = (s: string) => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
+const sha256 = async (v: Parameters<typeof canonicalize>[0]) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalize(v))));
+
+/** displayDigest is the gateway's digest of a question as it is shown. */
+async function displayDigest(q: S["ServiceQuestionView"]): Promise<string> {
+  const d = await sha256({
+    deadline: q.deadline,
+    local_timeout: q.local_timeout,
+    questions: q.questions.map((f) => ({
+      message: f.message, title: f.title ?? "", description: f.description ?? "", field_title: f.field_title ?? "", field_description: f.field_description ?? "",
+      choices: f.choices.map((c) => ({ index: c.index, label: c.label, description: c.description ?? "", lifetime: c.lifetime, memory: c.memory ?? "" })),
+    })),
+  });
+  return [...d].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -1066,10 +1097,16 @@ export function handlers(w: World) {
     if (!a) throw new MockError(404, "not_found");
     return view(a);
   });
-  route("POST", "/v1/approvals/statements", {}, (c) => w.buildStatement(B<{ approvals: string[] }>(c).approvals));
+  route("POST", "/v1/approvals/statements", {}, (c) => {
+    const b = B<{ approvals: string[]; service_answers?: S["ServiceQuestionAnswers"] }>(c);
+    return w.buildStatement(b.approvals, b.service_answers);
+  });
   const decide = async (ids: string[], b: S["ApprovalDecisionInput"]) => {
-    if (b.verdict === "approve") {
+    let answers: S["ServiceQuestionAnswers"] | undefined;
+    if (b.verdict !== "deny") {
+      if (ids.some((x) => (w.approvals.get(x)?.kind === "service") !== (b.verdict === "answer"))) throw new MockError(400, "invalid_input", "verdict");
       const ch = w.take(b.challenge_id, "approval");
+      answers = ch.answers;
       if (JSON.stringify(ch.approvals) !== JSON.stringify(ids)) throw new MockError(400, "invalid_input", "statement for other approvals");
       const r = b.credential!.response as { clientDataJSON: string; authenticatorData: string; signature: string };
       await w.assertion(b.credential!.rawId as string, r.clientDataJSON, r.authenticatorData, r.signature, ch.challenge);
@@ -1079,9 +1116,15 @@ export function handlers(w: World) {
     return ids.map((x) => {
       const a = w.approvals.get(x)!;
       if (a.status !== "pending") throw new MockError(409, "approval_closed");
-      a.status = b.verdict === "approve" ? "approved" : "denied";
+      const asks = w.asksNext.get(x);
+      a.status = b.verdict === "deny" ? "denied" : asks ? "executing" : "approved";
+      if (asks) {
+        a.service_call = true;
+        a.service_status = "pending";
+        setTimeout(() => (a.next_approval = asks), 1500);
+      } else if (a.kind === "service") a.service_status = "executing";
       a.can_decide = false;
-      a.decisions = [{ by: w.user, level: "top", verdict: b.verdict, at: iso(Date.now()), ...(b.comment ? { comment: b.comment } : {}) }];
+      a.decisions = [{ by: w.user, level: "top", verdict: b.verdict, ...(answers ? { service_answers: answers } : {}), at: iso(Date.now()), ...(b.comment ? { comment: b.comment } : {}) }];
       return view(a);
     });
   };
@@ -1090,9 +1133,15 @@ export function handlers(w: World) {
     const b = B<S["ApprovalDecisionInput"] & { approvals: string[] }>(c);
     return { items: await decide(b.approvals, b), complete: true };
   });
-  route("GET", "/v1/approvals/{approval}/wait", {}, (c) => {
+  route("GET", "/v1/approvals/{approval}/wait", {}, async (c) => {
     const a = w.approvals.get(c.params.approval!);
     if (!a) throw new MockError(404, "not_found");
+    // As the gateway: a wait answers only when the approval has ended, or its time is over.
+    if (a.status === "executing") {
+      await new Promise((done) => setTimeout(done, 30e3));
+      return { approval: view(a) };
+    }
+    if (a.kind === "service") a.service_status = "completed";
     if (a.status === "approved") {
       a.status = "executed";
       a.executed_at = iso(Date.now());
@@ -1983,9 +2032,13 @@ export function handlers(w: World) {
     }),
     // An agent asked for an approval while the inbox is open (live updates).
     http.post("*/__mock/approval", async ({ request }) => {
-      const b = (await request.json()) as Partial<S["Approval"]> & Pick<S["Approval"], "id" | "op" | "summary">;
+      const b = (await request.json()) as Partial<S["Approval"]> & Pick<S["Approval"], "id" | "op" | "summary"> & { asks_next?: string };
       const now = Date.now();
-      w.approvals.set(b.id, { call: id("call_"), requester: { root: w.user, leaf: "agt_codingagentcodingagentco", chain: [w.user, "agt_codingagentcodingagentco"] }, session: "ws_sessionsessionsessionsess", connection: githubID, target: b.connection === "" ? workspace : (b.connection ?? githubID), connection_label: "work-github", tier: "op", action: "call", effects: ["outward"], critical: false, rules: ["writes-need-approval"], status: "pending", can_decide: true, created_at: iso(now), expires_at: iso(now + 86400e3), ...b });
+      const q = b.service_question;
+      if (q && !q.display_digest) q.display_digest = await displayDigest(q);
+      const { asks_next, ...rest } = b;
+      if (asks_next) w.asksNext.set(b.id, asks_next);
+      w.approvals.set(b.id, { call: id("call_"), requester: { root: w.user, leaf: "agt_codingagentcodingagentco", chain: [w.user, "agt_codingagentcodingagentco"] }, session: "ws_sessionsessionsessionsess", connection: githubID, target: b.connection === "" ? workspace : (b.connection ?? githubID), connection_label: "work-github", tier: "op", action: "call", effects: ["outward"], critical: false, rules: ["writes-need-approval"], status: "pending", can_decide: true, created_at: iso(now), expires_at: iso(now + 86400e3), ...rest });
       return json({ ok: true });
     }),
     // Someone decided an approval elsewhere (another tab, the CLI).
