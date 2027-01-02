@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
 // The connect page for a mailbox (37 The form for a mailbox): the address first, which is enough where kelso knows its provider, else
@@ -183,10 +185,14 @@ func connectMailWhy(p managed.ConnectPage, name string) string {
 	if f.Fixed {
 		gone, odd, badCert = "Please type the password again in a few minutes.", "Please try again in a few minutes.", "Please try again later, or ask your provider about its certificate."
 	}
+	closed := name + " can't connect mailboxes on " + host + ". Check the server's name, or ask " + name + "'s support to allow this server."
+	if other := connectMailPorts(f.Config); other != "" {
+		closed = "kelso connects mailboxes only on the usual ports: 993 or 143 for reading, and 465 or 587 for sending. Check the port, or ask " + name + "'s support to allow " + other + "."
+	}
 	field := map[string]string{"reading": " for reading", "sending": " for sending"}[f.Part]
 	return map[string]string{
 		"address_invalid":          "That isn't a mail address. Type all of it, such as name@example.com.",
-		"login_invalid":            "Type your mail address, or the login name of your mailbox.",
+		"login_invalid":            "That isn't a mail address or login name. Type one of them here; a password comes on the next page.",
 		"server_invalid":           "The server" + field + " isn't a server's name. Type only its name, such as mail.example.com, without a port.",
 		"port_invalid":             "The port" + field + " isn't a port. Type a number up to 65535, or leave it empty for the usual one.",
 		"servers_needed":           "kelso doesn't know the servers of this address. Please type them here.",
@@ -200,11 +206,23 @@ func connectMailWhy(p managed.ConnectPage, name string) string {
 		"certificate_invalid":      "kelso can't make a safe connection to " + host + ", so the password wasn't sent to it. " + badCert,
 		"probe_failed":             host + " gave no answer that kelso understands. " + odd,
 		"submission_lost":          "The connection broke off while kelso asked " + host + ", so nobody knows whether the password works. Please type it again.",
-		"destination_not_admitted": name + " can't connect mailboxes on " + host + ", or not on this port. Check both, or ask " + name + "'s support to allow this server.",
+		"destination_not_admitted": closed,
 		"entry_ended":              "That took too long, so the password wasn't sent to " + host + ". Please type it again.",
 		"seal_mismatch":            "kelso couldn't open the encrypted password, so it wasn't sent to " + host + ". Please type it again.",
 		"input_invalid":            "A password can't have a line break. Please type it again.",
 	}[f.Code]
+}
+
+// connectMailPorts names the servers with a port that only a host's list can open.
+func connectMailPorts(config map[string]string) string {
+	var out []string
+	for _, x := range [][2]string{{"imap", "imap"}, {"smtp", "submission"}} {
+		port := config[x[0]+"_port"]
+		if n, err := strconv.ParseUint(port, 10, 16); err == nil && !brokerlocal.UsualMailPort(x[1], uint16(n)) {
+			out = append(out, config[x[0]+"_host"]+" with port "+port)
+		}
+	}
+	return strings.Join(out, " and ")
 }
 
 // connectMailAccount is connectAccount for a mailbox.

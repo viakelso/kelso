@@ -1664,7 +1664,7 @@ compare-and-swap, preserving concurrent product and app changes. `pool host-list
 A separate broker takes no such setting; its ordinary sign-ins and credentials are unchanged.
 
 Each service has one rule: `public` permits manifest-valid public servers without individual approval, plus
-any exact trusted origins in `servers`; `list` permits only its nonempty `servers`. An absent rule closes the
+any exact trusted origins in `servers`; for mail only on [the usual ports](#the-form-for-a-mailbox). `list` permits only its nonempty `servers`. An absent rule closes the
 service. An origin is `protocol://host:port` with an explicit port, a canonical lower-case hostname or IP,
 and no path, userinfo, wildcard or query. Mail uses `imap` and `submission`; Mattermost and GitLab use `https`.
 The listed origins may resolve to private addresses, including loopback under the existing network guard.
@@ -2550,9 +2550,11 @@ It is the same form with the same script, limits and rules. What differs:
 - **`do=server` has `login` alone, or also** `imap_host`, `imap_port`, `imap_tls`, `smtp_host`, `smtp_port` and `smtp_tls`. With the login
   alone the gateway looks for its domain among the providers that the pool reported. No other server is asked, and none learns the
   address: there is no lookup of autoconfiguration, MX records or the like, and kelso doesn't guess names from the domain.
-- **What the gateway checks itself:** a mail address where there are no servers, else any login of one line; a server's name; a port
+- **What the gateway checks itself:** a mail address where there are no servers, else any login of one line that doesn't look like a password; a server's name; a port
   from 1 to 65535, where empty means the usual one; and `starttls` or TLS from the start, never without. A field that isn't valid
   is not kept or shown again. Whether a server may be used is for the broker, which looks at its name, port and protocol.
+  A login looks like a password if it is no address and has blanks, or is four groups of four letters with hyphens. Sixteen letters in
+  one piece pass, since they can be a name.
 - **Microsoft's servers for reading** are refused here, before the broker is asked, since an organisation's address doesn't show that its
   mail is there ([Microsoft's announcement](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online)).
 - **The password is taken as it was typed:** blanks at either end and letters of every language belong to it. Only a line break, a
@@ -2562,8 +2564,15 @@ It is the same form with the same script, limits and rules. What differs:
 - **Signing in again** keeps the login and the servers and asks only for the password. A mail server can't say whether it is the
   mailbox of before, and the page says that.
 
-With `mode: public` the host admits every port of a public server. A person could try which of them answer, within the 40 questions
-of a session, and learns one of the fixed codes. A host that doesn't want that lists the servers.
+**Only the usual ports.** `mode: public` admits a mail server on 993 or 143 for reading and 465 or 587 for sending.
+Any other port is refused with `destination_not_admitted` before anything is looked up or connected, whatever the server.
+
+- **Whom it protects:** outsiders, whose open ports a stranger could otherwise find through the pool, and the pool's host, which would be blamed.
+- **What kind it is:** the host's default. The broker holds it, for every use of such a connection.
+- **Who can change it:** the pool's host, for one server at a time, by listing it with its port in `servers`, such as `imap://mail.example.com:1993`.
+- **Why these:** 993, 465 and 587 are those of [RFC 8314](https://www.rfc-editor.org/rfc/rfc8314), 143 is IMAP with STARTTLS, and the
+  providers that kelso knows use only 993, 465 and 587. Port 25 is for mail between servers, and 2525 belongs to services that
+  only send and have no mailbox to read.
 
 ## Branding
 

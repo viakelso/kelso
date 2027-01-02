@@ -447,7 +447,8 @@ In your product:
   link to your own help page is useful. Outlook.com, Hotmail and Microsoft 365 can't be connected in this way.
 - **Advise an app password** where the provider has them: your customer can take it back without changing their own.
 - **A mailbox without a server for sending only reads.** `mail.message.send` is then refused.
-- **The public mode admits every port.** To allow only some servers, list them, such as
+- **The public mode admits only the usual ports:** 993 and 143 for reading, 465 and 587 for sending. Add a server with another port to
+  `servers`. To allow only some servers, list them, such as
   `"mode": "list", "servers": ["imap://imap.example.com:993", "submission://smtp.example.com:465"]`.
 
 The sample product connects GitHub only. Its `connect` takes the connector and the way.

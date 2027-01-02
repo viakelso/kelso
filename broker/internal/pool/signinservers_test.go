@@ -99,7 +99,7 @@ func TestAdmissionChecksAllAddressesAndRechecksOnDial(t *testing.T) {
 		t.Fatalf("other port borrowed permission: %v, %d", err, dialed)
 	}
 	other := s
-	other.Origin = "submission://mail.example:993"
+	other.Origin = "submission://mail.example:465"
 	if err := other.Check(ctx); !errors.Is(err, netguard.ErrBlocked) {
 		t.Fatalf("other protocol borrowed private permission: %v", err)
 	}

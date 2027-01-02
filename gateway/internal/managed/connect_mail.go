@@ -3,6 +3,7 @@ package managed
 import (
 	"maps"
 	"net/mail"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,7 +68,7 @@ func mailConfig(typed map[string]string, providers []MailProvider) (config map[s
 			code, part = c, p
 		}
 	}
-	if login == "" || len(login) > maxMailLogin || strings.ContainsFunc(login, unicode.IsControl) {
+	if login == "" || len(login) > maxMailLogin || strings.ContainsFunc(login, unicode.IsControl) || mailPasswordShape(login) {
 		wrong(inputLoginInvalid, "")
 	} else {
 		config["login"] = login
@@ -102,6 +103,15 @@ func mailConfig(typed map[string]string, providers []MailProvider) (config map[s
 		wrong(inputPasswordRefused, "")
 	}
 	return config, code, part
+}
+
+var appPassword = regexp.MustCompile(`^[A-Za-z]{4}(-[A-Za-z]{4}){3}$`)
+
+// mailPasswordShape says that a login looks like a password in the wrong field: no address but with blanks, or an app password in its
+// four groups of four letters. Sixteen letters in one piece can be a name.
+func mailPasswordShape(login string) bool {
+	_, address := mailDomain(login)
+	return !address && (strings.ContainsFunc(login, unicode.IsSpace) || appPassword.MatchString(login))
 }
 
 // mailDomain is the domain of a mail address in lower case.

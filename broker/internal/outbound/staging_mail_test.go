@@ -58,14 +58,12 @@ func stagedMailWorldOptions(t *testing.T, options fakes.MailOptions, now func() 
 	srv, err := fakes.NewMailServer(func() fakes.MailOptions { options.Password = canary.New("staged-mail"); return options }())
 	must(t, err)
 	t.Cleanup(srv.Close)
-	_, imapPort, err := net.SplitHostPort(srv.IMAPAddr)
-	must(t, err)
-	_, smtpPort, err := net.SplitHostPort(srv.SMTPAddr)
-	must(t, err)
-	mode := "implicit"
+	// The usual ports, which lead to the test server's.
+	mode, imapPort, smtpPort := "implicit", "993", "465"
 	if options.StartTLS {
-		mode = "starttls"
+		mode, imapPort, smtpPort = "starttls", "143", "587"
 	}
+	behind := map[string]string{"127.0.0.1:" + imapPort: srv.IMAPAddr, "127.0.0.1:" + smtpPort: srv.SMTPAddr}
 	w := &mailWorld{hostWorld: &hostWorld{}, srv: srv, key: key, config: map[string]string{"imap_host": "mail.example.test", "imap_port": imapPort, "imap_tls": mode, "smtp_host": "mail.example.test", "smtp_port": smtpPort, "smtp_tls": mode, "login": srv.Login}}
 	ms, err := state.EmbeddedManifests()
 	must(t, err)
@@ -74,7 +72,7 @@ func stagedMailWorldOptions(t *testing.T, options fakes.MailOptions, now func() 
 	w.roots = srv.CA.Pool
 	dialer.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		w.dials.Add(1)
-		return (&net.Dialer{}).DialContext(ctx, network, addr)
+		return (&net.Dialer{}).DialContext(ctx, network, behind[addr])
 	}
 	w.setup = func(c *state.Config) verify.Mail {
 		factory := func(origin string) mailtransport.ServerAdmission {

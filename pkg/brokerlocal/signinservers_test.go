@@ -12,7 +12,7 @@ import (
 
 func TestSignInAdmissionIsExactAndClosedByDefault(t *testing.T) {
 	l := HostList{V: Version, SignInServers: []SignInServers{
-		{Service: "mail", Mode: SignInPublic, Servers: []string{"imap://intranet.example:993"}},
+		{Service: "mail", Mode: SignInPublic, Servers: []string{"imap://intranet.example:993", "imap://own.example:1993"}},
 		{Service: "gitlab", Mode: SignInList, Servers: []string{"https://code.example:443"}},
 	}}
 	for _, tc := range []struct {
@@ -22,7 +22,16 @@ func TestSignInAdmissionIsExactAndClosedByDefault(t *testing.T) {
 		{"mail", "imap://mail.example:993", true, false},
 		{"mail", "imap://intranet.example:993", true, true},
 		{"mail", "imap://intranet.example:143", true, false},
-		{"mail", "submission://intranet.example:993", true, false},
+		{"mail", "imap://own.example:1993", true, true},
+		{"mail", "submission://own.example:1993", false, false},
+		{"mail", "submission://mail.example:465", true, false},
+		{"mail", "submission://mail.example:587", true, false},
+		{"mail", "submission://mail.example:993", false, false},
+		{"mail", "submission://mail.example:25", false, false},
+		{"mail", "submission://mail.example:2525", false, false},
+		{"mail", "imap://mail.example:1993", false, false},
+		{"mail", "imap://mail.example:587", false, false},
+		{"mail", "imap://mail.example:22", false, false},
 		{"gitlab", "https://code.example:443", true, true},
 		{"gitlab", "https://code.example:8443", false, false},
 		{"mattermost", "https://code.example:443", false, false},

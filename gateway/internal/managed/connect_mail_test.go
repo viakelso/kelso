@@ -79,6 +79,13 @@ func TestConnectMailForm(t *testing.T) {
 		"ports of its own":              {with(own, "imap_port", " 1993 ", "smtp_host", "smtp.example.com", "smtp_port", "2465"), "", "", with(ownConfig, "imap_port", "1993", "smtp_host", "smtp.example.com", "smtp_port", "2465", "smtp_tls", "implicit")},
 		"an encryption that isn't one":  {with(own, "imap_tls", "none"), "", "", ownConfig},
 		"no login":                      {with(own, "login", " "), "login_invalid", "", with(ownConfig, "login", "-")},
+		"the password as a login":       {with(own, "login", "my secret password"), "login_invalid", "", with(ownConfig, "login", "-")},
+		"one with an at sign":           {with(own, "login", "my p@ss word"), "login_invalid", "", with(ownConfig, "login", "-")},
+		"an app password, in groups":    {with(own, "login", "abcd efgh ijkl mnop"), "login_invalid", "", with(ownConfig, "login", "-")},
+		"an app password with hyphens":  {with(own, "login", "abcd-efgh-ijkl-mnop"), "login_invalid", "", with(ownConfig, "login", "-")},
+		"a name of sixteen letters":     {with(own, "login", "christianschmidt"), "", "", with(ownConfig, "login", "christianschmidt")},
+		"a name with hyphens":           {with(own, "login", "anna-lena-maria"), "", "", with(ownConfig, "login", "anna-lena-maria")},
+		"a name with a domain":          {with(own, "login", `FIRM\anna.b_1`), "", "", with(ownConfig, "login", `FIRM\anna.b_1`)},
 		"a login of two lines":          {with(own, "login", "a\nb"), "login_invalid", "", with(ownConfig, "login", "-")},
 		"no server":                     {with(own, "imap_host", ""), "server_invalid", "reading", with(ownConfig, "imap_host", "-")},
 		"the password as a server":      {with(own, "smtp_host", "my pass word"), "server_invalid", "sending", with(ownConfig, "smtp_port", "465", "smtp_tls", "implicit")},
@@ -227,6 +234,16 @@ func TestConnectMailPage(t *testing.T) {
 	c, b = s.typing("mail", "")
 	fill("login", "anna@gmail.com")
 	s.pool.verdicts["typed"], s.pool.part = "credentials_rejected", "sending"
+	r = fill("login", "my secret password", "imap_host", "imap.example.com")
+	r.has(t, http.StatusOK, "That isn't a mail address or login name.", "a password comes on the next page", `value="imap.example.com"`)
+	hasNot(r, "my secret password", `id="secret"`)
+	// Another port than the usual ones, or a server that the host leaves out.
+	s.pool.servers["mail.example.com"] = "destination_not_admitted"
+	const rule = "kelso connects mailboxes only on the usual ports: 993 or 143 for reading, and 465 or 587 for sending."
+	r = fill("login", "anna", "imap_host", "mail.example.com", "imap_port", "1993", "smtp_host", "mail.example.com", "smtp_port", "")
+	r.has(t, http.StatusOK, rule, "ask Board's support to allow mail.example.com with port 1993.", `value="1993"`)
+	fill("login", "anna", "imap_host", "mail.example.com", "smtp_host", "smtp.example.com", "smtp_port", "2525").has(t, http.StatusOK, rule, "allow smtp.example.com with port 2525.")
+	hasNot(fill("login", "anna", "imap_host", "mail.example.com"), rule)
 	// A server in the pool's own network reads like one that doesn't exist.
 	s.pool.servers["imap.corp.example"] = "endpoint_unreachable"
 	fill("login", "anna", "imap_host", "imap.corp.example").has(t, http.StatusOK, "kelso can't find imap.corp.example on the internet. Check how you spelled it.", "Don't type it here")

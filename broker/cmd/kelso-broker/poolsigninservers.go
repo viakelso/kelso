@@ -87,6 +87,9 @@ func signInServersText(rules []brokerlocal.SignInServers) string {
 		switch mode {
 		case brokerlocal.SignInPublic:
 			fmt.Fprintf(&out, "%s: any public address", service)
+			if service == "mail" {
+				out.WriteString(" on the usual ports of mail (imap 993 and 143, submission 465 and 587)")
+			}
 			if len(servers) > 0 {
 				fmt.Fprintf(&out, ", plus these trusted origins (private addresses included): %s", strings.Join(servers, ", "))
 			}

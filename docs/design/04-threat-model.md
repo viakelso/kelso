@@ -312,7 +312,9 @@ every page of kelso. The product never sees it. The page tells only its own brow
 private or forbidden address gets the same answer as one that doesn't exist, so the page doesn't say which names the network of the pool's host
 knows. Where only some servers are admitted, another name is refused before it is looked up. Three things remain. How long an
 answer takes can still tell a little. With a list, whoever types a name learns whether it is on it. And a session can ask 40 times,
-but nothing limits how many sessions a person starts. For mail these questions name a port too, and public admission covers every port of a public server.
+but nothing limits how many sessions a person starts. For mail
+these questions name a port too. Public admission covers only the usual ports of mail, so that strangers can't use the pool's host to
+find the open ports of others.
 
 To find a mailbox's servers the gateway looks only at the domain of its address, in a table of its own, and asks nobody.
 
