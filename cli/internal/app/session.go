@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/config"
 	"viakelso.com/kelso/cli/internal/gwtrust"
+	"viakelso.com/kelso/cli/internal/profile"
 	"viakelso.com/kelso/cli/internal/resolve"
 	"viakelso.com/kelso/pkg/gatewayid"
 	kelso "viakelso.com/kelso/sdk/go"
@@ -110,6 +111,23 @@ func (inv *invocation) configStore() (config.Store, error) {
 		return config.Store{}, err
 	}
 	return config.Store{Dir: r.Client.Dir}, nil
+}
+
+// ownConfig is this CLI's own configuration and its directory: empty ones where nobody has signed in, as on many machines that only
+// run an agent.
+func (inv *invocation) ownConfig(ctx context.Context) (*config.Config, string, error) {
+	if _, err := inv.resolverFor(false).Resolve(ctx, inv.resolveInputs()); errors.Is(err, profile.ErrNoProfile) {
+		return &config.Config{}, "", nil
+	}
+	st, err := inv.configStore()
+	if err != nil {
+		return nil, "", err
+	}
+	own, err := st.Load()
+	if err != nil {
+		return nil, "", configError(err)
+	}
+	return own, st.Dir, nil
 }
 
 func (inv *invocation) runCtx() context.Context {

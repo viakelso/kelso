@@ -1,0 +1,1 @@
+{"error":{"code":"conflict","message":"conflict","hint":"the profile itself is ready, but the worker it runs on is paused; ask the worker's owner or a workspace owner or admin to choose Resume on the Browser profiles page in kelso","status":409,"detail":"the browser profile's worker is paused","exit":1}}

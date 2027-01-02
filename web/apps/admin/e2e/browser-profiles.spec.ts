@@ -37,6 +37,64 @@ test("make a profile with one worker, manage it and see unconfirmed deletion", a
   await expect(page.getByRole("button", { name: "Retry data deletion", exact: true })).toBeVisible();
 });
 
+test("an ordinary name becomes a usable one that shows before the passkey, when making and when renaming", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/browser-profiles");
+  const name = page.getByLabel("Name", { exact: true });
+  await expect(page.getByText("Lowercase letters, digits and hyphens, at most 63, for example my-shop.")).toBeVisible();
+  await name.fill("магазин");
+  await expect(page.getByText("This name has no letter or digit that can be used.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create profile", exact: true })).toBeDisabled();
+  await name.fill("my shop");
+  await expect(page.getByText("It will be called my-shop.")).toBeVisible();
+  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await expect(page.getByTestId("step-up-review")).toContainText("my-shop");
+  await confirmStepUp(page, "Create a browser profile");
+  await expect(page.getByRole("heading", { level: 1, name: "my-shop" })).toBeVisible();
+  await name.fill("My-Shop");
+  await expect(page.getByRole("button", { name: "Rename", exact: true })).toBeDisabled();
+  await name.fill("Shop");
+  await expect(page.getByText("It will be called shop.")).toBeVisible();
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "shop", exact: true })).toBeVisible();
+  expect((await mockLog()).log.filter((r) => r.path.startsWith("/v1/browser-profiles") && r.status >= 400)).toHaveLength(0);
+});
+
+test("the list and the profile's page say when its worker is paused", async ({ signedIn: page }) => {
+  const profile = { scope: "personal", worker_name: "home", status: "active", hosts: ["*"], can_manage: true, can_release: true, deletion_failed: false, uncertain: [] };
+  await page.request.post("/__mock/browser-profiles", { data: { items: [
+    { ...profile, id: "con_shopshopshopshopshopshopsh", label: "shop", worker: "brh_homehomehomehomehomehomeho" },
+    { ...profile, id: "con_bankbankbankbankbankbankba", label: "bank", worker: "brh_officeofficeofficeofficeof" },
+  ], hosts: [
+    { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "shared", status: "paused", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+    { id: "brh_officeofficeofficeofficeof", name: "office", scope: "shared", status: "active", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+  ] } });
+  await go(page, "/browser-profiles");
+  await expect(page.getByRole("listitem").filter({ hasText: "shop" })).toHaveText("shop · Its worker is paused");
+  await expect(page.getByRole("listitem").filter({ hasText: "bank" })).toHaveText("bank · Ready to use");
+  await page.getByRole("link", { name: "shop", exact: true }).click();
+  await expect(page.getByText(/Yours|A personal profile/)).toContainText("Its worker is paused. Runs on home.");
+  await expect(page.getByText(/Ready to use/)).toHaveCount(0);
+  await expect(page.getByText(/until the worker is resumed on Browser profiles/)).toBeVisible();
+  const start = page.getByRole("button", { name: "Start sign-in", exact: true });
+  await expect(start).toBeDisabled();
+  await expect(start).toHaveAccessibleDescription("Its worker is paused.");
+  await go(page, "/browser-profiles/con_bankbankbankbankbankbankba");
+  await expect(page.getByText(/Ready to use/)).toBeVisible();
+});
+
+test("a profile whose worker was withdrawn needs a new one, and one whose worker waits says so", async ({ signedIn: page }) => {
+  const id = "con_shopshopshopshopshopshopsh", host = { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "shared", last_connection: 3, created_at: "2027-01-01T00:00:00Z" };
+  for (const [status, state] of [["removed", "Its worker was withdrawn"], ["gone", "Its worker was withdrawn"], ["pending", "Its worker waits for approval"]] as const) {
+    await page.request.post("/__mock/browser-profiles", { data: { items: [{ id, label: "shop", scope: "personal", worker: host.id, worker_name: "home", status: "active", hosts: ["*"], can_manage: true, can_release: true, deletion_failed: false, uncertain: [] }], hosts: [{ ...host, status }] } });
+    await go(page, "/");
+    await go(page, `/browser-profiles/${id}`);
+    await expect(page.getByText(/Runs on home/)).toContainText(state);
+    await expect(page.getByText(/Make a new one on an active worker/)).toHaveCount(status === "pending" ? 0 : 1);
+    await expect(page.getByText(/browser setup/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toBeDisabled();
+  }
+});
+
 test("an absent worker names the setup that exists and makes nothing", async ({ signedIn: page, mockLog }) => {
   await page.request.post("/__mock/browser-profiles", { data: { workers: [] } });
   await go(page, "/browser-profiles");
@@ -106,7 +164,7 @@ test("sign in immediately after creating a profile, review destruction once and 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Session length (minutes)").fill("20");
   await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
-  await expect(page.getByTestId("step-up-review")).toContainText("Destroy existing cookies and site storage");
+  await expect(page.getByTestId("step-up-review")).toContainText("None: no browser has run on this profile yet.");
   await confirmStepUp(page, "Sign in to browser profile");
   await expect(page.getByRole("button", { name: "Go on with it", exact: true })).toBeVisible();
   await expect(page.getByText(/Closing the live view does not end it/)).toBeVisible();
@@ -117,6 +175,50 @@ test("sign in immediately after creating a profile, review destruction once and 
   await page.getByRole("button", { name: "Finish it", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "The worker confirmed your sign-ins are saved" })).toBeVisible();
   expect((await mockLog()).stepUps).toHaveLength(touches);
+});
+
+test("once a browser ran on the profile, nothing is preselected and sign-in waits for the choice", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/browser-profiles");
+  await page.getByLabel("Name", { exact: true }).fill("personal");
+  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await confirmStepUp(page, "Create a browser profile");
+  const start = page.getByRole("button", { name: "Start sign-in", exact: true });
+  const empty = page.getByRole("radio", { name: /Start empty/ });
+  const keep = page.getByRole("radio", { name: /Keep current sign-ins/ });
+  await expect(start).toBeEnabled();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  const sent = async () => JSON.parse((await mockLog()).log.filter((r) => r.method === "POST" && r.path.endsWith("/sign-in") && r.status === 200).at(-1)!.requestBody);
+  const finish = async () => {
+    await confirmStepUp(page, "Sign in to browser profile");
+    await page.getByRole("button", { name: "Finish it", exact: true }).click();
+  };
+  await start.click();
+  await finish();
+  expect(await sent()).toEqual({ length_s: 900 });
+
+  await expect(page.getByRole("status").filter({ hasText: "sign-ins are saved" })).toBeVisible();
+  await page.reload();
+  await expect(empty).not.toBeChecked();
+  await expect(keep).not.toBeChecked();
+  await expect(page.getByText("Ends the saved sign-ins for all sites.")).toBeVisible();
+  await expect(page.getByText("What an agent left behind in the browser stays too, and may read what you type.")).toBeVisible();
+  await expect(start).toBeDisabled();
+  await expect(start).toHaveAccessibleDescription("First choose what happens to the existing sign-ins.");
+  await axe(page, "sign-in choice");
+  await keep.check();
+  await expect(page.getByText("First choose what happens")).toHaveCount(0);
+  await start.click();
+  await expect(page.getByTestId("step-up-review")).toContainText("Keep existing cookies and site storage");
+  await finish();
+  expect(await sent()).toEqual({ length_s: 900, clean: false });
+
+  // The choice before isn't the default of the next.
+  await expect(start).toBeDisabled();
+  await empty.check();
+  await start.click();
+  await expect(page.getByTestId("step-up-review")).toContainText("Destroy existing cookies and site storage");
+  await finish();
+  expect(await sent()).toEqual({ length_s: 900, clean: true });
 });
 
 test("a changed start racing another page offers continuing or finishing the running sign-in", async ({ signedIn: page }) => {

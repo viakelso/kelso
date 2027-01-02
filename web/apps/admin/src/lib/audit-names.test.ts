@@ -12,6 +12,7 @@ function fake(over: object = {}) {
     listUsers: list("users", [{ id: "usr_ann", display_name: "Ann \u202e" }]),
     listWorkspaceAgents: list("agents", [{ id: "agt_night", name: "nightly" }]),
     listSignedInDevices: list("devices", [{ id: "dev_lap", kind: "device", name: "laptop" }, { id: "agt_mine", kind: "agent", name: "triage" }]),
+    listBrowserHosts: list("workers", [{ id: "brh_home", name: "home" }]),
     ...over,
   } as unknown as Api;
   return { api, asked };
@@ -21,14 +22,14 @@ describe("names in the audit view", () => {
   it("reads each list once for an owner", async () => {
     const { api, asked } = fake();
     const names = await principalNames(api, { principal: "usr_me", display_name: "Me", roles: ["owner"] });
-    expect(asked.sort()).toEqual(["agents", "devices", "users"]);
-    expect(Object.fromEntries(names)).toEqual({ usr_me: "Me", usr_ann: "Ann \\u{202E}", agt_night: "nightly (agent)", dev_lap: "laptop (device)", agt_mine: "triage (agent)" });
+    expect(asked.sort()).toEqual(["agents", "devices", "users", "workers"]);
+    expect(Object.fromEntries(names)).toEqual({ usr_me: "Me", usr_ann: "Ann \\u{202E}", agt_night: "nightly (agent)", dev_lap: "laptop (device)", agt_mine: "triage (agent)", brh_home: "home (worker)" });
   });
 
-  it("asks for a member's own logins only", async () => {
+  it("asks for a member's own logins and workers only", async () => {
     const { api, asked } = fake();
     const names = await principalNames(api, { principal: "usr_me", display_name: "Me", roles: ["member"] });
-    expect(asked).toEqual(["devices"]);
+    expect(asked).toEqual(["devices", "workers"]);
     expect(names.has("usr_ann")).toBe(false);
   });
 

@@ -22,6 +22,7 @@ func init() {
 			flags = []argv.Flag{
 				{Name: "length", Kind: argv.String, Help: "session duration, at most 4h; default 15m"},
 				{Name: "keep-sign-ins", Kind: argv.Bool, Help: "keep current cookies and site storage, including scripts an agent may have left behind"},
+				{Name: "start-empty", Kind: argv.Bool, Help: "end the saved sign-ins for all sites and start with an empty browser"},
 				{Name: "no-browser", Kind: argv.Bool, Help: "print the profile page instead of opening a browser"},
 			}
 		}
@@ -294,15 +295,16 @@ func runBrowserProfileSignIn(ctx context.Context, inv *invocation, action string
 		}
 		return inv.print(r.JSON200, nil)
 	}
-	length := 15 * time.Minute
+	var seconds *int // not given: 15 minutes, or those of the running session
 	if named := inv.str("length"); named != "" {
-		length, err = time.ParseDuration(named)
+		length, err := time.ParseDuration(named)
 		if err != nil {
 			return clierr.Usage("--length must be a duration such as 15m")
 		}
-	}
-	if length < time.Second || length > 4*time.Hour || length%time.Second != 0 {
-		return clierr.Usage("--length must be whole seconds from 1s to 4h")
+		if length < time.Second || length > 4*time.Hour || length%time.Second != 0 {
+			return clierr.Usage("--length must be whole seconds from 1s to 4h")
+		}
+		seconds = new(int(length / time.Second))
 	}
 	v, err := s.admin().GetBrowserProfileWithResponse(ctx, ref)
 	if err := check(v, err, http.StatusOK); err != nil {
@@ -312,7 +314,11 @@ func runBrowserProfileSignIn(ctx context.Context, inv *invocation, action string
 	if v.JSON200.Worker == "" {
 		return clierr.Usage("sign-in is available only for profiles on your own browser workers")
 	}
-	body := api.BeginBrowserProfileSignInJSONRequestBody{LengthS: new(int(length / time.Second)), Clean: new(!inv.flag("keep_sign_ins"))}
+	clean, err := inv.startsEmpty(ctx, s, ref)
+	if err != nil {
+		return err
+	}
+	body := api.BeginBrowserProfileSignInJSONRequestBody{LengthS: seconds, Clean: clean}
 	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/browser-profiles/{profile}/sign-in", map[string]string{"profile": ref}, body,
 		"Sign in to browser profile "+v.JSON200.Label+". A clean start destroys its existing cookies and site storage. Keeping them also keeps scripts an agent may have left behind, which can read what you enter. Sign-ins stay on its worker and agents with access can act as you.")
 	if err != nil {
@@ -329,4 +335,38 @@ func runBrowserProfileSignIn(ctx context.Context, inv *invocation, action string
 		_ = inv.env.OpenURL(page)
 	}
 	return inv.print(response.JSON200, nil)
+}
+
+// startsEmpty is the person's choice between an empty browser and the one that is there; nil while there is nothing to choose:
+// the profile is unused, or their own session runs and is joined. Either choice has a price, so none is taken silently.
+func (inv *invocation) startsEmpty(ctx context.Context, s *session, profile string) (*bool, error) {
+	empty, keep := inv.flag("start_empty"), inv.flag("keep_sign_ins")
+	if empty && keep {
+		return nil, clierr.Usage("choose one of --start-empty and --keep-sign-ins")
+	}
+	if empty || keep {
+		return &empty, nil
+	}
+	r, err := s.admin().GetBrowserProfileSignInWithResponse(ctx, profile)
+	if err := check(r, err, http.StatusOK); err != nil {
+		return nil, err
+	}
+	now := r.JSON200
+	if now.Used != nil && !*now.Used || now.State != nil && *now.State != "ended" {
+		return nil, nil
+	}
+	ask := inv.prompterFor(ctx, false)
+	if ask == nil {
+		return nil, clierr.Usage("this profile may hold sign-ins: give --start-empty, which ends them for all sites, or --keep-sign-ins, " +
+			"which also keeps what an agent left behind in the browser")
+	}
+	i, err := ask.one("Existing sign-ins", []choice{
+		{label: "Start empty", detail: "ends the saved sign-ins for all sites"},
+		{label: "Keep current sign-ins", detail: "what an agent left behind in the browser stays too, and may read what you type"},
+	}, noneSelected)
+	if err != nil {
+		return nil, err
+	}
+	empty = i == 0
+	return &empty, nil
 }

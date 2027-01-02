@@ -3,10 +3,12 @@ import { Button, Card, CardContent, CardHeader, CardTitle, Field, Input, PlainTe
 import { useState } from "react";
 
 import { mayRead } from "../lib/home";
+import { profileName, profileNameRule } from "../lib/profile-name";
 import { Link, p, useRouter } from "../lib/router";
 import { useInstall, useSession } from "../lib/session";
-import { BackLink, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
+import { BackLink, Choice, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
 import { BrowserSetup } from "./browser-setup";
+import { MadeNameField } from "./made-name";
 import { useAction, useLoad, usePoll } from "../lib/use-async";
 
 type Profile = Schemas["BrowserProfile"];
@@ -21,7 +23,8 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
     catch (e) { if (e instanceof ApiError && e.status === 403) return undefined; throw e; }
   }, [api]);
   const knownWorkers = (hostInfo.data?.items ?? []).filter((h) => h.scope === "shared" || h.owner === me?.principal);
-  const [label, setLabel] = useState("");
+  const [typedName, setTypedName] = useState("");
+  const label = profileName(typedName);
   const [worker, setWorker] = useState("");
   const [shared, setShared] = useState(false);
   const mayShare = mayRead(me?.scopes, "sharedConnections") && me?.roles.some((r) => r === "owner" || r === "admin") && profiles.data?.workers.some((w) => w.scope === "shared");
@@ -51,7 +54,7 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
       <ul className="flex flex-col gap-3">
         {profiles.data?.items.map((v) => (
           <li key={v.id}>
-            <Link to={p`/browser-profiles/${v.id}` + (website ? "?website=1" : "")}>{v.label}</Link> · {profileState(v.status)}
+            <Link to={p`/browser-profiles/${v.id}` + (website ? "?website=1" : "")}>{v.label}</Link> · {profileState(v)}
             {v.deletion_requested_at && !v.deleted_at ? " · data deletion unconfirmed" : ""}
           </li>
         ))}
@@ -60,9 +63,7 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
       {website && (!profiles.data || hostInfo.loading) ? null : website && workers.length === 0 ? (knownWorkers.length ? null : <BrowserSetup />) : <Card>
         <CardHeader><CardTitle>{website ? "Connect a website" : "New profile"}</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <Field label="Name" htmlFor="profile-name">
-            <Input id="profile-name" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="personal" />
-          </Field>
+          <ProfileNameField value={typedName} onChange={setTypedName} placeholder="my-shop" />
           {mayShare ? (
             <Field label="Who it belongs to" htmlFor="profile-scope">
               <Select id="profile-scope" value={shared ? "shared" : "personal"} onChange={(e) => { setShared(e.target.value === "shared"); setWorker(""); }}>
@@ -81,12 +82,17 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
           ) : workers.length === 1 ? <p>Worker: {workers[0]!.name}</p> : hostInfo.loading || knownWorkers.length ? null : <BrowserSetup />}
           {chosen?.operator ? <p>Recorded worker operator: <PlainText text={chosen.operator} /></p> : null}
           <p>Sign-ins stay on that machine. An agent that may open this profile can act as whoever is signed in there.</p>
-          <Button disabled={create.busy || !label.trim() || !chosen} onClick={() => void create.run()}>{website ? "Connect website" : "Create profile"}</Button>
+          <Button disabled={create.busy || !label || !chosen} onClick={() => void create.run()}>{website ? "Connect website" : "Create profile"}</Button>
         </CardContent>
       </Card>}
       {website ? null : <WorkerPause workers={knownWorkers} reload={() => { hostInfo.reload(); profiles.reload(); }} />}
     </Page>
   );
+}
+
+/** ProfileNameField takes any name; the form sends profileName(value). */
+function ProfileNameField({ value, onChange, placeholder }: { value: string; onChange: (typed: string) => void; placeholder?: string }) {
+  return <MadeNameField id="profile-name" label="Name" hint={profileNameRule} will="It will be called" made={profileName} value={value} onChange={onChange} placeholder={placeholder} />;
 }
 
 /** mayManageWorker: an owner or admin manages every worker, a member their own. The gateway decides. */
@@ -144,7 +150,7 @@ function WorkerRecovery({ workers, usable, chosen, reload }: { workers: Schemas[
       </div>;
     })}
     {withdrawn.length ? <div className="flex flex-col gap-2">
-      <p>Withdrawn workers: {withdrawn.map((w, i) => <span key={w.id}>{i ? ", " : ""}<PlainText text={w.name} /></span>)}. Set up a worker again on its machine.</p>
+      <p>Withdrawn workers: {withdrawn.map((w, i) => <span key={w.id}>{i ? ", " : ""}<PlainText text={w.name} /></span>)}. Profiles on them can&apos;t be opened any more. For new profiles, set up a worker.</p>
       <BrowserSetup compact workerName={withdrawn.length === 1 ? withdrawn[0]!.name : undefined} />
     </div> : null}
   </div>;
@@ -203,7 +209,8 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   const install = useInstall();
   const { loc, navigate } = useRouter();
   const stepUp = useStepUp();
-  const [label, setLabel] = useState(v.label);
+  const [typedName, setTypedName] = useState(v.label);
+  const label = profileName(typedName);
   const [sites, setSites] = useState(v.hosts.join("\n"));
   const [all, setAll] = useState(v.hosts.includes("*"));
   const action = useAction(async (change: { label?: string; hosts?: string[]; paused?: boolean; dismiss?: boolean }) => {
@@ -248,7 +255,9 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   return (
     <>
       <ErrorAlert error={action.error ?? remove.error ?? release.error} />
-      <p>{v.scope === "personal" ? v.owner === me?.principal ? "Yours." : "A personal profile." : "Shared with your workspace."} {profileState(v.status)}. {v.worker ? `Runs on ${v.worker_name || v.worker}.` : "Stored with its provider."}</p>
+      <p>{v.scope === "personal" ? v.owner === me?.principal ? "Yours." : "A personal profile." : "Shared with your workspace."} {profileState(v)}. {v.worker ? `Runs on ${v.worker_name || v.worker}.` : "Stored with its provider."}</p>
+      {v.status === "active" && v.worker_status === "paused" ? <p>Nobody can open it or sign in until the worker is resumed on <Link to="/browser-profiles" className="underline underline-offset-2">Browser profiles</Link>. Its saved sign-ins stay.</p> : null}
+      {v.status === "active" && ["removed", "gone", "leaving"].includes(v.worker_status ?? "") ? <p>This profile can&apos;t be opened any more. Make a new one on an active worker and sign in there.</p> : null}
       {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
       {v.can_manage && v.status === "active" && v.worker ? <SignInProfile v={v} /> : null}
       {v.status !== "removed" ? <Command label="Open a browser for a Playwright MCP client:" command={`kelso browser open ${v.label} --purpose browse -- npx @playwright/mcp`} /> : null}
@@ -271,9 +280,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
         <Card>
           <CardHeader><CardTitle>Settings</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-3">
-            <Field label="Name" htmlFor="profile-name">
-              <Input id="profile-name" value={label} onChange={(e) => setLabel(e.target.value)} />
-            </Field>
+            <ProfileNameField value={typedName} onChange={setTypedName} />
             <Button disabled={action.busy || !label || label === v.label} onClick={() => void action.run({ label })}>Rename</Button>
             <Button disabled={action.busy} onClick={() => void action.run({ paused: v.status !== "disabled" })}>{v.status === "disabled" ? "Resume" : "Pause"}</Button>
             <Link to="/settings/permissions">Connection permissions</Link>
@@ -311,35 +318,52 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   );
 }
 
-function profileState(status: string) {
+/** profileState is what a person can do with a profile, which also depends on the worker it is on. */
+function profileState({ status, worker_status: worker }: Profile) {
+  if (status === "active" && worker === "paused") return "Its worker is paused";
+  if (status === "active" && worker === "pending") return "Its worker waits for approval";
+  if (status === "active" && worker && worker !== "active") return "Its worker was withdrawn";
   if (status === "active") return "Ready to use";
   if (status === "disabled") return "Paused";
   if (status === "removed") return "Removed";
   return "Not ready to use";
 }
 
+/** startReviews is what the passkey confirms for each start; "" is an unused profile, which has nothing to choose. */
+const startReviews = {
+  "": "None: no browser has run on this profile yet.",
+  clean: "Destroy existing cookies and site storage and start empty.",
+  keep: "Keep existing cookies and site storage. Websites already signed in may identify you as that account. Scripts left by an agent may read what you enter.",
+};
+
 function SignInProfile({ v }: { v: Profile }) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const session = useLoad(() => api.getBrowserProfileSignIn(v.id), [api, v.id]);
-  const [clean, setClean] = useState(true);
+  const [existing, setExisting] = useState<"" | "clean" | "keep">("");
   const [minutes, setMinutes] = useState("15");
   const state = session.data;
+  const ask = state?.used !== false;
+  const choice = ask ? existing : "";
+  const waits = !state && !session.error ? "Reading what the profile holds."
+    : v.worker_status && v.worker_status !== "active" ? `${profileState(v)}.`
+    : ask && !choice ? "First choose what happens to the existing sign-ins." : "";
   const running = Boolean(state?.session && state.state !== "ended" && state.state !== "ending");
   usePoll(() => { if (state?.session && state.state !== "ended") session.reload({ background: true }); }, 2_000);
   const start = useAction(async () => {
     try {
-      await api.beginBrowserProfileSignIn(v.id, { length_s: Number(minutes) * 60, clean }, stepUp({
+      await api.beginBrowserProfileSignIn(v.id, { length_s: Number(minutes) * 60, ...(choice ? { clean: choice === "clean" } : {}) }, stepUp({
         title: "Sign in to browser profile",
         lines: [
           { label: "Profile", value: v.label },
           { label: "Worker", value: v.worker_name || v.worker },
           ...(v.operator ? [{ label: "Recorded worker operator", value: v.operator }] : []),
-          { label: "Existing sign-ins", value: clean ? "Destroy existing cookies and site storage and start empty." : "Keep existing cookies and site storage. Websites already signed in may identify you as that account. Scripts left by an agent may read what you enter." },
+          { label: "Existing sign-ins", value: startReviews[choice] },
           { label: "Session length", value: `${minutes} minutes` },
           { label: "Access", value: "Sign-ins stay on this worker. Agents allowed to open this profile can act as you." },
       ],
       }));
+      setExisting("");
     } finally {
       session.reload();
     }
@@ -374,16 +398,17 @@ function SignInProfile({ v }: { v: Profile }) {
         </> : null}
       </> : <>
         {state?.state === "ended" ? <p role="status">{state.saved ? "The worker confirmed your sign-ins are saved. Agents with access can use them." : "The session ended without confirmation that your sign-ins were saved. Open it again to check before relying on them."}</p> : null}
-        <Field label="Existing sign-ins" htmlFor="sign-in-clean">
-          <Select id="sign-in-clean" value={clean ? "clean" : "keep"} onChange={(e) => setClean(e.target.value === "clean")}>
-            <option value="clean">Start empty</option><option value="keep">Keep current sign-ins</option>
-          </Select>
-        </Field>
+        {state && ask || session.error ? <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-sm font-medium">Existing sign-ins</legend>
+          <Choice name="sign-in-existing" value="clean" checked={existing === "clean"} onChange={() => setExisting("clean")} title="Start empty" detail="Ends the saved sign-ins for all sites." />
+          <Choice name="sign-in-existing" value="keep" checked={existing === "keep"} onChange={() => setExisting("keep")} title="Keep current sign-ins" detail="What an agent left behind in the browser stays too, and may read what you type." />
+        </fieldset> : null}
         <Field label="Session length (minutes)" htmlFor="sign-in-minutes">
           <Input id="sign-in-minutes" type="number" min="1" max="240" value={minutes} onChange={(e) => setMinutes(e.target.value)} />
         </Field>
         {state?.busy ? <p>A browser already holds this profile. End it before signing in.</p> : null}
-        <Button disabled={start.busy || state?.busy || !Number.isInteger(Number(minutes)) || Number(minutes) < 1 || Number(minutes) > 240} onClick={() => void start.run()}>Start sign-in</Button>
+        {waits ? <p id="sign-in-waits">{waits}</p> : null}
+        <Button aria-describedby={waits ? "sign-in-waits" : undefined} disabled={start.busy || !!waits || state?.busy || !Number.isInteger(Number(minutes)) || Number(minutes) < 1 || Number(minutes) > 240} onClick={() => void start.run()}>Start sign-in</Button>
       </>}
     </CardContent>
   </Card>;

@@ -372,6 +372,54 @@ func TestStepUpChallengeIsMACedWithTheWorkspaceKey(t *testing.T) {
 	}
 }
 
+// The name typed with the first enrol code is the person's name from then on; a recovery changes none.
+func TestEnrolKeepsTheTypedName(t *testing.T) {
+	w := newWorld(t)
+	stored := func() string {
+		var n string
+		if err := w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			u, err := q.GetUser(w.ctx, string(w.wsp), string(w.owner))
+			n = u.DisplayName
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	begin := func(name string) {
+		if _, err := w.svc.EnrolOptions(w.ctx, core.EnrolRequest{Code: w.code(), DisplayName: name}, w.client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error { // init leaves the owner without one
+		_, err := q.TeamSetDisplayName(w.ctx, "", w.clock.Now(), string(w.wsp), string(w.owner))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	begin("  ")
+	if n := stored(); n != "" {
+		t.Fatalf("stored %q for a blank name", n)
+	}
+	_, err := w.svc.EnrolOptions(w.ctx, core.EnrolRequest{Code: w.code(), DisplayName: strings.Repeat("é", 65)}, w.client)
+	code(t, err, problem.InvalidInput)
+	begin(" Ada Lovelace ")
+	if n := stored(); n != "Ada Lovelace" {
+		t.Fatalf("stored %q", n)
+	}
+	begin("Someone Else")
+	if n := stored(); n != "Ada Lovelace" {
+		t.Fatalf("a later enrol code renamed the person to %q", n)
+	}
+	ev := w.events(audit.EventUserRoleChanged)
+	if len(ev) != 1 || ev[0].Fields["user"] != string(w.owner) || ev[0].Fields["display_name"] != "Ada Lovelace" || ev[0].Fields["previous_display_name"] != "" {
+		t.Fatalf("user.role_changed = %+v", ev)
+	}
+	if _, err := w.svc.EnrolOptions(w.ctx, core.EnrolRequest{Code: "ABCD-EFGH", DisplayName: "Mallory"}, w.client); err == nil || stored() != "Ada Lovelace" {
+		t.Fatalf("a wrong code: %v, name %q", err, stored())
+	}
+}
+
 func TestStepUpOnlyWithTheUsersOwnPasskey(t *testing.T) {
 	w := newWorld(t)
 	p, _ := w.auth(w.mustEnrol().Cookie)

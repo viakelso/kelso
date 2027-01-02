@@ -99,7 +99,7 @@ func TestPersonViewerEndsWhenItsIssuingFamilyNarrows(t *testing.T) {
 // Repeating a confirmed start can join only the same immutable clean/keep choice and length.
 func TestPersonSignInRefusesChangedRepeat(t *testing.T) {
 	w, _, con := personWorld(t)
-	first, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, false)
+	first, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, new(false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,13 +107,13 @@ func TestPersonSignInRefusesChangedRepeat(t *testing.T) {
 		clean  bool
 		length time.Duration
 	}{{true, time.Minute}, {false, 15 * time.Minute}} {
-		_, err = w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, request.length, request.clean)
+		_, err = w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, request.length, new(request.clean))
 		w.refused(err, problem.Conflict)
 		if err == nil || !strings.Contains(err.Error(), "finish the running sign-in first") {
 			t.Fatalf("no next step: %v", err)
 		}
 	}
-	same, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, false)
+	same, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, new(false))
 	if err != nil || same.Session != first.Session {
 		t.Fatalf("equal repeat: %+v %v", same, err)
 	}
@@ -128,7 +128,7 @@ func TestPersonSignInConflictingStartsAtABarrier(t *testing.T) {
 	for _, clean := range []bool{false, true} {
 		wg.Go(func() {
 			<-barrier
-			_, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, clean)
+			_, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, new(clean))
 			results <- err
 		})
 	}

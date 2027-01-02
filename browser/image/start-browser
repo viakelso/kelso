@@ -25,9 +25,13 @@ flags=()
 [ "$SANDBOX" = yes ] || flags=(--no-sandbox)
 # Left by a session that was cut off, they would keep this one from starting. Only one container has the profile.
 rm -f /profile/Singleton*
+# The policy RestoreOnStartup makes Chromium keep cookies without an end date, which many sites sign people in with. It
+# would open the last tabs again too, more with each session, so their list goes. Cookies and site storage are elsewhere.
+# That list is the one of the Default folder, so Chromium is told to open that one and not the one used last.
+rm -rf /profile/Default/Sessions
 # What Chromium writes can name the pages it shows, so it goes nowhere.
 env -u NEKO_MEMBER_OBJECT_USERS chromium "${flags[@]}" --no-first-run --disable-gpu --start-maximized --password-store=basic \
-  --user-data-dir=/profile --remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required \
+  --user-data-dir=/profile --profile-directory=Default --remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required \
   --proxy-server="socks5://$PROXY" --proxy-bypass-list='<-loopback>' \
   --host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE ${PROXY%:*}" about:blank >/dev/null 2>&1 &
 chromium_pid=$!

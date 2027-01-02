@@ -173,6 +173,65 @@ func TestImageJPEGPlugins(t *testing.T) {
 	}
 }
 
+// A checkout made with a strict umask has files that only root could read in the image. Chromium runs as another user and
+// ignores a policy it can't read, so what an image takes from the checkout names its mode.
+func TestImageModesDontFollowTheCheckout(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "image", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, seen := "", 0
+	for line := range strings.Lines(strings.ReplaceAll(string(b), "\\\n", " ")) {
+		f := strings.Fields(line)
+		if len(f) == 4 && f[0] == "FROM" {
+			stage = f[3]
+		}
+		if len(f) == 0 || f[0] != "COPY" || strings.Contains(line, "--from=") {
+			continue
+		}
+		// The other stages build as root; only their licences are carried on as they are.
+		if stage != "browser" && stage != "worker" && f[len(f)-1] != "/inventory/browser/LICENSE" && f[len(f)-1] != "/inventory/worker/LICENSE" {
+			continue
+		}
+		seen++
+		if !strings.Contains(line, "--chmod=0444 ") && !strings.Contains(line, "--chmod=0555 ") {
+			t.Errorf("%s: a file with the checkout's mode: %s", stage, strings.TrimSpace(line))
+		}
+	}
+	// COPY gives a folder that it makes the file's mode too, without the right to enter it.
+	made, copied := strings.Index(string(b), "install -d /run/kelso /etc/chromium/policies/managed\n"), strings.Index(string(b), " /etc/chromium/policies/managed/kelso.json\n")
+	if made < 0 || copied < made {
+		t.Error("the policy's folder isn't made before the policy is copied")
+	}
+	if seen < 8 {
+		t.Fatalf("only %d files of the checkout found in the images", seen)
+	}
+}
+
+// Many sites sign people in with a cookie that has no end date. Chromium drops those when it closes unless it restores the
+// last session, and then the last tabs would come back with them (TestProfileKeepsSessionCookies shows both for real).
+func TestImageKeepsSessionCookiesAndNoTabs(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "image", "browser-policies.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy struct{ RestoreOnStartup int }
+	if err := json.Unmarshal(b, &policy); err != nil || policy.RestoreOnStartup != 1 {
+		t.Errorf("RestoreOnStartup is %d, %v; only 1 keeps session cookies", policy.RestoreOnStartup, err)
+	}
+	b, err = os.ReadFile(imageScript(t, "start-browser"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabs, started := strings.Index(string(b), "\nrm -rf /profile/Default/Sessions\n"), strings.Index(string(b), " chromium \"${flags[@]}\"")
+	if tabs < 0 || started < tabs {
+		t.Error("the last session's tabs aren't removed before Chromium starts")
+	}
+	if !strings.Contains(string(b[max(started, 0):]), " --profile-directory=Default ") {
+		t.Error("Chromium may start in another profile folder than the one whose tabs are removed")
+	}
+}
+
 // Saving prompts must be disabled by a machine policy, without overriding website cookies or storage.
 func TestImageSavingPromptsPolicy(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "image", "browser-policies.json"))

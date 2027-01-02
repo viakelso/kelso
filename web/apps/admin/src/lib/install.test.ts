@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 
 import { describe, expect, it } from "vitest";
 
-import { browserSetupCommand, hostCommand, loginCommand, onlyThisComputer } from "./install";
+import { browserSetupCommand, hostCommand, importCommand, keyCommand, loginCommand, onlyThisComputer } from "./install";
 
 const compose = { compose: true, private_ca: false };
 const binary = { compose: false, private_ca: false };
@@ -77,4 +77,21 @@ finish`], { encoding: "utf8", env: { ...process.env, ORIGIN: origin, GID: "kelso
       expect(args[args.indexOf("--gateway") + 1]).toBe(origin);
     }
   }
+});
+
+it("an agent's new key trusts a private CA's gateway by its identity, and any other by its certificate", () => {
+  const id = "kelso-gw:" + "a".repeat(52);
+  const line = "kelso agent key agt_a --out ~/.config/a --gateway https://kelso.example.org";
+  const command = (identity: string | undefined, private_ca: boolean) => keyCommand("https://kelso.example.org", "agt_a", "~/.config/a", identity, { compose: true, private_ca });
+  expect(command(id, true)).toBe(`${line} --gateway-identity ${id} --tls-binding-only`);
+  expect(command(id, false)).toBe(`${line} --gateway-identity ${id}`);
+  expect(command(undefined, true)).toBe(line);
+});
+
+it("the import of an agent's login trusts a private CA's gateway by its identity, and any other by its certificate", () => {
+  const line = "kelso agent import a.json --out ~/.config/a";
+  expect(importCommand("https://kelso.example.org", "a.json", "~/.config/a", { compose: true, private_ca: true })).toBe(`${line} --tls-binding-only`);
+  expect(importCommand("https://kelso.example.org", "a.json", "~/.config/a", { compose: true, private_ca: false })).toBe(line);
+  expect(importCommand("http://localhost:8080", "a.json", "~/.config/a", { compose: true, private_ca: true })).toBe(line);
+  expect(importCommand("https://kelso.example.org", "a.json", "~/.config/a", undefined)).toBe(line);
 });

@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 )
@@ -143,5 +144,67 @@ func TestBrowserProfileSignInUsesOnlyANonsecretPage(t *testing.T) {
 	}
 	if len(h.g.StepUpRequests) != 1 {
 		t.Fatal("reading or ending asked for another touch")
+	}
+}
+
+// An unused profile starts empty without a question. On one that a browser ran on, a person chooses, or a flag does; without
+// either nothing starts.
+func TestBrowserProfileSignInChoosesNothingSilently(t *testing.T) {
+	used := func(v bool, state string) gen.BrowserPersonSession {
+		s := gen.BrowserPersonSession{Used: &v}
+		if state != "" {
+			s.State = &state
+		}
+		return s
+	}
+	for name, c := range map[string]struct {
+		now    gen.BrowserPersonSession
+		flags  []string
+		answer string
+		clean  any // nil: not sent
+		refuse string
+	}{
+		"unused":                 {now: used(false, "")},
+		"own session running":    {now: used(true, "person")},
+		"used, no terminal":      {now: used(true, "ended"), refuse: "--start-empty"},
+		"used, start empty":      {now: used(true, "ended"), flags: []string{"--start-empty"}, clean: true},
+		"used, keep":             {now: used(true, "ended"), flags: []string{"--keep-sign-ins"}, clean: false},
+		"used, both flags":       {now: used(true, "ended"), flags: []string{"--start-empty", "--keep-sign-ins"}, refuse: "choose one of"},
+		"used, asked, empty":     {now: used(true, ""), answer: "\n1\n", clean: true},
+		"used, asked, keep":      {now: used(true, ""), answer: "2\n", clean: false},
+		"used, asked, no answer": {now: used(true, ""), answer: "\n", refuse: "cancelled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.loginAdmin()
+			h.g.StepUpAfter = 1
+			h.g.Profiles = []gen.BrowserProfile{{Id: "con_person", Label: "personal", Worker: "brh_home", Status: "active"}}
+			c.now.Session, c.now.EndsAt = new("brs_running"), new(time.Now().Add(20*time.Minute))
+			h.g.PersonSignIns = map[string]gen.BrowserPersonSession{"con_person": c.now}
+			h.g.PersonSignInKeeps = true
+			args := append([]string{"browser", "profiles", "sign-in", "personal"}, c.flags...)
+			var r result
+			if c.answer != "" {
+				h.tty, h.envs = true, map[string]string{"KELSO_PROMPTS": "plain"}
+				r = h.runTTYIn(c.answer, args...)
+			} else {
+				r = h.run(args...)
+			}
+			if c.refuse != "" {
+				if r.code == 0 || !strings.Contains(r.err, c.refuse) || len(h.g.StepUpRequests) != 0 {
+					t.Fatalf("%d, %d confirmations: %s", r.code, len(h.g.StepUpRequests), r.err)
+				}
+				return
+			}
+			if r.code != 0 || len(h.g.StepUpRequests) != 1 {
+				t.Fatalf("%d, %d confirmations: %s", r.code, len(h.g.StepUpRequests), r.err)
+			}
+			if joined := strings.Contains(r.out, "brs_running"); joined != (name == "own session running") {
+				t.Errorf("joined %v: %s", joined, r.out)
+			}
+			if got := h.g.StepUpRequests[0].Body.(map[string]any)["clean"]; got != c.clean {
+				t.Errorf("clean %v, not %v", got, c.clean)
+			}
+		})
 	}
 }

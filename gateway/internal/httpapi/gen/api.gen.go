@@ -920,6 +920,9 @@ type BrowserProfile struct {
 	Uncertain  []BrowserProfileUncertain `json:"uncertain"`
 	Worker     string                    `json:"worker"`
 	WorkerName string                    `json:"worker_name"`
+
+	// WorkerStatus The state of its worker; the profile opens only while that is active. Absent for a provider.
+	WorkerStatus *BrowserHostStatus `json:"worker_status,omitempty"`
 }
 
 // CallAccount The account (connection) a call ran on and the rule that chose it.

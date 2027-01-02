@@ -13,6 +13,9 @@ import (
 
 const ViewerPagePath = "/browser-view/{viewer}"
 
+// The template drops comments from a script, and the policy names the hash of this source, so viewer.js has none. How it
+// handles keys is in docs/design/38-browser-sessions.md, "A person signs in through kelso's worker".
+//
 //go:embed viewer.js
 var viewerCode string
 

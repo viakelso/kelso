@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -156,8 +157,8 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 		e := clierr.From(err)
 		if e.Code == string(problem.NotFound) && e.Detail == "browser profile" {
 			e.Hint = "ask your user for an accessible browser profile, or have them make one with kelso browser profiles create NAME; kelso browser setup installs a worker when they need one"
-		} else if e.Code == string(problem.Conflict) && e.Detail == "the browser profile is off" {
-			e.Hint = "this browser profile is paused; ask its manager to resume it with kelso browser profiles resume NAME"
+		} else if hint := browserOff[e.Detail]; e.Code == string(problem.Conflict) && hint != "" {
+			e.Hint = hint
 		}
 		return e
 	}
@@ -193,6 +194,15 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 		inv.env.Environ = func() []string { return append(slices.Clone(environ()), ca...) }
 	}
 	return inv.runWithBrowser(ctx, command, address, func() { inv.leaveBrowser(ctx, s, b.Id) })
+}
+
+// browserOff is the remedy for each text with which the gateway refuses a profile that is off (offText in
+// gateway/internal/browsers). Resuming the profile doesn't help when its worker is paused.
+var browserOff = map[string]string{
+	"the browser profile is off":                      "this browser profile is paused; ask its manager to resume it with kelso browser profiles resume NAME",
+	"the browser profile's worker is paused":          "the profile itself is ready, but the worker it runs on is paused; ask the worker's owner or a workspace owner or admin to choose Resume on the Browser profiles page in kelso",
+	"the browser profile's worker waits for approval": "the worker that this profile runs on waits until a person approves it in kelso; ask the worker's owner or a workspace owner or admin",
+	"the browser profile's worker was withdrawn":      "this profile can't be opened any more, because its worker was withdrawn in kelso; ask your user to make a new profile on an active worker with kelso browser profiles create NAME, and to sign in there",
 }
 
 // awaitBrowser waits until the agent can connect, and returns the address. It says on stderr what it waits for.
@@ -483,7 +493,8 @@ func (inv *invocation) leaveBrowser(ctx context.Context, s *session, id string) 
 		case api.BrowserSessionStateEnding, api.BrowserSessionStateEnded:
 			why := ""
 			if b.EndReason != nil {
-				why = ": " + strings.ReplaceAll(*b.EndReason, "_", " ")
+				why = ": " + cmp.Or(map[string]string{"host_off": "its worker was paused or withdrawn", "profile_off": "the profile was paused or removed"}[*b.EndReason],
+					strings.ReplaceAll(*b.EndReason, "_", " "))
 			}
 			inv.note("the browser session ended before the command did%s", why)
 			return
