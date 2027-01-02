@@ -227,6 +227,9 @@ func TestImageKeepsSessionCookiesAndNoTabs(t *testing.T) {
 	if tabs < 0 || started < tabs {
 		t.Error("the last session's tabs aren't removed before Chromium starts")
 	}
+	if !strings.Contains(string(b[max(started, 0):]), " --profile-directory=Default ") {
+		t.Error("Chromium may start in another profile folder than the one whose tabs are removed")
+	}
 }
 
 // Saving prompts must be disabled by a machine policy, without overriding website cookies or storage.
