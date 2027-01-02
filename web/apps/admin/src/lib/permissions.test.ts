@@ -244,7 +244,7 @@ describe("the confirmation beside the gateway's details", () => {
   });
   it("says of new connections only what is so on the brokers", () => {
     const t = text.en;
-    const broker = (id: string, access: "read" | "read_write", status: "active" | "revoked" = "active") => ({ id, name: "", status, settings: { creation_cap: { access, ops: ["*"], raw: "deny" as const, mcp: "deny" as const, rate: { rps: 1, burst: 1, concurrency: 1 } }, max_inflight: 1 } });
+    const broker = (id: string, access: "read" | "read_write", status: "active" | "revoked" = "active") => ({ id, name: "", status, management_mode: "remote" as const, settings: { creation_cap: { access, ops: ["*"], raw: "deny" as const, mcp: "deny" as const, rate: { rps: 1, burst: 1, concurrency: 1 } }, max_inflight: 1 } });
     const call = (...b: NonNullable<Parameters<typeof stillStopped>[1]>) => stillStopped(t, b);
     expect(stillStopped(t, undefined)).toBe(t.fullAccessStill);
     expect(call()).toBe(t.fullAccessStill);
@@ -253,5 +253,8 @@ describe("the confirmation beside the gateway's details", () => {
     expect(call({ id: "brk_c", status: "active", management_mode: "confirmed" })).toBe("A broker's own limits still hold.");
     expect(call(broker("brk_a", "read"))).toBe("A new connection can still only read until changes are allowed on its broker (see Brokers).");
     expect(call(broker("brk_a", "read_write"), { ...broker("brk_b", "read"), settings: undefined })).toBe(t.fullAccessStill);
+    // An offline broker reports no mode: it may be one whose owner confirms each connection, whatever its old settings say.
+    expect(call({ ...broker("brk_a", "read"), management_mode: undefined })).toBe(t.fullAccessStill);
+    expect(call(broker("brk_a", "read_write"), { ...broker("brk_b", "read"), management_mode: undefined })).toBe(t.fullAccessStill);
   });
 });

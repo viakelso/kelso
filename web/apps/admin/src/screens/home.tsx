@@ -63,10 +63,13 @@ export function Home() {
   const all = [approvals, health, brokers, watches, audit];
   const reload = (background: boolean) => [...all, clients, perms].forEach((l) => l.reload({ background }));
   usePoll(() => reload(true), 30_000);
-  // The installer approves and starts its broker within seconds of the enrolment: while none is there yet, look often.
-  const joining = brokers.data !== undefined && !brokers.data.items.some((b) => b.connected && b.status === "active") && brokers.data.items.some((b) => b.status !== "revoked") && health.data?.items.length === 0;
+  // The installer approves and starts its broker within seconds of the enrolment: while none is there yet, look often,
+  // for two minutes. A broker that stays away is for the ordinary refresh.
+  const joining = brokers.data !== undefined && !brokers.data.items.some((b) => b.connected && b.status === "active") && health.data?.items.length === 0;
+  const looks = useRef(0);
   usePoll(() => {
-    if (joining) brokers.reload({ background: true });
+    looks.current = joining ? looks.current + 1 : 0;
+    if (joining && looks.current <= 40 && !brokers.busy()) brokers.reload({ background: true });
   }, 3_000);
 
   const pending = approvals.data ? pendingSummary(approvals.data.items, approvals.data.complete) : undefined;

@@ -194,6 +194,50 @@ test("home: the installer's broker is awaited without a wait for the next refres
   await expect(first.getByRole("link", { name: "Connect an account for my agent" })).toHaveAttribute("href", "/connections/new?for_agent=1");
 });
 
+// The broker of a fresh install isn't even listed yet, and the gateway may answer slower than Home asks.
+test("home: a broker not listed yet is awaited too, also when the gateway answers slowly", async ({ signedIn: page }) => {
+  await page.request.post("/__mock/fresh", { headers: { "Kelso-Client": "web-admin" } });
+  let items: unknown[] = [];
+  let wait = 0;
+  await page.route((u) => u.pathname === "/v1/admin/brokers", async (r) => {
+    const json = { items };
+    await new Promise((done) => setTimeout(done, wait));
+    await r.fulfill({ json });
+  });
+  await go(page, "/account");
+  await go(page, "/");
+  await expect(page.getByTestId("home-setup")).toBeVisible();
+  items = [{ id: "brk_new", name: "this computer", group: "bgr_x", status: "active", connected: true, version: "v1", created_at: new Date().toISOString() }];
+  wait = 4_500;
+  await expect(page.getByTestId("home-first-account")).toBeVisible({ timeout: 15_000 });
+});
+
+test("home: a broker that stays away is awaited for two minutes, then at the ordinary pace", async ({ signedIn: page }) => {
+  await page.clock.install();
+  await page.request.post("/__mock/fresh", { headers: { "Kelso-Client": "web-admin" } });
+  let asked = 0;
+  await page.route((u) => u.pathname === "/v1/admin/brokers", (r) => {
+    asked++;
+    return r.fulfill({ json: { items: [{ id: "brk_off", name: "this computer", group: "bgr_x", status: "active", connected: false, created_at: new Date().toISOString() }] } });
+  });
+  await go(page, "/account");
+  await go(page, "/");
+  await expect(page.getByTestId("home-setup")).toBeVisible();
+  const askedIn = async (seconds: number) => {
+    const before = asked;
+    for (let s = 0; s < seconds; s += 3) {
+      await page.clock.runFor(3_000);
+      await page.evaluate(() => fetch("/v1/admin/brokers")); // each answer arrives before the next look
+      asked--;
+    }
+    await page.clock.setSystemTime(new Date()); // the gateway refuses a proof from the future
+    return asked - before;
+  };
+  expect(await askedIn(30)).toBeGreaterThanOrEqual(8);
+  for (const s of [30, 30, 33]) await askedIn(s);
+  expect(await askedIn(60)).toBeLessThanOrEqual(3);
+});
+
 test("home: a pending connection waits for review and still needs somebody", async ({ signedIn: page }) => {
   await page.route((u) => u.pathname === "/v1/admin/connection-health", async (route) => {
     const response = await route.fetch();

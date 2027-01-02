@@ -557,11 +557,12 @@ export const signedAs = {
 } as const;
 
 /** stillStopped is what full access leaves in place for connections made from now on. brokers is undefined where the reader
- * can't see them: then it is a condition, true either way. A broker in confirmed mode has no cap of its own for them: the
+ * can't see them: then it is a condition, true either way, as it is while an active broker is offline and so reports no
+ * mode. A broker in confirmed mode has no cap of its own for them: the
  * owner confirms what each may do. */
 export function stillStopped(t: Text, brokers: readonly Pick<Schemas["Broker"], "id" | "name" | "status" | "settings" | "management_mode">[] | undefined): string {
   const active = brokers?.filter((b) => b.status === "active");
-  if (!active?.length || active.some((b) => !b.settings && b.management_mode !== "confirmed")) return t.fullAccessStill;
+  if (!active?.length || active.some((b) => !b.management_mode || (!b.settings && b.management_mode !== "confirmed"))) return t.fullAccessStill;
   const reads = active.filter((b) => b.management_mode !== "confirmed" && b.settings?.creation_cap.access === "read");
   if (reads.length === active.length) return t.fullAccessStillAll;
   return reads.length ? t.fullAccessStillOn(reads.map((b) => b.name || b.id)) : t.fullAccessStillLimits;
