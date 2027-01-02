@@ -409,7 +409,19 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 		}
 	}
 
-	out = managed.StagingResult{Session: res.Session, Generation: res.Generation, Status: res.Status, Code: res.Code, FailureClass: res.FailureClass, Deadline: deadline, Connection: core.ConnectionID(res.Connection), Reconnected: res.Reconnected, Limited: res.Limited, AccessEnded: res.AccessEnded, AuthorizeURL: res.GetOauth().GetAuthorizeUrl(), OAuthState: res.GetOauth().GetState()}
+	limited := res.Limited
+	if (res.Status == "activated" || res.Status == "already_activated") && !res.AccessEnded && !limited {
+		// The broker compares with the ceiling it stored, which its host's creation cap may have cut already.
+		if err = p.a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+			rows, e := q.ConnectionGet(ctx, string(wsp), res.Connection)
+			limited = e == nil && len(rows) == 1 && clipped(rows[0])
+			return e
+		}); err != nil {
+			return out, err
+		}
+	}
+
+	out = managed.StagingResult{Session: res.Session, Generation: res.Generation, Status: res.Status, Code: res.Code, FailureClass: res.FailureClass, Deadline: deadline, Connection: core.ConnectionID(res.Connection), Reconnected: res.Reconnected, Limited: limited, AccessEnded: res.AccessEnded, AuthorizeURL: res.GetOauth().GetAuthorizeUrl(), OAuthState: res.GetOauth().GetState()}
 	if ac := res.GetAccount(); ac != nil {
 		out.Account = &managed.StagingAccount{ID: ac.Id, Host: ac.Host, Steady: ac.Steady, Label: view.CleanIdentity(ac.Label), Scopes: ac.Scopes, NoScopes: ac.NoScopes}
 		out.Wider = p.wider(a.Binding, ac.Scopes)

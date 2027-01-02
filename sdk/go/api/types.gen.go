@@ -7172,7 +7172,7 @@ type ConnectedAccount struct {
 	AccountLabel string `json:"account_label"`
 	Id           string `json:"id"`
 
-	// Limited The connection may do less than the ceiling allows, because of a limit that belongs to the account.
+	// Limited The connection may do less than was asked for it, because the operator allows less: for new accounts of this product, which are read only unless the operator opens them, or for this account. Connecting it again doesn't change that.
 	Limited bool `json:"limited"`
 }
 
@@ -8884,9 +8884,11 @@ type ManagedConnection struct {
 	DestroyedAt *Time `json:"destroyed_at,omitempty"`
 
 	// Health In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected.
-	Health  *ConnectionState `json:"health,omitempty"`
-	Id      string           `json:"id"`
-	Limited bool             `json:"limited"`
+	Health *ConnectionState `json:"health,omitempty"`
+	Id     string           `json:"id"`
+
+	// Limited As in ConnectedAccount; also after a ceiling was narrowed.
+	Limited bool `json:"limited"`
 
 	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
 	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`

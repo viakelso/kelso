@@ -212,7 +212,8 @@ func (a *Admin) managedView(c store.Connection, orders []tunnelhub.Order) core.M
 	if c.EndStop == nil && c.Status != catalog.StatusRemoved {
 		if c.BrokerID != nil {
 			mgmt, _ := a.cfg.Hub.Management(core.WorkspaceID(c.WorkspaceID), core.BrokerID(*c.BrokerID))
-			_, v.Limited = mgmt.Locks[c.ID]
+			_, locked := mgmt.Locks[c.ID]
+			v.Limited = locked || clipped(c)
 		}
 		return v
 	}
@@ -314,4 +315,19 @@ func (a *Admin) DestroyAgain(ctx context.Context, wsp core.WorkspaceID, by core.
 		}
 		return a.auditIn(ctx, q, wsp, eventDestroyOrdered, core.PrincipalID(by.App), by.Fields(map[string]any{"user": string(user), "connections": ids}))
 	})
+}
+
+// clipped reports whether the broker holds a connection to less than was asked for when it was made: its host allows no more
+// for new connections, or the ceiling was narrowed since.
+func clipped(c store.Connection) bool {
+	asked, stored := apiCeiling(c.RequestedCeiling), apiCeiling(c.StoredCeiling)
+	if asked == nil || stored == nil {
+		return false
+	}
+	a, err := localCeiling(*asked)
+	if err != nil {
+		return false
+	}
+	b, err := localCeiling(*stored)
+	return err == nil && !brokerlocal.WithinCap(b, a)
 }

@@ -980,7 +980,7 @@ type ConnectedAccount struct {
 	AccountLabel string `json:"account_label"`
 	Id           string `json:"id"`
 
-	// Limited The connection may do less than the ceiling allows, because of a limit that belongs to the account.
+	// Limited The connection may do less than was asked for it, because the operator allows less: for new accounts of this product, which are read only unless the operator opens them, or for this account. Connecting it again doesn't change that.
 	Limited bool `json:"limited"`
 }
 
