@@ -618,7 +618,7 @@ func (inv *invocation) topLevel(ctx context.Context, s *session, why string) err
 		return err
 	}
 	by := inv.topByLoopback
-	if inv.flag("no_browser") {
+	if inv.pastesCode() {
 		by = inv.topByPaste
 	}
 	flow, cb, err := by(ctx, s.client, scope, 0)

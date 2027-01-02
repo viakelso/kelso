@@ -779,6 +779,8 @@ func (g *Gateway) OauthAuthorize(_ context.Context, req gen.OauthAuthorizeReques
 	switch {
 	case g.DenyAuthorize != "":
 		back.Set("error", g.DenyAuthorize)
+	case !g.signedInLocked(deref(p.DpopJkt)): // the gateway refuses a key that is none of the user's signed-in devices
+		back.Set("error", "access_denied")
 	case p.ResponseType != "code" || p.CodeChallengeMethod != "S256" || len(p.CodeChallenge) != 43:
 		back.Set("error", "invalid_request")
 	case p.Resource != g.publicURL()+"/v1" && p.Resource != g.publicURL()+"/mcp":
@@ -793,6 +795,16 @@ func (g *Gateway) OauthAuthorize(_ context.Context, req gen.OauthAuthorizeReques
 	ru.RawQuery = back.Encode()
 	loc := ru.String()
 	return gen.OauthAuthorize302Response{Headers: gen.OauthAuthorize302ResponseHeaders{Location: &loc}}, nil
+}
+
+// signedInLocked reports whether a device signed in with the key and still is.
+func (g *Gateway) signedInLocked(jkt string) bool {
+	for _, r := range g.refresh {
+		if r.jkt == jkt && !r.used && !g.families[r.family] {
+			return true
+		}
+	}
+	return false
 }
 
 const grantTokenExchange = "urn:ietf:params:oauth:grant-type:token-exchange" //nolint:gosec // G101: a grant type URN, not a credential

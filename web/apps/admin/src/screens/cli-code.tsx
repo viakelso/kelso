@@ -54,7 +54,7 @@ export function CliCodePage() {
         {got.kind === "code" ? (
           <CardHeader>
             <CardDescription>
-              Paste this line into the terminal where you ran <code>kelso login --admin --remote</code>. It works only there, once, within a minute.
+              Paste this line into the terminal where you ran <code>kelso login --admin --remote</code> or <code>kelso browser setup</code>. It works only there, once, within a minute.
             </CardDescription>
           </CardHeader>
         ) : null}
@@ -66,10 +66,10 @@ export function CliCodePage() {
             </>
           ) : got.kind === "error" ? (
             <Alert variant="destructive">
-              The sign-in did not finish ({got.error}): {got.meaning}. If you started it, run <code>kelso login --admin --remote</code> again.
+              The sign-in did not finish ({got.error}): {got.meaning}. If you started it, run the same command in your terminal again.
             </Alert>
           ) : (
-            <Alert>There is no code here. This page shows one only after you confirm a sign-in that <code>kelso login --admin --remote</code> started.</Alert>
+            <Alert>There is no code here. This page shows one only after you confirm a sign-in that <code>kelso login --admin --remote</code> or <code>kelso browser setup</code> started.</Alert>
           )}
         </CardContent>
       </Card>

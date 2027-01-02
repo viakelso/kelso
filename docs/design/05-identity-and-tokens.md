@@ -280,7 +280,7 @@ clients and offers to execute the shown commands with one explicit yes that incl
 With no terminal or `--no-prompts`, it only prints them. It never uses a shell to execute these commands.
 
 **A browser on another machine.** Over SSH the CLI's loopback port is out of the browser's reach, so
-`kelso login --admin --remote` uses the same flow with another redirect: the gateway's own copy-the-code page,
+`kelso login --admin --remote` (and `kelso browser setup`, when it has to sign in) uses the same flow with another redirect: the gateway's own copy-the-code page,
 `<origin>/cli/code`, which every device-bound client may use and which, like a loopback redirect, requires
 `dpop_jkt`. After the consent the page shows `<code>.<state>` and drops it from the address bar; the user pastes it
 into the terminal, which checks the state and redeems the code. The cryptographic guarantees are the loopback

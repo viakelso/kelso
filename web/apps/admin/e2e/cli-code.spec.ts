@@ -9,6 +9,7 @@ test("shows the code and the state as one line and drops them from the address b
   await go(page, `/cli/code?code=${code}&state=${state}`);
   const box = page.getByTestId("cli-code");
   await expect(box).toContainText(`${code}.${state}`);
+  await expect(page.getByText("the terminal where you ran kelso login --admin --remote or kelso browser setup.")).toBeVisible();
   await expect(page).toHaveURL(/\/cli\/code$/);
   await expect(box).toContainText("Never send this line to anyone");
   await axe(page, "cli code");

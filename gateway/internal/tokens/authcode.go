@@ -271,7 +271,7 @@ func (s *Service) boundDevice(ctx context.Context, p core.Principal, a authz) (b
 		}
 		if v.remote == nil {
 			return boundView{}, &core.OAuthError{Code: "access_denied", Description: "the remote sign-in was not started by " +
-				"this device in the last 10 minutes; run kelso login --admin --remote again", Status: 400}, nil
+				"this device in the last 10 minutes; run the command in the terminal again", Status: 400}, nil
 		}
 		v.remote.DeviceSignedInAt = d.CreatedAt
 	}

@@ -1676,7 +1676,7 @@ export function handlers(w: World) {
   });
   route("POST", "/v1/agents", { status: 201 }, (c) => {
     const b = B<{ name: string; jkt: string; bundles?: string[] }>(c);
-    if (!b.name || b.name.length > 64 || !/^[A-Za-z0-9_-]{43}$/.test(b.jkt)) throw new MockError(400, "invalid_input", "name or jkt");
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.name) || !/^[A-Za-z0-9_-]{43}$/.test(b.jkt)) throw new MockError(400, "invalid_input", "name or jkt");
     const a: S["Agent"] = { id: id("agt_"), name: b.name, parent: w.user, jkt: b.jkt, created_at: iso(Date.now()) };
     for (const x of b.bundles ?? []) bundle(x).agents.push({ id: a.id, name: a.name });
     w.agents.set(a.id, a);
