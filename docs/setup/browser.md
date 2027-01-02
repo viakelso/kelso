@@ -121,6 +121,13 @@ A few rare characters can't be typed, among them the wide ＠ (U+FF20). Pasted t
 notice names it. Typed text arrives without it, and the notice goes on naming what was left out until you choose Keyboard
 or Address again.
 
+If Chromium itself hangs, such letters are left out instead of coming out wrong, and the notice names them. Type them again
+when the picture moves.
+
+Pages get the text as from any keyboard, but not the names of these keys: in a page's `keydown` event, `key` is the
+character U+0000 for a letter that a US keyboard doesn't have. A page that reads letters only from there doesn't get them. No
+page can read from the keyboard what was typed on another site.
+
 If the notice says that the worker is an older one, only plain English letters, digits and common symbols work. Run
 `kelso browser setup` on the worker's machine to update it.
 
@@ -138,3 +145,6 @@ It serves an isolated local echo page, sends all printable ASCII through paste a
 give them, types other scripts, emoji and 200 different letters in all three ways into a text field and a password field,
 and checks that Shift is released after typing and closing a view with Shift down. Typed values are excluded from
 diagnostics. The ordinary web check tests what the page sends and refuses; it does not replace the rendered regression.
+
+`TestSpareKeysTellOtherPagesNothing` in the same package, with `-tags kelso_container`, types into the shipped browser and
+checks that other pages learn nothing of it from the keyboard, and that a browser that hangs gets no wrong letter.

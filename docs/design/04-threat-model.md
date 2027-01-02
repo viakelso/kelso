@@ -619,6 +619,8 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
   store or log them, but a compromised gateway can read and change them, typed passwords included. The worker's own
   limits (private addresses, sessions at once, memory and processes) still hold against it; the sites a profile allows
   don't, because the gateway names them.
+- **Websites in one browser** share its keyboard. Letters that a US keyboard doesn't have get keys for a while, which no page
+  can read and no later site is told of ([38](38-browser-sessions.md)). A page always gets what is typed into it.
 - **Image inputs** use pinned bases and source commits and dated, signed Debian package indexes. The build exports
   package/source inventories and complete copyright records, and the JPEG runtime keeps only its required plugins.
   This is traceability, not a byte-identical rebuild promise or an automatic Chromium update; published image refreshes

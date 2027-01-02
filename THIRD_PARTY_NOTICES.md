@@ -76,7 +76,7 @@ Copyright The Moby Authors. Licensed under the Apache License 2.0, whose full te
 ## Neko
 
 - Source: <https://github.com/m1k1o/neko>
-- Used in: `browser/image/neko-keys.patch`, a change to two of its files that carries lines of them
+- Used in: `browser/image/neko-keys.patch`, a change to four of its files that carries lines of them
 
 Copyright (C) 2020 Nurdism, 2020-2024 m1k1o & Demodesk GmbH, 2024- m1k1o. Licensed under the Apache License 2.0, whose
 full text is in [LICENSE](LICENSE).
