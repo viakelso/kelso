@@ -6,6 +6,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 )
@@ -72,6 +73,11 @@ func TestWaitingNamesWhatHasTheProfile(t *testing.T) {
 	waits(first, has, "")
 	waits(first, o.Session, "your own session "+has+" has the browser profile; close it if nothing uses it any more")
 	waits(other, theirs, "another session has the browser profile")
+	later := first // the same login in another work session, which couldn't close it
+	later.Session = core.SessionID(ids.New(ids.PrefixSession))
+	w.exec(`INSERT INTO work_sessions (workspace_id, id, root_principal_id, creator_family_id, created_at, last_active_at, expires_at)
+	  SELECT workspace_id, '%s', root_principal_id, creator_family_id, created_at, last_active_at, expires_at FROM work_sessions WHERE id = '%s'`, later.Session, first.Session)
+	waits(later, w.approved(later, con), "another session has the browser profile")
 
 	now := w.clock.Now().UTC().Truncate(time.Second)
 	w.exec("UPDATE browser_sessions SET state = 'active', active_at = '%s', turn_at = '%[1]s' WHERE id = '%s'", now.Format(time.RFC3339), has)

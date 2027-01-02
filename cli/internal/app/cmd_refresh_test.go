@@ -176,6 +176,12 @@ func TestHelpOfAGroupListsItsCommands(t *testing.T) {
 			}
 		}
 	}
+	for _, args := range [][]string{{"browser", "--purpose", "x", "--", "true"}, {"browser", "--purpose", "x", "--", "true", "--help"}, {"browser", "--yes", "setup"},
+		{"team", "--bogus"}, {"admin", "--propose"}, {"browser", "--json"}, {"--json", "browser"}} {
+		if r := h.run(args...); r.code != 2 || r.out != "" || !strings.Contains(r.err, " --help` lists them") {
+			t.Errorf("%v: a wrong command: exit %d, %q %s", args, r.code, r.out, r.err)
+		}
+	}
 	if r := h.run("browser", "opne", "shop"); r.code != 2 || !strings.Contains(r.err, "kelso browser --help") {
 		t.Errorf("a wrong word: %d %s", r.code, r.err)
 	}

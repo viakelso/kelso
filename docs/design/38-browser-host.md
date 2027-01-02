@@ -96,12 +96,14 @@ worker, any member for a personal one ([Enrolment](#enrolment)):
 get the images that belong to the CLI's release, pinned by digest as the gateway's installation takes its own; until a
 release has them, setup says that none is published yet. The name and the number of browsers have defaults from the
 machine, asked for on a terminal; the memory of a browser and of the worker are flags (`--memory`, 2 GiB, and
-`--worker-memory`, 256 MiB). Run again, it keeps what the worker's container has unless a flag says otherwise. `--private-hosts` names
-hosts in the person's own network, which is a choice of whoever runs the worker and off by default: a browser can then
-reach these devices and pages, and so can whoever drives it, an agent too, once a profile names the host as well. The plan
-says so before the question. The names are exact, without a port or a pattern; the worker's own machine and metadata
-addresses stay closed also when they are named, and `--private-hosts ""` takes them all back. Before the
-plan and before any build it needs the top-level sign-in, since it looks the worker up in kelso
+`--worker-memory`, 256 MiB). Run again, it keeps what the worker's container has unless a flag says otherwise.
+`--private-hosts` names hosts in the person's own network, which is a choice of whoever runs the worker and off by
+default: a browser can then reach these devices and pages, and so can whoever drives it, an agent too, once a profile
+names the host as well. The plan says so before the question. The names are exact, without a port or a pattern; the
+worker's own machine and metadata addresses stay closed also when they are named, a later setup adds the hosts that it
+names, and `--private-hosts ""` takes them all back. On a shared worker every member can name them in a profile, which
+the plan says too. Before the plan and before any build it needs the top-level sign-in, since it looks the worker up
+in kelso
 (`GET /v1/admin/browser-hosts`): on a terminal it signs in there, without one it names `kelso login --admin`. The gateway gives that sign-in only to a key
 that is one of the person's signed-in devices, so on a machine that isn't signed in, setup runs the ordinary device sign-in
 first, with its ordinary rights, and says that two confirmations come. With `--no-browser` and on a terminal over SSH the

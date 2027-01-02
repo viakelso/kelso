@@ -1064,7 +1064,7 @@ esac
 }
 
 // Hosts in the person's own network are theirs to open, by name, and off unless asked for. What that means is said before
-// the question. A later setup keeps them, and an empty list takes them back.
+// the question. A later setup keeps them, also when it names another, and an empty list takes them back.
 func TestBrowserSetupPrivateHosts(t *testing.T) {
 	h, m, src := setupHarness(t)
 	setup := func(args ...string) (start []string, said string) {
@@ -1096,6 +1096,16 @@ func TestBrowserSetupPrivateHosts(t *testing.T) {
 	m.args["kelso-browserd-den"] = []string{"-name", "den", "-private", "nas.example,192.168.1.10"}
 	if start, said = setup(); value(start, "-private") != "nas.example,192.168.1.10" || !strings.Contains(said, "nas.example") {
 		t.Errorf("not kept: %v", start)
+	}
+	if start, said = setup("--private-hosts", "printer.example,NAS.example"); value(start, "-private") != "nas.example,192.168.1.10,printer.example" ||
+		!strings.Contains(said, "nas.example, 192.168.1.10, printer.example.") {
+		t.Errorf("another host doesn't come to the earlier ones: %v\n%s", start, said)
+	}
+	if strings.Contains(said, "every member") {
+		t.Errorf("a personal worker is said to be everybody's:\n%s", said)
+	}
+	if said := strings.Join((&setupOptions{shared: true, private: []string{"nas.example"}}).plan("https://kelso.example", 0, 0), "\n"); !strings.Contains(said, "every member of the workspace can name them") {
+		t.Errorf("the plan doesn't say who can use them on a shared worker:\n%s", said)
 	}
 	m.args["kelso-browserd-den"] = []string{"-name", "den", "-private", "nas.example,192.168.1.10"}
 	if start, said = setup("--private-hosts", ""); slices.Contains(start, "-private") || !strings.Contains(said, "reach no host in your own network any more") {

@@ -59,11 +59,16 @@ logged at the gateway or worker; the browser's saved profile remains on the work
 A browser doesn't reach private addresses unless you allow the host, so that no website and no agent gets at your devices
 by accident. To use a page in your own network, such as a NAS, allow it in two places:
 
-1. On the worker's machine: `kelso browser setup --private-hosts nas.home.example`, with several hosts or addresses
-   separated by commas. The browsers there can then reach these devices and pages, and so can whoever drives them, an
-   agent too. Running setup ends the browsers that are open. A later setup keeps the hosts; `--private-hosts ""` takes
-   them back.
+1. On the worker's machine: `kelso browser setup --name WORKER --private-hosts nas.home.example`, with several hosts
+   or addresses separated by commas. The profile's page shows the command with the name of its worker. The browsers
+   there can then reach these devices and pages, and so can whoever drives them, an agent too. Running setup ends the
+   browsers that are open. A later setup keeps the hosts, and one that names another adds it; `--private-hosts ""`
+   takes them all back.
 2. On the profile's page: choose **Only named hosts** and name the host there, with its port if it isn't 80 or 443.
+
+On a shared worker this is open to every member of the workspace, who can name the host in a profile of their own. A
+profile can also name it with a pattern such as `*.home.example`. A name leads to whatever address your network's DNS
+gives for it, so whoever controls that entry chooses the device; an address instead of a name avoids this.
 
 The worker's own machine stays out of reach, also by name.
 

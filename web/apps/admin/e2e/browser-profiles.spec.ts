@@ -22,7 +22,7 @@ test("make a profile with one worker, manage it and see unconfirmed deletion", a
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await confirmStepUp(page, "Change browser profile");
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
-  await expect(page.getByText(/A host in your own network has to be named here, and on the worker's machine with kelso browser setup --private-hosts HOST/)).toBeVisible();
+  await expect(page.getByText(/A host in your own network has to be named here, and on the worker's machine with kelso browser setup --name home --private-hosts HOST, which keeps the hosts it has already/)).toBeVisible();
   await page.getByLabel("Name", { exact: true }).fill("store");
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "store" })).toBeVisible();
@@ -64,7 +64,7 @@ test("the list and the profile's page say when its worker is paused", async ({ s
   const profile = { scope: "personal", worker_name: "home", status: "active", hosts: ["*"], can_manage: true, can_release: true, deletion_failed: false, uncertain: [] };
   await page.request.post("/__mock/browser-profiles", { data: { items: [
     { ...profile, id: "con_shopshopshopshopshopshopsh", label: "shop", worker: "brh_homehomehomehomehomehomeho" },
-    { ...profile, id: "con_bankbankbankbankbankbankba", label: "bank", worker: "brh_officeofficeofficeofficeof" },
+    { ...profile, id: "con_bankbankbankbankbankbankba", label: "bank", worker: "brh_officeofficeofficeofficeof", worker_name: "office" },
   ], hosts: [
     { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "shared", status: "paused", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
     { id: "brh_officeofficeofficeofficeof", name: "office", scope: "shared", status: "active", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
@@ -76,11 +76,13 @@ test("the list and the profile's page say when its worker is paused", async ({ s
   await expect(page.getByText(/Yours|A personal profile/)).toContainText("Its worker is paused. Runs on home.");
   await expect(page.getByText(/Ready to use/)).toHaveCount(0);
   await expect(page.getByText(/until the worker is resumed on Browser profiles/)).toBeVisible();
+  await expect(page.getByText(/browser setup/)).toHaveCount(0); // it refuses a paused worker
   const start = page.getByRole("button", { name: "Start sign-in", exact: true });
   await expect(start).toBeDisabled();
   await expect(start).toHaveAccessibleDescription("Its worker is paused.");
   await go(page, "/browser-profiles/con_bankbankbankbankbankbankba");
   await expect(page.getByText(/Ready to use/)).toBeVisible();
+  await expect(page.getByText(/kelso browser setup --name office --private-hosts HOST/)).toBeVisible();
 });
 
 test("a profile whose worker was withdrawn needs a new one, and one whose worker waits says so", async ({ signedIn: page }) => {

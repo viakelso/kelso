@@ -69,6 +69,24 @@ func (g *Gateway) EndSession(id string) {
 	g.T.Errorf("fakegw: no session %q", id)
 }
 
+// EndEverySession ends the work sessions of every login, whose access tokens stop working with them.
+func (g *Gateway) EndEverySession() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	over := sessionID(1 << 20)
+	g.Sessions = append(g.Sessions, gen.WorkSession{Id: over, ExpiresAt: g.now().Add(-time.Second)})
+	if g.familySession == nil {
+		g.familySession = map[string]string{}
+	}
+	for _, r := range g.refresh {
+		g.familySession[r.family] = over
+	}
+	for k, v := range g.access {
+		v.expiry = g.now().Add(-time.Minute)
+		g.access[k] = v
+	}
+}
+
 // sessionID is a valid ws_ id (26 characters of base32, lower case) for the fake's counter.
 func sessionID(n int) string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz234567"

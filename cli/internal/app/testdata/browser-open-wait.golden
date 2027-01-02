@@ -1,2 +1,2 @@
 browser shop (brs_aaaaaaaaaaaaaaaaaaaaaaaaaa): waiting for your user's decision: https://kelso.example/approve/apr_one
-browser shop (brs_aaaaaaaaaaaaaaaaaaaaaaaaaa): waiting for its turn and for the browser to start; if it stays here, ask your user to check its worker
+browser shop (brs_aaaaaaaaaaaaaaaaaaaaaaaaaa): waiting for its turn and for the browser to start. Its worker may be busy with other browsers; if it stays here, ask your user to check the worker

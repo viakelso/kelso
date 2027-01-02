@@ -18,6 +18,7 @@ import (
 
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/config"
+	"viakelso.com/kelso/cli/internal/fakegw"
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 	"viakelso.com/kelso/conformance/testkit/canary"
 )
@@ -72,7 +73,7 @@ func TestBrowserOpenRunsACommand(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(r.err, "apr_one") != 1 || !strings.Contains(r.err, "/approve/apr_one") || !strings.Contains(r.err, "its turn") {
+	if strings.Count(r.err, "apr_one") != 1 || !strings.Contains(r.err, "/approve/apr_one") || !strings.Contains(r.err, "its turn") || !strings.Contains(r.err, "busy with other browsers") {
 		t.Errorf("it says: %s", r.err)
 	}
 	b := h.g.Browser
@@ -147,6 +148,8 @@ func TestBrowserOpenWithoutABrowser(t *testing.T) {
 		"nobody has decided":     {shop(gen.BrowserSessionStateAsked), clierr.ExitApprovalPending, "waiting for your user's decision"},
 		"a person has it":        {shop(gen.BrowserSessionStatePerson), clierr.ExitApprovalPending, "gives it back"},
 		"the approval is denied": {ended("approval_denied"), clierr.ExitDenied, "approval denied"},
+		"its profile is paused":  {ended("profile_off"), clierr.ExitDenied, "the profile was paused or removed"},
+		"its worker is paused":   {ended("host_off"), clierr.ExitDenied, "who can change that"},
 		"it broke down":          {ended("browser_failed"), clierr.ExitOther, "browser failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -565,20 +568,25 @@ func TestBrowserLogMasksEveryPrivateAddressPrefix(t *testing.T) {
 	}
 }
 
-// An agent that is removed loses its browser with its login. The advice to close the browser would be refused like the rest.
+// An agent that is removed, or whose work session ends, loses its browser with its login. The advice to close the browser
+// would be refused like the rest.
 func TestBrowserOpenSaysThatItsLoginHasEnded(t *testing.T) {
-	h := browserHarness(t, shop(gen.BrowserSessionStateReady))
-	dir := t.TempDir()
-	runs, ended := filepath.Join(dir, "runs"), filepath.Join(dir, "ended")
-	go func() {
-		for _, err := os.Stat(runs); err != nil; _, err = os.Stat(runs) {
-			time.Sleep(10 * time.Millisecond)
-		}
-		h.g.RevokeAll()
-		_ = os.WriteFile(ended, nil, 0o600)
-	}()
-	r := h.run("browser", "open", "shop", "--purpose", "look", "--", "sh", "-c", `: > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done`, "sh", runs, ended)
-	if !strings.Contains(r.err, "this login has ended, so the command lost its browser") || strings.Contains(r.err, "kelso browser close") {
-		t.Errorf("%d %s", r.code, r.err)
+	for name, end := range map[string]func(*fakegw.Gateway){"removed": (*fakegw.Gateway).RevokeAll, "session ended": (*fakegw.Gateway).EndEverySession} {
+		t.Run(name, func(t *testing.T) {
+			h := browserHarness(t, shop(gen.BrowserSessionStateReady))
+			dir := t.TempDir()
+			runs, ended := filepath.Join(dir, "runs"), filepath.Join(dir, "ended")
+			go func() {
+				for _, err := os.Stat(runs); err != nil; _, err = os.Stat(runs) {
+					time.Sleep(10 * time.Millisecond)
+				}
+				end(h.g)
+				_ = os.WriteFile(ended, nil, 0o600)
+			}()
+			r := h.run("browser", "open", "shop", "--purpose", "look", "--", "sh", "-c", `: > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done`, "sh", runs, ended)
+			if !strings.Contains(r.err, "this login has ended, so the command lost its browser") || strings.Contains(r.err, "kelso browser close") {
+				t.Errorf("%d %s", r.code, r.err)
+			}
+		})
 	}
 }

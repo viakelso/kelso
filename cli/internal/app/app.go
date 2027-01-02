@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -171,12 +172,15 @@ func (inv *invocation) run(ctx context.Context) error {
 				return err
 			}
 		}
-		if words, _, _ := leadingWords(args); len(words) > 0 {
+		if words, globals, i := leadingWords(args); len(words) > 0 {
 			if words[len(words)-1] == "help" && len(words) > 1 {
 				words = words[:len(words)-1]
 			}
 			group := strings.Join(words, " ")
 			if subs := commandsUnder(group); len(subs) > 0 {
+				if more := args[i:]; !helpBeforeCommand(args) && len(globals)+len(more) > 0 {
+					return clierr.Usage(fmt.Sprintf("kelso %s is no command by itself: name the one you want before its flags; `kelso %s --help` lists them", group, group))
+				}
 				return inv.printGroup(group, subs)
 			}
 			if len(words) > 1 && len(commandsUnder(words[0])) > 0 {
@@ -227,6 +231,14 @@ func helpRequested(args []string) bool {
 		}
 	}
 	return false
+}
+
+// helpBeforeCommand is helpRequested without what follows --, which is a command of its own.
+func helpBeforeCommand(args []string) bool {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args = args[:i]
+	}
+	return helpRequested(args)
 }
 
 // str returns a string flag or argument. Only values set by flags count: an --input object can't set a CLI flag.

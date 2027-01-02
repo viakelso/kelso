@@ -53,7 +53,7 @@ func init() {
 			{Name: "worker-memory", Kind: argv.String, Help: "the memory of the worker itself, e.g. 256m (default 256m, or what the worker here has)"},
 			{Name: "ca-file", Kind: argv.String, Help: "the CA (PEM) of the gateway's TLS certificate, when only this machine trusts it"},
 			{Name: "private-hosts", Kind: argv.List, Help: "hosts in your own network, by name or address, that a browser here may reach once a profile names them too: " +
-				"whoever drives the browser, an agent too, then reaches these devices and pages (default none, or what the worker here has; \"\" for none again)"},
+				"whoever drives the browser, an agent too, then reaches these devices and pages (default none; added to what the worker here has; \"\" takes them all back)"},
 			{Name: "enrol-again", Kind: argv.Bool, Help: "enrol this active worker again, keeping its key, memory and profiles"},
 			{Name: "interrupt-sign-in", Kind: argv.Bool, Help: "update even while a person signs in; their browser ends"},
 			{Name: "gateway", Kind: argv.String, Help: "sign in to this gateway before setup, as in kelso login"},
@@ -389,7 +389,14 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		o.private = o.now.private
 	}
 	if privateSet {
-		o.private = private
+		if len(private) == 0 {
+			o.private = nil
+		}
+		for _, h := range private {
+			if !slices.Contains(o.private, h) {
+				o.private = append(slices.Clip(o.private), h)
+			}
+		}
 	}
 	if browsersSet {
 		o.browsers = browsers
@@ -1074,6 +1081,9 @@ func (o *setupOptions) plan(gateway string, need, free int64) []string {
 		o.browsers, size(o.memory), size(o.workerMemory), was, size(need), size(free))
 	if len(o.private) != 0 {
 		say("Its browsers can reach these hosts in your own network, once a profile names them: %s. Whoever drives such a browser, an agent too, reaches them then.", output.Clean(strings.Join(o.private, ", ")))
+		if o.shared || o.deferred { // deferred: whether the worker here is shared isn't known yet
+			say("On a shared worker every member of the workspace can name them in a profile of their own.")
+		}
 	} else if o.now != nil && len(o.now.private) != 0 {
 		say("Its browsers reach no host in your own network any more (until now: %s).", output.Clean(strings.Join(o.now.private, ", ")))
 	}
