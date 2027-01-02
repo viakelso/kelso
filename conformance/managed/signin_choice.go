@@ -39,7 +39,7 @@ func SignInChoice(ctx context.Context, target Target, narrow func() error, poste
 			way, _ := v.(map[string]any)
 			id, _ := way["id"].(string)
 			ways = append(ways, id)
-			r.check((way["signs_in_as"] == "bot") == (id == "oauth_app") && (way["default"] == true) == (id == "oauth_app") &&
+			r.check(way["method"] == "oauth2" && (way["signs_in_as"] == "bot") == (id == "oauth_app") && (way["default"] == true) == (id == "oauth_app") &&
 				(way["asks_to_write"] == false) == (id == "oauth_user_read"), "a way to sign in says %v", way)
 		}
 		r.check(strings.Join(ways, " ") == "oauth_app oauth_user_read oauth_user oauth_user_no_search", "Slack is offered as %v", ways)
@@ -177,14 +177,19 @@ func SignInChoice(ctx context.Context, target Target, narrow func() error, poste
 	return runCases(ctx, cases, func(r *run) { r.Target, r.contract, r.dpop, r.nonces = target, contract, key, map[string]string{} }), nil
 }
 
-// slackOffer waits until the workspace's pool has said what new accounts may do, and returns what is said of Slack.
+// slackOffer is offer for Slack.
 func (r *run) slackOffer(ws, newAccounts string) map[string]any {
+	return r.offer(ws, "slack", newAccounts)
+}
+
+// offer waits until the workspace's pool has said that new accounts may do newAccounts, or with an empty one anything at all, and returns what is said of a connector.
+func (r *run) offer(ws, connector, newAccounts string) map[string]any {
 	for until := time.Now().Add(2 * time.Minute); ; r.pause() {
 		a := r.is(r.manage(get, "/connectors?workspace="+ws, nil), http.StatusOK)
-		if a.text("new_accounts") == newAccounts {
+		if said := a.text("new_accounts"); said == newAccounts || newAccounts == "" && said != "" {
 			for _, k := range a.items() {
-				if k["connector"] == "slack" {
-					r.check(k["offered"] == true, "Slack isn't offered: %v", k)
+				if k["connector"] == connector {
+					r.check(k["offered"] == true, "%s isn't offered: %v", connector, k)
 					return k
 				}
 			}

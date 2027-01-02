@@ -3,6 +3,8 @@ package fake
 import (
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/managed"
@@ -14,28 +16,50 @@ type way struct {
 	bot             bool // it connects the app's one bot, whoever signs in
 	asks            []string
 	writes          bool
+	sealed          bool   // the person pastes a token on kelso's page
+	rights          string // what every such token may do
 }
 
 const (
-	slackPeople = "See the channels of your Slack workspace and the people in it"
-	slackRead   = "Read all public channels, and the private channels and direct messages that you are in, with their files and reactions"
-	slackSearch = "Search everything that you can see in Slack"
-	slackSend   = "Send, change and delete messages, files and reactions in your name, and start direct messages"
+	slackPeople  = "See the channels of your Slack workspace and the people in it"
+	slackRead    = "Read all public channels, and the private channels and direct messages that you are in, with their files and reactions"
+	slackSearch  = "Search everything that you can see in Slack"
+	allItsRights = "Use all the rights that the token was made with, which kelso can't make smaller at "
+	slackSend    = "Send, change and delete messages, files and reactions in your name, and start direct messages"
 )
 
 // ways are those of the connectors that the fake offers, the default first.
 var ways = map[string][]way{
-	"github": {{"oauth_app", "Full access to repositories", false, []string{
+	"github": {{id: "oauth_app", description: "Full access to repositories", asks: []string{
 		"Read and change all your repositories, private ones included, with their code, settings, webhooks and who has access",
-		"Manage your own projects, and the projects, invitations, team memberships and webhooks of your organisations"}, true}},
+		"Manage your own projects, and the projects, invitations, team memberships and webhooks of your organisations"}, writes: true}},
 	"slack": {
-		{"oauth_app", "As the app's bot, in the channels it is added to", true, []string{
+		{id: "oauth_app", description: "As the app's bot, in the channels it is added to", bot: true, asks: []string{
 			"Read the channels that the bot is in, with their files and reactions",
-			"Send, change and delete messages, files and reactions as the bot", slackPeople}, true},
-		{"oauth_user_read", "As yourself, only to read", false, []string{slackRead, slackSearch, slackPeople}, false},
-		{"oauth_user", "As yourself, to read and write", false, []string{slackRead, slackSearch, slackSend, slackPeople}, true},
-		{"oauth_user_no_search", "As yourself, to read and write, without search", false, []string{slackRead, slackSend, slackPeople}, true},
+			"Send, change and delete messages, files and reactions as the bot", slackPeople}, writes: true},
+		{id: "oauth_user_read", description: "As yourself, only to read", asks: []string{slackRead, slackSearch, slackPeople}},
+		{id: "oauth_user", description: "As yourself, to read and write", asks: []string{slackRead, slackSearch, slackSend, slackPeople}, writes: true},
+		{id: "oauth_user_no_search", description: "As yourself, to read and write, without search", asks: []string{slackRead, slackSend, slackPeople}, writes: true},
 	},
+	"gitlab": {{id: "token", description: "With an access token, also on your own GitLab server", asks: []string{
+		"With the scope api: read and change everything that the token's account can, in all its groups and projects, with code and packages",
+		"With the scope read_api: only read that", allItsRights + "GitLab, so make one with no more than is needed"}, writes: true, sealed: true}},
+	"mattermost": {{id: "token", description: "With an access token", asks: []string{
+		"Read and change everything that the token's account can in Mattermost, such as messages, files and channels, private ones included",
+		allItsRights + "Mattermost, so use an account that isn't an administrator"}, writes: true, sealed: true, rights: "Everything that this account can do in Mattermost"}},
+	"telegram": {{id: "bot_token", description: "With your bot's token", bot: true, asks: []string{
+		"Read the messages that the bot gets, with their files, and see the chats it is in",
+		"Send, change and delete messages as the bot, and do all else that the bot can in its chats", allItsRights + "Telegram"}, writes: true, sealed: true,
+		rights: "Everything that this bot can do in Telegram"}},
+}
+
+// noApp are the ways for which the pool's host has set no OAuth app. GitLab's default is among them, so that a session there has
+// to name its way.
+var noApp = map[string][]string{"gitlab": {"oauth_app", "oauth_app_read"}}
+
+// undecided says that a connector's default way isn't offered, and the session names none or one that isn't offered either.
+func undecided(connector, chosen string) bool {
+	return len(noApp[connector]) > 0 && (chosen == "" || slices.Contains(noApp[connector], chosen))
 }
 
 // wayOf finds a way to sign in at a connector, its default with an empty id.
@@ -48,25 +72,48 @@ func wayOf(connector, id string) (way, bool) {
 	return way{}, false
 }
 
+// sealedWay is the way of a connection whose token the pool's host pasted: none where the connector can't take one from a person.
+func sealedWay(connector string) string {
+	for _, w := range ways[connector] {
+		if w.sealed {
+			return w.id
+		}
+	}
+	return ""
+}
+
 // SignInWords are the texts of each connector's ways to sign in, with the id first.
 func SignInWords() map[string][][]string {
 	out := map[string][][]string{}
 	for connector, all := range ways {
 		for _, w := range all {
-			out[connector] = append(out[connector], append([]string{w.id, w.description}, w.asks...))
+			words := []string{w.id, w.description}
+			for _, a := range w.asks {
+				if rest, of := strings.CutPrefix(a, allItsRights); of {
+					words = append(words, allItsRights)
+					a = rest
+				}
+				words = append(words, a)
+			}
+			out[connector] = append(out[connector], words)
 		}
 	}
 	return out
 }
 
-func viewWays(connector string) []any {
+func (g *Gateway) viewWays(connector string) []any {
 	out := []any{}
 	for i, w := range ways[connector] {
 		as := "person"
 		if w.bot {
 			as = "bot"
 		}
-		out = append(out, map[string]any{"id": w.id, "description": w.description, "signs_in_as": as, "asks_for": w.asks, "asks_to_write": w.writes, "default": i == 0})
+		method := "oauth2"
+		if w.sealed && g.has("method") {
+			method = "sealed"
+		}
+		out = append(out, map[string]any{"id": w.id, "method": method, "description": w.description, "signs_in_as": as, "asks_for": w.asks, "asks_to_write": w.writes,
+			"default": i == 0 && len(noApp[connector]) == 0})
 	}
 	return out
 }
@@ -124,7 +171,14 @@ var theBot = managed.SignIn{Result: "ok", Account: "T0FAKE:U0BOT", Label: "The a
 
 // told is a page that the person has to read before going back, and nil where the browser goes straight back.
 func (s *session) told(service string) []string {
+	chosen, _ := wayOf(s.Connector, s.SignIn)
 	switch {
+	case chosen.sealed && s.Phase == "awaiting_completion":
+		rights := chosen.rights
+		if rights == "" {
+			rights = "Not known: " + service + " doesn't say it of this token"
+		}
+		return []string{"Is this the right account?", service + " accepted the token.", "Account: " + s.Label, "The token's rights: " + rights}
 	case s.Reason == botTaken:
 		return []string{"This " + service + " bot is already connected by somebody else in this workspace.",
 			"If the product lets you choose, sign in as yourself instead."}
@@ -139,8 +193,12 @@ const botTaken = "bot_already_connected"
 // leave ends the service's part: the browser goes back to the product, after a page if there is something to say.
 func (g *Gateway) leave(w http.ResponseWriter, r *http.Request, s *session, withCode bool) {
 	if text := s.told(serviceName(s.Connector)); text != nil {
-		show(w, http.StatusOK, shown{Title: "Connect " + serviceName(s.Connector), Text: text,
-			Buttons: []button{{Action: r.URL.RequestURI(), Do: "return", Label: "Back"}}})
+		buttons := []button{{Action: r.URL.RequestURI(), Do: "return", Label: "Back"}}
+		if chosen, _ := wayOf(s.Connector, s.SignIn); chosen.sealed && s.Phase == "awaiting_completion" {
+			buttons[0].Label = "Yes, back"
+			buttons = append(buttons, button{Action: r.URL.RequestURI(), Do: "back", Label: "No, don't connect it"})
+		}
+		show(w, http.StatusOK, shown{Title: "Connect " + serviceName(s.Connector), Text: text, Buttons: buttons})
 		return
 	}
 	back(w, r, s, withCode)
@@ -165,7 +223,15 @@ func (g *Gateway) firstPage(s *session, action string) shown {
 	case s.SignIn != "" && !chosen.writes:
 		out.Text = append(out.Text, "kelso lets the product only read this account, not change anything in it.")
 	case s.Wanted == "" && g.newAccounts == readOnly:
-		out.Text = append(out.Text, "kelso lets the product only read a newly connected account, even if "+service+" asks for more.")
+		more := service + " asks for more."
+		if chosen.sealed {
+			more = "the token allows more."
+		}
+		out.Text = append(out.Text, "kelso lets the product only read a newly connected account, even if "+more)
+	}
+	if chosen.sealed {
+		out.Text, out.List = append(out.Text, "You'll paste a token from "+service+" on the next page.", "What a token lets kelso do:"), chosen.asks
+		return out
 	}
 	if s.SignIn != "" {
 		if chosen.bot {
@@ -175,6 +241,48 @@ func (g *Gateway) firstPage(s *session, action string) shown {
 		out.List = chosen.asks
 	}
 	return out
+}
+
+// people are the two accounts behind the buttons, by connector.
+var people = map[string][2]managed.SignIn{
+	"slack":      {{Account: "T0FAKE:U0OCTOCAT", Label: "octocat"}, {Account: "T0FAKE:U0HUBOT", Label: "hubot"}},
+	"mattermost": {{Account: "fakeoctocat000000000000001", Label: "octocat"}, {Account: "fakehubot00000000000000002", Label: "hubot"}},
+	"telegram":   {{Account: "7000000001", Label: "octocat_bot"}, {Account: "7000000002", Label: "hubot_bot"}},
+}
+
+func accountsOf(connector string) [2]managed.SignIn {
+	if p, ok := people[connector]; ok {
+		return p
+	}
+	return [2]managed.SignIn{{Account: "583231", Label: "octocat"}, {Account: "480938", Label: "hubot"}}
+}
+
+// tokenTries is how many tokens a service may refuse in one session.
+const tokenTries = 5
+
+// tokenPage stands for the page on which a real gateway has the person type a server and a token. The fake takes none: each button
+// says what was pasted.
+func tokenPage(s *session, action, note string) shown {
+	who := accountsOf(s.Connector)
+	paste := func(a managed.SignIn) button {
+		return button{Action: action, Do: "ok", Label: "Paste the token of " + a.Label, Fields: map[string]string{"account": a.Account, "label": a.Label}}
+	}
+	out := shown{Title: "Connect " + serviceName(s.Connector), Text: []string{"Here the person pastes a token. Never paste a real one into the fake: press what was pasted."},
+		Buttons: []button{paste(who[0]), paste(who[1]), {Action: action, Do: "token_rejected", Label: "Paste a token that the service refuses"},
+			{Action: action, Do: "service_unavailable", Label: "The service fails"}, {Action: action, Do: "back", Label: "Back"}}}
+	if note != "" {
+		out.Text = append([]string{note}, out.Text...)
+	}
+	return out
+}
+
+// refusedToken counts a token that the service didn't accept. The person may paste another until the tries are used up.
+func (g *Gateway) refusedToken(s *session) (note string, over bool) {
+	s.Refused++
+	if left := tokenTries - s.Refused; left > 0 || !g.has("tries") {
+		return serviceName(s.Connector) + " doesn't accept this token. Tries left: " + strconv.Itoa(left) + ".", false
+	}
+	return "", true
 }
 
 // serviceButtons are those of the fake service for a session: who signs in, and how else it can end.
@@ -188,10 +296,8 @@ func serviceButtons(s *session, action string) []button {
 	case chosen.bot:
 		out = append(out, choice("ok", "Allow the app's bot", theBot.Account, theBot.Label, ""))
 	default:
-		octocat, hubot := "583231", "480938"
-		if s.Connector == "slack" {
-			octocat, hubot = "T0FAKE:U0OCTOCAT", "T0FAKE:U0HUBOT"
-		}
+		who := accountsOf(s.Connector)
+		octocat, hubot := who[0].Account, who[1].Account
 		out = append(out, choice("ok", "Sign in as octocat", octocat, "octocat", ""), choice("ok", "Sign in as hubot", hubot, "hubot", ""))
 		if !chosen.writes {
 			out = append(out, choice("ok", "Sign in as octocat, and the service gives more than was chosen", octocat, "octocat", "yes"))

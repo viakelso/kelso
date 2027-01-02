@@ -124,7 +124,7 @@ var Checks = []string{
 	"assertion type", "assertion signature", "assertion key set", "assertion issuer", "assertion audience",
 	"assertion unknown claim", "assertion lifetime", "assertion clock", "assertion replay", "scope beside",
 	"token expiry", "ownership", "ownership first", "stop", "blind", "workspace state", "user removed", "user disabled",
-	"ceiling scope", "ceiling connector", "unknown sign-in", "chosen sign-in", "sign-ins without a workspace", "way kept", "no way to keep", "bot told apart",
+	"ceiling scope", "ceiling connector", "unknown sign-in", "chosen sign-in", "sign-ins without a workspace", "way kept", "no way to keep", "bot told apart", "method", "tries",
 	"read-only way", "read-only way lasts", "new accounts only read", "account keeps its limit", "ceiling policy", "policy", "grace", "limit users", "limit from the last token", "limit destructions",
 	"operator suspension", "operator deletion", "history", "new history", "tokens after a restore",
 	"link once", "link deadline", "cookie", "origin", "return address", "code hidden", "code", "code deadline", "other person",
@@ -157,7 +157,7 @@ func New(o Options) (*Gateway, error) {
 
 // DefaultCeiling is the ceiling an app starts with.
 func DefaultCeiling() managed.Ceiling {
-	return managed.Ceiling{Scopes: []string{"catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "approvals:read"}, Connectors: []string{"github", "slack"},
+	return managed.Ceiling{Scopes: []string{"catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "approvals:read"}, Connectors: []string{"github", "slack", "gitlab", "mattermost", "telegram"},
 		Permissions: map[string]string{"read": "allow", "write": "allow", "outward": "ask", "high_risk": "ask"}}
 }
 
@@ -269,7 +269,7 @@ func (g *Gateway) do(o managed.Order) (managed.Reply, error) {
 		for _, w := range g.s.Workspaces {
 			for _, k := range w.Connections {
 				if k.State == "active" && k.Account == o.Account {
-					k.SignIn, k.Wider, found = "", false, true
+					k.SignIn, k.Wider, found = sealedWay(k.Connector), false, true
 				}
 			}
 		}
