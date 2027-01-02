@@ -721,6 +721,14 @@ export function ConnectionDetail({ id }: { id: string }) {
                 </dd>
               </>
             ) : null}
+            {c.abilities?.agents ? (
+              <>
+                <dt className="text-muted-foreground">{d.agents}</dt>
+                <dd data-testid="connection-agents" className="flex flex-col gap-1">
+                  <AgentsRule a={c.abilities.agents} d={d} />
+                </dd>
+              </>
+            ) : null}
             <dt className="text-muted-foreground">{d.id}</dt>
             <dd>
               <Code>{c.id}</Code>
@@ -745,7 +753,8 @@ export function ConnectionDetail({ id }: { id: string }) {
                   <Code>
                     <PlainText text={v} max={253} />
                   </Code>
-                  <span className="block text-xs text-muted-foreground">{d.fixedHost}</span>
+                  {/* Only of a setting that is part of an address: another one says nothing about the host. */}
+                  {k === "host" || c.fence?.some((f) => f.includes(v)) ? <span className="block text-xs text-muted-foreground">{d.fixedHost}</span> : null}
                 </dd>
               </Fragment>
             ))}
@@ -1886,6 +1895,22 @@ export function mcpSlotLine(c: Pick<Connection, "credentials">, slot: string, la
     line += Date.parse(s.expires_at) > now ? t.mcpSlotValid(when(s.expires_at)) : t.mcpSlotExpired(relative(s.expires_at, now, lang));
   }
   return line;
+}
+
+/** AgentsRule says what the service's own rule about AI agents means here: the rule, what agents lose, and the sign-in that is missing. */
+function AgentsRule({ a, d }: { a: Schemas["ConnectionAgents"]; d: ConnPageText["details"] }) {
+  const lost = [...a.api_only.map((o) => o.title), ...a.watches.map(d.agentsWatch), ...(a.raw_requests ? [d.agentsRaw] : [])];
+  return (
+    <>
+      <PlainText text={a.detail} max={800} />
+      {lost.length ? <PlainText text={d.agentsLose(a.in_force, lost.join(", "))} max={2000} /> : null}
+      {a.next_step ? (
+        <span className="font-medium" data-testid="connection-agents-next">
+          {d.agentsSignIn} <PlainText text={a.next_step} max={800} />
+        </span>
+      ) : null}
+    </>
+  );
 }
 
 /**

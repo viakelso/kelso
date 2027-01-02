@@ -1467,7 +1467,9 @@ with `retry_after`. Declared reads ([10](10-content-pipeline.md)) are not paced:
 
 An MCP server's own limit (429) is the caller's `rate_limited` too, with the time from its `Retry-After`, or a minute. The
 broker's result is `FAILED` with `upstream_error` and that `retry_after_ms`, since the request did go out; it isn't sent
-again by itself. A write that got this answer is `unknown_outcome` as after any other.
+again by itself. A write that got this answer is `unknown_outcome` as after any other. A 401 or 403 is the same result with
+`sign_in_refused` as its `refusal_detail`: the server doesn't take the sign-in, so the gateway says what to check instead of asking to
+try again.
 
 ### Held requests
 

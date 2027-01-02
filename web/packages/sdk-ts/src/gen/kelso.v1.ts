@@ -6199,6 +6199,8 @@ export interface components {
                 /** @enum {string} */
                 outcome: "allow" | "ask" | "deny";
                 broker_upgrade_needed?: boolean;
+                /** @description Present where a rule of the service's provider leaves the caller no way to the operation, as a sentence: every call is refused as `provider_rule`, whatever outcome says. No setting of kelso changes that. */
+                provider_rule?: string;
             }[];
         };
         Catalog: {
@@ -6406,6 +6408,37 @@ export interface components {
             history?: components["schemas"]["ConnectionAbility"];
             /** @description Present when Socket Mode content events are unavailable in a managed broker pool. Polling remains available with its documented gaps. */
             socket_mode_events?: components["schemas"]["ConnectionAbility"];
+            agents?: components["schemas"]["ConnectionAgents"];
+        };
+        /** @description Present where the service's provider lets AI agents in only by its MCP servers from a date on. It is the provider's rule and no setting of kelso. Every login and app counts as an agent unless its person or an admin stated that no AI agent or model is behind it, which kelso can't check. */
+        ConnectionAgents: {
+            /** @description Whose rule it is. */
+            provider: string;
+            /** @description Where the provider says so. */
+            url: string;
+            from: components["schemas"]["Time"];
+            /** @description That time has come. */
+            in_force: boolean;
+            /**
+             * @description How agents' calls of the operations that have both ways go to the service now: by its API, or by the tools of its MCP servers. It is tool as soon as the connection holds the sign-in for those servers, and for every connection once in_force.
+             * @enum {string}
+             */
+            way: "api" | "tool";
+            /** @description Whether the connection holds the sign-in for those servers. Absent while the broker hasn't said. */
+            signed_in?: boolean;
+            /** @description The operations that kelso reaches only by the API. Agents can't use them once in_force. */
+            api_only: {
+                op: string;
+                title: string;
+            }[];
+            /** @description The watch kinds that agents can't use once in_force. */
+            watches: string[];
+            /** @description Whether the connector has raw requests, which agents can't use once in_force. */
+            raw_requests: boolean;
+            /** @description The rule in a few sentences. */
+            detail: string;
+            /** @description What an admin does so that agents can work here. Absent when nothing is missing or that isn't known. */
+            next_step?: string;
         };
         /** @description history: reading everything from a date on in one go. Ordinary reads don't depend on it. */
         ConnectionAbility: {
@@ -6879,10 +6912,10 @@ export interface components {
         };
         ConnectionHealthIssue: {
             /**
-             * @description daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+             * @description agent_sign_in_missing: the service's provider lets AI agents in only by its MCP servers, from a date on or already, and the connection has no sign-in for them (abilities.agents). A warning until that date, and info from then on. daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
              * @enum {string}
              */
-            readonly code: "pending" | "disabled" | "broker_unassigned" | "broker_offline" | "credential_missing" | "credential_rejected" | "sign_in_expired" | "account_mismatch" | "unchecked" | "policy_denied" | "floor_denied" | "taint_denied" | "ceiling_denied" | "rate_limited" | "calls_failing" | "watch_failing" | "watch_degraded" | "watch_budget_shared" | "watches_paused_by_policy" | "person_token_shared" | "daily_limit_near";
+            readonly code: "pending" | "disabled" | "broker_unassigned" | "broker_offline" | "credential_missing" | "credential_rejected" | "sign_in_expired" | "account_mismatch" | "unchecked" | "policy_denied" | "floor_denied" | "taint_denied" | "ceiling_denied" | "rate_limited" | "calls_failing" | "watch_failing" | "watch_degraded" | "watch_budget_shared" | "watches_paused_by_policy" | "person_token_shared" | "daily_limit_near" | "agent_sign_in_missing";
             /** @enum {string} */
             severity: "error" | "warning" | "info";
             /** @description What is wrong */

@@ -655,3 +655,29 @@ func TestCeilingApplyIgnoresStagedMaxFileBytes(t *testing.T) {
 		t.Fatal("the stored ceiling kept the staged max_file_bytes")
 	}
 }
+
+// A statement that was made by mistake can be taken back: a setting with an empty value is left out, with what it opened.
+func TestConnectionSettingIsTakenBack(t *testing.T) {
+	h := newHost(t)
+	ms, err := state.EmbeddedManifests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.opts.manifests = ms
+	h.join()
+	h.run()
+	con := h.addConnection("--connector", "google")
+	set := func(value string) (rec recordJSON) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(h.ok("", "connection", "set", con.ID, "--config", "one_app="+value)), &rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	if rec := set("yes"); rec.Config["one_app"] != "yes" || reflect.DeepEqual(rec.Fence, con.Fence) {
+		t.Fatalf("stated: %v, %v", rec.Config, rec.Fence)
+	}
+	if rec := set(""); len(rec.Config) != 0 || !reflect.DeepEqual(rec.Fence, con.Fence) {
+		t.Errorf("taken back: %v, %v", rec.Config, rec.Fence)
+	}
+}

@@ -632,7 +632,7 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		var in connectionSetArgs
 		var cfg multi
 		var st, account, scope, owner, shared string
-		fs.Var(&cfg, "config", "connector config key=value (repeatable)")
+		fs.Var(&cfg, "config", "connector config key=value (repeatable); it replaces all settings, and key= leaves one out")
 		fs.StringVar(&st, "status", "", "active or disabled")
 		fs.StringVar(&account, "account", "\x00", accountUsage)
 		fs.StringVar(&shared, "allow-shared-account", "", "true or false")

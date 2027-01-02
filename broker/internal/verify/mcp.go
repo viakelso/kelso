@@ -348,6 +348,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			detail = oe.refusalDetail()
 		case errors.As(err, &me):
 			sent = me.Sent
+			if me.Status == http.StatusUnauthorized || me.Status == http.StatusForbidden {
+				detail = grant.DetailSignInRefused
+			}
 			if me.LiveEnded {
 				code = grant.RefusalServiceQuestionClosed
 				if q != nil && called == 0 {
@@ -379,6 +382,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_REFUSED, code, detail
 		default:
 			frame.Status, frame.Refusal, frame.RetryAfterMs = brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError, retryAfterMs(limited)
+			if detail == grant.DetailSignInRefused {
+				frame.RefusalDetail = detail
+			}
 		}
 		e.sign(ctx, frame, ck, t0, status, nil, 0, acct)
 		e.keepQuestionResult(ctx, q, frame)

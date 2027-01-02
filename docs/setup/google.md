@@ -159,9 +159,26 @@ A connection added before this release gets the line once, when the upgraded gat
 
 ## An app for Google's MCP servers
 
-You don't need this today: kelso's operations use Google's API. Google also runs MCP servers for AI agents, and lets only an
-OAuth app in that is marked for them. There are two ways to make kelso ready for the ones for Gmail, Calendar and Drive, or to give
-agents their tools as they are.
+**From 1 February 2027 on, agents need this.** Google's terms let an outside AI agent use Gmail, Calendar and Drive only by Google's own MCP
+servers from that day, not by its API. That is [Google's rule](https://workspace.google.com/terms/ai-tools/), and kelso has no setting to
+ignore it.
+
+**Google makes an exception for internal use**, where an administrator of the Google Workspace has certified it
+([Google's terms](https://workspace.google.com/terms/ai-tools/), section 1). kelso doesn't support that exception yet and applies the
+rule to every agent. So if your organization meets it, what agents lose below is kelso's limit and not Google's.
+
+The servers let only an OAuth app in that is marked for AI agents. As soon as a connection has the sign-in for them, agents'
+calls go there, before that day too; until then they go by the API.
+
+| | What changes |
+| --- | --- |
+| An agent, the CLI, `kelso mcp`, and every login or app of which nobody said otherwise | needs one of the two ways below; from that day on it reads mail, calendars and files by Google's MCP servers |
+| A login or app whose person or an admin stated that no AI agent or model is behind it | nothing: it stays with Google's API. kelso can't check the statement. Don't state it of a program that collects data systematically for an index or for questions to an AI model: Google's terms cover that too |
+| A click in kelso's own pages | nothing |
+
+Agents lose that day what kelso has only by the API, though Google's servers have tools for some of it: sending, drafts, labels, the trash, changes of events, attachments of a
+mail, the mailbox history, watches for new mail and changed events, and raw requests. The connection's page and `kelso connections show` list it, and
+say what is still to do. There are two ways to get the connection ready:
 
 **One app for everything** is the simplest start if you run kelso for yourself and your AI agents are what uses it. Enable the MCP APIs (step 1 below) and tick **Use this
 client for an AI-powered agent** when you create [the OAuth client](#the-oauth-client-and-its-redirect-uri). When you add
@@ -177,6 +194,9 @@ kelso-broker credential delete --connection ID
 kelso-broker connection set ID --config one_app=yes
 ```
 
+To take the statement back, run `kelso-broker connection set ID --config one_app=` there: with an empty value a setting is left out. The sign-in
+then serves Google's API alone again.
+
 **A second app** keeps the two kinds of use apart, if other programs use the connection too. Add it to the same connection:
 
 1. Enable the MCP APIs you want in the project, beside the APIs themselves: Gmail's (`gmailmcp.googleapis.com`), Calendar's
@@ -188,7 +208,11 @@ kelso-broker connection set ID --config one_app=yes
    Another account is refused (`account_mismatch`). A connection made before google 1.25.0 is updated first (Connector
    updates, or `kelso connections refresh <connection>`).
 
-Until you have signed in there, calls of Google's MCP servers are refused. Without `one_app`, kelso never uses the first sign-in for them.
+**If Google's servers refuse the sign-in**, the call says so, and kelso doesn't use the API instead. Check three things: the client is marked
+for AI agents, the MCP APIs are enabled in its project, and every box was ticked at the sign-in. Then sign in again with the command that
+the refusal and the connection's health name. An app in Testing loses this sign-in after 7 days like the other one.
+
+Until you have signed in there, calls of Google's MCP servers are refused, and so is every call of an agent from that day on. Without `one_app`, kelso never uses the first sign-in for them.
 
 Google counts 5,000 calls a day for each project and server, a search of mail as ten, and the connection's health shows about how many are used.
 While kelso holds sign-in codes and links back on the connection, the Gmail server's own tools stay closed, because they don't say what

@@ -109,7 +109,8 @@ type toolSet struct {
 	pinned    []string // op refs served as direct tools in discovery mode
 	unpinned  []string // pins that are not served: not visible, or over the budget or the tool cap
 	accounts  []serviceAccounts
-	noCatalog bool // the principal can't read the catalog: no ops, no accounts
+	barred    []core.OpDef // what a rule of a service's provider keeps the principal off (core.OpDef.Barred): named, and no tools
+	noCatalog bool         // the principal can't read the catalog: no ops, no accounts
 }
 
 // session is one request's view of the endpoint: its principal and the tools it may see.
@@ -212,6 +213,12 @@ func (sess *session) build(ctx context.Context) (*toolSet, error) {
 		if sess.view != nil {
 			defs = catalog.InView(defs, *sess.view)
 		}
+		for _, d := range defs {
+			if d.Barred != "" {
+				set.barred = append(set.barred, d)
+			}
+		}
+		defs = slices.DeleteFunc(defs, func(d core.OpDef) bool { return d.Barred != "" })
 		set.groupOps(defs, sess.view, sess.identities(ctx))
 		set.accounts = set.accountsByService(sess.view)
 	}

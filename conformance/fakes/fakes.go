@@ -70,6 +70,8 @@ type Env struct {
 	Notion     *Notion
 	// GitHubMCP is GitHub's remote MCP server (tier 2r, mcp.go).
 	GitHubMCP *MCPServer
+	// GoogleMCP are Google's remote MCP servers by their ids in the connector's manifest (google_mcp.go).
+	GoogleMCP map[string]*MCPServer
 	// NotionMCP is Notion's remote MCP server with its own authorization server (notion_mcp.go).
 	NotionMCP *NotionMCP
 	// SlackMCP is Slack's remote MCP server and its sign-in on slack.com (slack_mcp.go).
@@ -170,6 +172,7 @@ func start() (*Env, error) {
 	env.GitLab = newGitLab(env.Tokens, env.OAuth, env.Clock)
 	env.Notion = newNotion(env.Tokens, env.OAuth, env.Clock)
 	env.GitHubMCP = newGitHubMCP(env.Tokens) // tier 2r
+	env.GoogleMCP = newGoogleMCP(env)
 	env.NotionMCP = newNotionMCP(env.Tokens)
 	env.SlackMCP = newSlackMCP(env.Tokens) // Slack drafts
 	env.Mattermost = newMattermost(env.Tokens, env.Clock)
@@ -199,6 +202,9 @@ func start() (*Env, error) {
 	hosts[HostSlackMCP] = env.SlackMCP.handler()   // Slack drafts (slack_mcp.go)
 	hosts[HostNotionMCP] = env.NotionMCP.handler() // notion_mcp.go
 	hosts[HostGitHubMCP] = env.GitHubMCP.handler() // tier 2r (mcp.go)
+	for id, s := range env.GoogleMCP {
+		hosts[googleMCPHosts[id]] = s.handler()
+	}
 	hosts[HostLinearUploads] = env.Linear.uploadsHandler()
 	hosts[HostLinearStorage] = env.Linear.storageHandler() // linear_upload.go
 	hosts[HostSlackFiles] = env.Slack.filesHandler()

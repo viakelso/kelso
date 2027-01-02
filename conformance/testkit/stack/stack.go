@@ -34,6 +34,11 @@ const CheckpointInterval = 5 * time.Second
 // checkpointEnv is the gateway's end-to-end hook variable (gateway/cmd/kelso-gateway/e2e_hook.go).
 const checkpointEnv = "KELSO_E2E_AUDIT_CHECKPOINT_INTERVAL"
 
+// ProviderRules is the environment that keeps the services' own rules (a manifest's provider_rules) from beginning, for the
+// gateway and the broker. The tests here use a service as agents by its API, whatever day they run on; the rules have tests
+// of their own.
+const ProviderRules = "KELSO_E2E_PROVIDER_RULES_FROM=2200-01-01T00:00:00Z"
+
 // Config configures a dev stack.
 type Config struct {
 	Root string // the repository root (migrations)
@@ -212,6 +217,7 @@ func (s *Stack) BaseEnv(home string) []string {
 		"SSL_CERT_DIR=" + filepath.Join(s.cfg.Dir, "no-cert-dir"),
 		"TZ=UTC",
 		"GORACE=halt_on_error=1",
+		ProviderRules,
 	}
 }
 

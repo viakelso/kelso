@@ -288,13 +288,21 @@ func (m *Manifest) SlotsOf(s *MCP, config map[string]string) []string {
 
 // ToolSlots are the slots that op can use if it calls a tool, as SlotsOf says them. nil is the connection's own.
 func (m *Manifest) ToolSlots(op Op, config map[string]string) []string {
+	if srv := m.ToolServer(op); srv != nil {
+		return m.SlotsOf(srv, config)
+	}
+	return nil
+}
+
+// ToolServer is the server of op's tool, nil for an op without one.
+func (m *Manifest) ToolServer(op Op) *MCP {
 	for _, rt := range op.Routes {
 		if rt.Tool == nil {
 			continue
 		}
 		id, _ := SplitTool(rt.Tool.Name)
 		if srv, ok := m.MCPServer(id); ok {
-			return m.SlotsOf(srv, config)
+			return srv
 		}
 	}
 	return nil

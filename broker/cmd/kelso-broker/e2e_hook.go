@@ -31,6 +31,9 @@ func e2eOptions(e *env) error {
 	if err := e2eRateGroups(e); err != nil { // e2e_rategroups.go
 		return err
 	}
+	if err := e2eProviderRules(e); err != nil { // e2e_providerrules.go; after the rate groups, which replace the manifests
+		return err
+	}
 	spec := os.Getenv(e2eServicesEnv)
 	if spec == "" {
 		return nil

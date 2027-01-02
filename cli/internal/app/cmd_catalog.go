@@ -547,6 +547,12 @@ func (ac *agentCatalog) opHelp(op *api.CatalogOp) string {
 	if line := ac.opAccounts(op); line != "" {
 		b.WriteString("\nAccounts: " + line + "\n")
 	}
+	for _, oc := range op.Connections {
+		if oc.ProviderRule != nil {
+			b.WriteString("\nRefused here: " + output.Clean(*oc.ProviderRule) + "\n")
+			break
+		}
+	}
 	props, _ := op.InputSchema["properties"].(map[string]any)
 	if len(props) > 0 {
 		b.WriteString("\nFields:\n")
@@ -612,7 +618,10 @@ func (ac *agentCatalog) opAccounts(op *api.CatalogOp) string {
 			continue
 		}
 		ref := ac.accounts.Ref(*c)
-		if oc.Outcome == "ask" || oc.Outcome == "deny" {
+		switch {
+		case oc.ProviderRule != nil:
+			ref += "·provider rule"
+		case oc.Outcome == "ask" || oc.Outcome == "deny":
 			ref += "·" + string(oc.Outcome)
 		}
 		if d, _, ok := ac.view.Default(c.Service); ok && d == c.ID {

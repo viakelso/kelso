@@ -802,7 +802,7 @@ func (rd *reader) readOp(ctx context.Context, now time.Time, readOp string, inpu
 	if err != nil {
 		return nil, err
 	}
-	byTool, err := way(rd.m, ro, rd.p, now)
+	byTool, err := rd.way(ctx, ro, now)
 	if err != nil {
 		return nil, rd.refuse(ctx, &ro, reasonProvider, asError(err))
 	}
@@ -942,6 +942,8 @@ type readAction struct {
 	body    []byte
 	answer  func(res core.ExecResult, out *readOutcome) error // of a result that is OK
 	refused func(res core.ExecResult) error
+	// failed, when set, says what a failure or an unknown outcome means for people.
+	failed func(err error) error
 	// unsent, when set, is told that the router refused the request, so that no broker got it.
 	unsent func()
 	// sent, when set, is told how many times a tool's request may have reached the service, the last time after at.
@@ -1056,6 +1058,9 @@ func (rd *reader) execRead(ctx context.Context, ro manifest.Op, a readAction) er
 			if a.ex.GetMcp() != nil {
 				err = unknownMCP(r)
 			}
+		}
+		if out.status != "ok" && r.GetStatus() != brokerv1.ExecResult_REFUSED && a.failed != nil {
+			err = a.failed(err)
 		}
 	}
 	if sent > 0 {
@@ -1195,7 +1200,7 @@ func (rd *reader) entry(ctx context.Context, kind core.AuditKind, event string, 
 	}
 	if ro != nil {
 		f["op"] = manifest.OpRef(*ro)
-		if byTool, _ := rd.m.ByTool(*ro, string(rd.p.Use()), rd.rt.cfg.Clock.Now()); byTool {
+		if goesByTool(ctx) {
 			audit.AddSlots(f, rd.m.ToolSlots(*ro, rd.conn.Config))
 		}
 	}

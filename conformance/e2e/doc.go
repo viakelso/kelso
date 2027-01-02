@@ -7,6 +7,7 @@
 // The gateway and the broker are built with the kelso_e2e build tag (conformance/testkit/stack.Bins): the broker's
 // hook points its outbound connections at the fakes (KELSO_E2E_SERVICES), the gateway's shortens its audit
 // checkpoint interval (KELSO_E2E_AUDIT_CHECKPOINT_INTERVAL) and, for one test, the life of the brokers' certificates
-// (KELSO_E2E_BROKER_CERT_LIFE) or the deletion-job polling interval (KELSO_E2E_DELETION_INTERVAL); with their variables unset they behave as released, and the CLI is built exactly as released. TestReleaseBinariesHaveNoE2EHooks checks the default builds have no
+// (KELSO_E2E_BROKER_CERT_LIFE) or the deletion-job polling interval (KELSO_E2E_DELETION_INTERVAL). Both date the services' own rules by
+// KELSO_E2E_PROVIDER_RULES_FROM. With their variables unset they behave as released, and the CLI is built exactly as released. TestReleaseBinariesHaveNoE2EHooks checks the default builds have no
 // hook. Nothing leaves loopback. All code is in _test.go files: this package has no API.
 package e2e

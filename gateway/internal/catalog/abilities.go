@@ -3,14 +3,18 @@ package catalog
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/appuse"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Reasons of an Ability beyond those of appuse.
@@ -119,4 +123,105 @@ func (c *Catalog) tied(ctx context.Context, wsp core.WorkspaceID, all []Connecti
 		return nil, nil
 	}
 	return c.consents(ctx, wsp, cons...)
+}
+
+// UseClock sets the clock that a provider's rule begins by, on a catalog that is not in use yet.
+func (c *Catalog) UseClock(clock core.Clock) { c.clock = clock }
+
+func (c *Catalog) now() time.Time {
+	if c.clock == nil {
+		return time.Now()
+	}
+	return c.clock.Now()
+}
+
+// AgentRule is what a rule of a service's provider about AI agents means for a connection (09 A provider's rule).
+type AgentRule struct {
+	Rule    *manifest.ProviderRule
+	InForce bool // its date has come
+	// ByTool: agents' calls of the operations that have both ways go to the service's MCP servers now.
+	ByTool bool
+	// SignedIn is whether the connection holds the sign-in for those servers; Known is false while its broker hasn't said.
+	SignedIn, Known bool
+	// Lacks are the operations for which that sign-in was granted too little. Calls of them are refused.
+	Lacks []core.OpDef
+	// Server is the first of those servers.
+	Server *manifest.MCP
+	// APIOnly are the operations, and Watches the watch kinds, that agents don't have from the rule's date on: kelso has only the
+	// API for them. So it is with Raw, requests to the API that kelso doesn't describe.
+	APIOnly []core.OpDef
+	Watches []string
+	Raw     bool
+}
+
+// AgentRules says for each active connection of cons what its provider's rule about AI agents means there. A connection whose
+// service has no such rule is left out. cons are connections that whoever asks may see.
+func (c *Catalog) AgentRules(ctx context.Context, wsp core.WorkspaceID, cons ...core.ConnectionID) (map[core.ConnectionID]AgentRule, error) {
+	all, err := c.conns.List(ctx, wsp)
+	if err != nil {
+		return nil, err
+	}
+	out, servers := map[core.ConnectionID]AgentRule{}, map[core.ConnectionID][]string{}
+	var ruled []core.ConnectionID
+	for _, conn := range all {
+		entry, ok := c.reg.lookup(conn.Ref.Connector, conn.Major)
+		if !ok || conn.Status != StatusActive || !slices.Contains(cons, conn.Ref.ID) {
+			continue
+		}
+		if r, slots, ok := entry.agentRule(c.withKind(conn), c.now()); ok {
+			out[conn.Ref.ID], servers[conn.Ref.ID] = r, slots
+			ruled = append(ruled, conn.Ref.ID)
+		}
+	}
+	if len(ruled) == 0 {
+		return out, nil
+	}
+	var known consents.Known
+	if c.consents != nil {
+		if known, err = c.consents(ctx, wsp, ruled...); err != nil {
+			return nil, err
+		}
+	}
+	for id, r := range out {
+		r.SignedIn, r.Known = known.Holds(id, servers[id])
+		r.ByTool = r.InForce || r.SignedIn
+		scopes := known.Scopes(id, servers[id])
+		r.Lacks = slices.DeleteFunc(r.Lacks, func(d core.OpDef) bool { return manifest.Op{Scopes: d.Scopes}.HeldBy(scopes) })
+		out[id] = r
+	}
+	return out, nil
+}
+
+// agentRule is what the manifest alone says of it, with the slots of the sign-in for the servers.
+func (e *regEntry) agentRule(conn Connection, now time.Time) (AgentRule, []string, bool) {
+	m := &e.manifest
+	rule := m.WillForbid(grant.UseAgent, manifest.WayAPI)
+	if rule == nil {
+		return AgentRule{}, nil, false
+	}
+	r := AgentRule{Rule: rule, InForce: !now.Before(rule.Since()), Raw: m.Raw != nil || m.GraphQL != nil, Watches: slices.Sorted(maps.Keys(m.Watches))}
+	var slots []string
+	newest, tools := map[string]core.OpDef{}, map[string]core.OpDef{}
+	for _, op := range e.ops {
+		if keeperOnly(op.def) || !runs(op.mop, conn) {
+			continue
+		}
+		if srv := m.ToolServer(op.mop); srv != nil {
+			if r.Server == nil {
+				r.Server, slots = srv, m.SlotsOf(srv, conn.Config)
+			}
+			tools[op.def.Op.ID] = op.def
+			continue
+		}
+		if was, ok := newest[op.def.Op.ID]; !ok || was.Op.Version < op.def.Op.Version {
+			newest[op.def.Op.ID] = op.def
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(newest)) {
+		r.APIOnly = append(r.APIOnly, newest[id])
+	}
+	for _, id := range slices.Sorted(maps.Keys(tools)) {
+		r.Lacks = append(r.Lacks, tools[id]) // AgentRules keeps those that the sign-in's permissions don't cover
+	}
+	return r, slots, true
 }

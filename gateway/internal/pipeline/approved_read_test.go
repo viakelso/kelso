@@ -25,6 +25,7 @@ func TestApprovedReadSendsAllItsRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.ProviderRules = nil // a service's rule begins on a day; this test holds on any
 	reg, err := catalog.NewRegistry(catalog.Source{Connector: google.Connector(), Manifest: m, Digest: mf.Digest})
 	if err != nil {
 		t.Fatal(err)

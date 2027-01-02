@@ -425,6 +425,9 @@ func registry() (*catalog.Registry, *policy.TargetCanon, []catalog.Source, error
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		if err := e2eProviderRules(&m); err != nil {
+			return nil, nil, nil, err
+		}
 		raw, err := manifests.Messages(c.ID)
 		if err != nil {
 			return nil, nil, nil, err
@@ -657,7 +660,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	cat.UseRawOff(f.rawOff)
 	members := team.NewMembership(st) // who may see a connection
 	cat.UseMembership(members)
-	cat.UseConsents(consents.New(st.WithWorkspace))
+	signIns := consents.New(st.WithWorkspace)
+	cat.UseConsents(signIns)
+	cat.UseClock(clock)
 	// policy test and apply replay the recent raw decisions the audit log can rebuild exactly (07 Dry run).
 	pstore.UseReplay(policyreplay.Source{Audit: alog, Connections: cat})
 	// A per-action override is judged against its op's categories now, not only the ones it records (30).
@@ -805,7 +810,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
 		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Values: g.values, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
-		Usage: g.mcpUsage, Sensitive: engine,
+		Usage: g.mcpUsage, Sensitive: engine, SignIns: signIns,
 		HostsApp: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
 			return g.admin.HostsApp(ctx, wsp, con) // set below, before anything is served
 		},
@@ -985,7 +990,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			return wsp, err
 		}, Tx: st.WithWorkspace, Hub: hub, Registry: reg, Policy: pstore,
 		Audit: alog, Grants: signer, Origin: cfg.Origin, TunnelOrigin: g.tunnelOrigin, GID: g.identity.GID(), Clock: clock,
-		Owners: an, HandOffs: an, Log: log, Events: g.events, Apps: appReg, CheckTimeout: f.checkTimeout, CatalogChanged: g.catalogChanged, Rule: tp, Drafts: g.keeper, Histories: cat.Histories, Hosts: hub, Cut: g.browsers.CutEverywhere,
+		Owners: an, HandOffs: an, Log: log, Events: g.events, Apps: appReg, CheckTimeout: f.checkTimeout, CatalogChanged: g.catalogChanged, Rule: tp, Drafts: g.keeper, Histories: cat.Histories, AgentRules: cat.AgentRules, Hosts: hub, Cut: g.browsers.CutEverywhere,
 		Managed: func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
 			c, err := g.live.Ceiling(ctx, wsp)
 			return c != nil, err

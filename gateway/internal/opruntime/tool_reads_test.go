@@ -22,6 +22,10 @@ import (
 // toolReadEnv is ruleEnv with a write that reads the page first, for its preview, its plan and its own check. The service
 // counts the calls to its tools.
 func toolReadEnv(t *testing.T, clock core.Clock, log opruntime.MCPUsage, sink *auditSink, alter ...func(*manifest.Manifest)) *capEnv {
+	return toolReadEnvWith(t, clock, log, sink, func(*opruntime.Config) {}, alter...)
+}
+
+func toolReadEnvWith(t *testing.T, clock core.Clock, log opruntime.MCPUsage, sink *auditSink, set func(*opruntime.Config), alter ...func(*manifest.Manifest)) *capEnv {
 	read := func(ctx kit.Ctx, in toolIn) (out toolOut, err error) {
 		return out, kit.ReadOp(ctx, "demo.page.get", in, &out)
 	}
@@ -67,7 +71,7 @@ func toolReadEnv(t *testing.T, clock core.Clock, log opruntime.MCPUsage, sink *a
 		cfg.Screen = opruntime.ReadScreenFunc(func(_ context.Context, _ core.Principal, _ core.ConnectionID, _ string, _ int, out json.RawMessage) (json.RawMessage, error) {
 			return []byte(strings.Replace(string(out), "tool", "screened", 1)), nil
 		})
-	})
+	}, set)
 	e.byTool(`{"result":{"structuredContent":{"id":"tool"}}}`)
 	return e
 }

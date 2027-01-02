@@ -313,6 +313,18 @@ func (e ConnectionAccountKind) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the ConnectionAgentsWay enum.
+func (e ConnectionAgentsWay) Valid() bool {
+	switch e {
+	case ConnectionAgentsWayApi:
+		return true
+	case ConnectionAgentsWayTool:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectionHealthReportState.
 const (
 	ConnectionHealthReportStateAttention ConnectionHealthReportState = "attention"

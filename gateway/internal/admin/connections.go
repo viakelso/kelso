@@ -244,6 +244,12 @@ func (a *Admin) ownMCPSlot(c store.Connection) string {
 	return ""
 }
 
+// ownMCPApp reports whether that sign-in is made with an OAuth app of its own (manifest.MCPClientOwn).
+func (a *Admin) ownMCPApp(c store.Connection) bool {
+	m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
+	return ok && slices.Contains(manifest.UsedSlots(*m, configOf(c)), brokerlocal.SlotMCPApp)
+}
+
 // ceilingFileCommand sets the whole ceiling of connection id on its broker's host, from a file.
 func ceilingFileCommand(id string) string {
 	return "kelso-broker ceiling apply --connection " + id + " --file FILE"
@@ -710,6 +716,9 @@ func (a *Admin) withAbilities(ctx context.Context, p core.Principal, items []gen
 		}
 	}
 	managed := a.managed(ctx, string(p.Workspace))
+	if err := a.withAgents(ctx, p.Workspace, items, cons, managed); err != nil {
+		return err
+	}
 	var poolBroker core.BrokerID
 	poolRead := false
 	for i := range items {
@@ -725,7 +734,10 @@ func (a *Admin) withAbilities(ctx context.Context, p core.Principal, items []gen
 			if h.App != "" {
 				out.App = ptr(gen.ConnectionAbilityApp(h.App))
 			}
-			item.Abilities = &gen.ConnectionAbilities{History: &out}
+			if item.Abilities == nil {
+				item.Abilities = &gen.ConnectionAbilities{}
+			}
+			item.Abilities.History = &out
 		}
 		if m, ok := a.cfg.Registry.Manifest(item.Connector, item.ConnectorMajor); ok {
 			for _, st := range m.Streams {

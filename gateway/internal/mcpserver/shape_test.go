@@ -49,6 +49,7 @@ func registryOf(t testing.TB, conns ...kit.Connector) *catalog.Registry {
 		if err != nil {
 			t.Fatal(err)
 		}
+		m.ProviderRules = nil // a service's rule begins on a day; this test holds on any
 		srcs = append(srcs, catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
 	}
 	reg, err := catalog.NewRegistry(srcs...)

@@ -44,6 +44,7 @@ func firstParty(t *testing.T) []catalog.Source {
 		if err != nil {
 			t.Fatal(err)
 		}
+		m.ProviderRules = nil // a service's rule begins on a day; this test holds on any
 		out = append(out, catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
 	}
 	return out

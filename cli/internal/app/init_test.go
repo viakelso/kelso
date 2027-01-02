@@ -26,6 +26,7 @@ func catalogOp(id string, kind gen.CatalogOpKind, conns ...string) gen.CatalogOp
 			Connection          string                          `json:"connection"`
 			Label               *string                         `json:"label,omitempty"`
 			Outcome             gen.CatalogOpConnectionsOutcome `json:"outcome"`
+			ProviderRule        *string                         `json:"provider_rule,omitempty"`
 		}{Connection: c, Outcome: gen.CatalogOpConnectionsOutcomeAllow})
 	}
 	return op

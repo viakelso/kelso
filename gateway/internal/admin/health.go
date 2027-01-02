@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi"
@@ -87,6 +88,9 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 	}); err != nil {
 		return nil, err
 	}
+	if hs.agents, err = a.agentRules(ctx, rows...); err != nil {
+		return nil, err
+	}
 	now := a.now()
 	out := gen.ListConnectionHealth200JSONResponse{Items: []gen.ConnectionHealthReport{}, GeneratedAt: now}
 	for _, c := range rows {
@@ -117,6 +121,9 @@ func (a *Admin) GetConnectionHealth(ctx context.Context, req gen.GetConnectionHe
 	}); err != nil {
 		return nil, err
 	}
+	if hs.agents, err = a.agentRules(ctx, c); err != nil {
+		return nil, err
+	}
 	in := hs.input(a, c, a.now())
 	in.holders = a.heldElsewhere(ctx, p, c)
 	if req.Params.Locale != nil {
@@ -135,7 +142,8 @@ type healthSources struct {
 	usage    []store.MCPUsageSinceRow // today's and yesterday's of every connection (health_usage.go)
 	// sharedPerson is the workspace's shared_person_accounts setting (14 Shared and personal connections).
 	sharedPerson bool
-	managed      bool // an app manages the workspace
+	managed      bool                                    // an app manages the workspace
+	agents       map[core.ConnectionID]catalog.AgentRule // agents.go, read apart from the rest
 }
 
 // maxHealthBrokers bounds the brokers read; a workspace has a handful.
@@ -214,13 +222,20 @@ type healthInput struct {
 	token       bool   // the connector has a token variant: a pasted token can
 	holders     string // after a check refused with account_pinned_elsewhere: who holds the account, as the caller may know it
 	managed     bool   // an app manages the workspace: the OAuth app is its broker pool's host's
-	mcpOnly     bool   // the broker holds a credential for the MCP server only, none for the service itself
+	// mcpSlot is the slot of a sign-in for the service's MCP servers that isn't the connection's own, "" without one, and mcpStored
+	// when its credential was stored, zero while that isn't known.
+	mcpSlot   string
+	mcpStored time.Time
+	mcpOwnApp bool // it is made with an OAuth app of its own
+	mcpOnly   bool // the broker holds a credential for the MCP server only, none for the service itself
 	// help is the connector's setup guide troubleshooting entry by cause (its OAuth variants' entries, the first
 	// for a cause): what a refused renewal means at this service and how to fix it there, in English and other
 	// locales.
 	help  map[string]manifests.GuideTrouble
 	usage []gen.ConnectionHealthUsage // of the servers with a daily limit
-	now   time.Time
+	// agents is what a rule of the service's provider about AI agents means here, nil without one.
+	agents *catalog.AgentRule
+	now    time.Time
 	// locale is the language of the summaries and fix labels (a language tag; "" is English).
 	locale string
 }
@@ -264,6 +279,9 @@ func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healt
 	if x, ok := hs.activity[c.ID]; ok {
 		in.activity = &x
 	}
+	if x, ok := hs.agents[core.ConnectionID(c.ID)]; ok {
+		in.agents = &x
+	}
 	if x, ok := hs.watches[c.ID]; ok {
 		in.watches = &x
 	}
@@ -280,6 +298,12 @@ func (hs healthSources) input(a *Admin, c store.Connection, now time.Time) healt
 				return slices.ContainsFunc(mgmt.Credentials[c.ID], func(s tunnelhub.CredentialSlot) bool { return s.Slot == slot })
 			}
 			in.mcpOnly = holds(mcp) && !holds(brokerlocal.SlotDefault)
+			in.mcpSlot, in.mcpOwnApp = mcp, a.ownMCPApp(c)
+			for _, s := range mgmt.Credentials[c.ID] {
+				if s.Slot == mcp {
+					in.mcpStored = s.StoredAt
+				}
+			}
 		}
 	}
 	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok {
@@ -440,6 +464,13 @@ func report(in healthInput) gen.ConnectionHealthReport {
 	lastErr := r.Calls.LastError
 	errAfterOK := lastErr != nil && (lastOK == nil || lastErr.At.After(*lastOK))
 	errAfterGood := lastErr != nil && (goodAt == nil || lastErr.At.After(*goodAt))
+	// The last call failed for the sign-in of the MCP servers: an issue of its own, which the checks of the connection's own sign-in
+	// say nothing about.
+	tools := toolSignInIssue(in, lastErr, errAfterOK, t)
+	if tools != nil {
+		r.Issues = append(r.Issues, *tools)
+		errAfterOK, errAfterGood = false, false
+	}
 	authRejected := errAfterGood && lastErr.Code == gen.ErrorCode(problem.UpstreamError) && lastErr.Detail != nil &&
 		*lastErr.Detail == "auth_invalid"
 	// A renewal the service refused, by the check's refusal or the newest call's.
@@ -565,6 +596,19 @@ func report(in healthInput) gen.ConnectionHealthReport {
 			gen.ConnectionHealthFixActionPolicyRule, t.allowReadOp, "kelso policy show"))
 	}
 
+	if in.agents != nil && lacksAgentSignIn(*in.agents) && !in.managed {
+		// Once the rule holds, the calls that it stops say so themselves, and who has no agents shouldn't be warned for good.
+		severity := gen.Warning
+		if in.agents.InForce {
+			severity = gen.Info
+		}
+		is := issue(gen.ConnectionHealthIssueCodeAgentSignInMissing, severity,
+			t.agentSignIn(in.agents.Rule.Provider, in.agents.Rule.Since(), in.agents.InForce),
+			gen.ConnectionHealthFixActionAddCredential, t.signInForAgents, "kelso connections show "+c.Label)
+		is.Help = ptr(agentNextStep(*in.agents, c.Label, configOf(c), false))
+		r.Issues = append(r.Issues, is)
+	}
+
 	if len(in.usage) > 0 {
 		r.Usage = &in.usage
 		if u := fullest(in.usage); nearLimit(u) {
@@ -658,6 +702,45 @@ func callIssue(c store.Connection, e gen.ConnectionCallError, limited bool, t *h
 	return issue(gen.ConnectionHealthIssueCodeCallsFailing, gen.Warning,
 		t.callFailed(op, string(e.Code), refusal),
 		gen.ConnectionHealthFixActionCheckNow, t.checkCredential, "kelso connections check "+c.Label), true
+}
+
+// toolSignInIssue is the issue of a last call that failed because the sign-in for the service's MCP servers doesn't work, nil for any
+// other. One that can't be renewed stays so until another is stored, whatever the API answers; a refused one may work again once
+// the app is set right at the service. afterOK: no call worked since.
+func toolSignInIssue(in healthInput, last *gen.ConnectionCallError, afterOK bool, t *healthWords) *gen.ConnectionHealthIssue {
+	if last == nil || last.Refusal == nil || last.Detail == nil {
+		return nil
+	}
+	slot := brokerlocal.SlotDefault
+	if in.mcpSlot != "" && strings.Contains(*last.Detail, core.InSlot(in.mcpSlot)) {
+		slot = in.mcpSlot
+	} else if !strings.Contains(*last.Detail, core.InSlot(slot)) {
+		return nil
+	}
+	sign := core.ToolSignIn{Label: in.conn.Label, Slot: slot, OwnApp: slot == manifest.MCPSignIn && in.mcpOwnApp}
+	if in.agents != nil {
+		sign.Rule = in.agents.Rule
+	}
+	said := sign.Broken(*last.Refusal)
+	renewed := slot != brokerlocal.SlotDefault && in.mcpStored.After(last.At)
+	if said == "" || renewed || !afterOK && (*last.Refusal == grant.RefusalUpstreamError || in.mcpStored.IsZero()) {
+		return nil
+	}
+	var is gen.ConnectionHealthIssue
+	switch *last.Refusal {
+	case grant.RefusalOAuthRefreshRejected:
+		is = issue(gen.ConnectionHealthIssueCodeSignInExpired, gen.Error, t.toolSignInExpired, gen.ConnectionHealthFixActionReauth, t.signInAgain, sign.SignInCommand())
+	case grant.RefusalOAuthClientRejected:
+		cmd := sign.AppCommand()
+		if !sign.OwnApp {
+			cmd = sign.SignInCommand()
+		}
+		is = issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error, t.toolClientRejected, gen.ConnectionHealthFixActionRepaste, t.giveSecret, cmd)
+	default:
+		is = issue(gen.ConnectionHealthIssueCodeCredentialRejected, gen.Error, t.toolSignInRefused, gen.ConnectionHealthFixActionReauth, t.signInAgain, sign.SignInCommand())
+	}
+	is.Help = ptr(strings.ToUpper(said[:1]) + said[1:] + ".")
+	return &is
 }
 
 // credentialFix is how to replace a refused credential: the way it was set when known, else what the connector

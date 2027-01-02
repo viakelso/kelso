@@ -110,6 +110,7 @@ type Catalog struct {
 	members  core.Membership // optional (UseMembership)
 	rawOff   []string        // connectors without raw requests (UseRawOff)
 	consents consents.Loader // optional (UseConsents)
+	clock    core.Clock      // when a provider's rule begins (UseClock); nil is the system's
 }
 
 var _ core.Catalog = (*Catalog)(nil)
@@ -307,7 +308,8 @@ func (e *regEntry) mayDo(c core.Constraints, con core.ConnectionID, op *regOp) b
 
 // Ops implements core.Catalog: every op the principal can call on at least one visible active connection, sorted
 // by op id and connection label. An op the connection's brokers can't run yet is left out, and so is one that does more
-// than the principal may do there, or that the service ties to the app behind the connection and isn't permitted through it.
+// than the principal may do there, or that the service ties to the app behind the connection and isn't permitted through it. One
+// that a rule of the service's provider keeps the principal off stays in, with that rule (core.OpDef.Barred).
 func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, error) {
 	all, err := c.conns.List(ctx, p.Workspace)
 	if err != nil {
@@ -317,6 +319,7 @@ func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, erro
 	if err != nil {
 		return nil, err
 	}
+	now := c.now()
 	var out []core.OpDef
 	for _, conn := range all {
 		if conn.Status != StatusActive {
@@ -348,6 +351,9 @@ func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, erro
 			}
 			def := op.def
 			def.Connection = c.refOf(conn)
+			if _, rule := entry.manifest.ByTool(op.mop, string(p.Use()), now, false); rule != nil {
+				def.Barred = core.SaysTo(rule, p)
+			}
 			out = append(out, def)
 		}
 	}

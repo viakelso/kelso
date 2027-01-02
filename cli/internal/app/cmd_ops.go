@@ -77,10 +77,14 @@ func init() {
 					if c.Label != nil {
 						name = *c.Label
 					}
-					conns = append(conns, name+":"+string(c.Outcome))
+					outcome := string(c.Outcome)
+					if c.ProviderRule != nil {
+						outcome = "provider rule"
+					}
+					conns = append(conns, name+":"+outcome)
 				}
 				rows = append(rows, map[string]any{"id": op.Id, "version": op.Version, "kind": op.Kind, "risk": op.Risk,
-					"title": op.Title, "connections": strings.Join(conns, " "), "command": "kelso " + strings.ReplaceAll(op.Id, ".", " ")})
+					"title": op.Title, "connections": strings.Join(conns, ", "), "command": "kelso " + strings.ReplaceAll(op.Id, ".", " ")})
 			}
 			if inv.mode == output.JSON {
 				return inv.print(cat.Ops, nil)

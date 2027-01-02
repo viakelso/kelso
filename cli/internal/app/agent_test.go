@@ -67,6 +67,7 @@ type catConn = struct {
 	Connection          string                          `json:"connection"`
 	Label               *string                         `json:"label,omitempty"`
 	Outcome             gen.CatalogOpConnectionsOutcome `json:"outcome"`
+	ProviderRule        *string                         `json:"provider_rule,omitempty"`
 }
 
 const (

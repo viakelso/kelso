@@ -14,11 +14,13 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/gateway/internal/reach"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -37,7 +39,9 @@ func ruleManifest() manifest.Manifest {
 
 // ruleEnv is a connector whose service lets agents in by its tools only from ruleStart on. demo.page.get has both ways,
 // demo.page.drop the API alone.
-func ruleEnv(t *testing.T, clock core.Clock) *capEnv {
+func ruleEnv(t *testing.T, clock core.Clock) *capEnv { return ruleEnvWith(t, clock, nil) }
+
+func ruleEnvWith(t *testing.T, clock core.Clock, edit func(*manifest.Manifest), alter ...func(*opruntime.Config)) *capEnv {
 	byAPI := func(ctx kit.Ctx, method string, in toolIn) (out toolOut, err error) {
 		return out, ctx.Do(&kit.Request{Method: method, PathTemplate: "/pages/{title}", PathParams: map[string]string{"title": in.Title}}, &out)
 	}
@@ -72,7 +76,11 @@ func ruleEnv(t *testing.T, clock core.Clock) *capEnv {
 		{ID: "demo.page.drop", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireSingle,
 			Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Method: "DELETE", Path: "/pages/{title}"}}},
 	}
-	e := newCapEnv(t, c, m, func(string, string) string { return `{"id":"api"}` }, func(cfg *opruntime.Config) { cfg.Clock = clock })
+	if edit != nil {
+		edit(&m)
+	}
+	e := newCapEnv(t, c, m, func(string, string) string { return `{"id":"api"}` },
+		append([]func(*opruntime.Config){func(cfg *opruntime.Config) { cfg.Clock = clock }}, alter...)...)
 	byHTTP := e.router.Func
 	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
 		if req.Exec.GetMcp() == nil {
@@ -379,6 +387,67 @@ func TestAnAnswerThatCameBothWaysCountsAsTheAPIs(t *testing.T) {
 			res, err := e.runIn(core.WithUsedSlots(t.Context(), &used), t, "demo.page.sum", `{"title":"a"}`, core.OutcomeAllow)
 			if err != nil || res.Way != c.way || res.KeptWay != c.kept || !slices.Equal(used.List(), c.slots) {
 				t.Errorf("way %q, kept as %q, by %q, %v; want %q, %q and %q", res.Way, res.KeptWay, used.List(), err, c.way, c.kept, c.slots)
+			}
+		})
+	}
+}
+
+// A connection that holds the sign-in for the service's MCP servers goes there for an agent before the rule's date too. What counts is
+// that the sign-in is there: a tool call that fails isn't repeated by the API. Once only the tool is left, a call without the
+// sign-in is refused before anybody is asked and says what an admin does.
+func TestProviderRuleFollowsTheSignIn(t *testing.T) {
+	was := principal
+	t.Cleanup(func() { principal = was })
+	before := ruleStart.Add(-time.Hour)
+	own := appuse.Slot{Mode: appuse.Hosted, Occupied: true, Caller: appuse.CallerNamed}
+	down := errors.New("down")
+	for name, c := range map[string]struct {
+		p       core.Principal
+		at      time.Time
+		known   map[string]appuse.Slot
+		asked   error
+		toolErr bool
+		want    string // the output's id, else what the refusal says
+		sent    int
+	}{
+		"signed in, before":           {p: was, at: before, known: map[string]appuse.Slot{"default": own, "mcp": own}, want: "tool", sent: 1},
+		"signed in, the tool fails":   {p: was, at: before, known: map[string]appuse.Slot{"default": own, "mcp": own}, toolErr: true, want: "rejected by the service", sent: 1},
+		"not signed in, before":       {p: was, at: before, known: map[string]appuse.Slot{"default": own}, want: "api", sent: 1},
+		"not signed in, after":        {p: was, at: ruleStart, known: map[string]appuse.Slot{"default": own}, want: "--slot mcp"},
+		"emptied, after":              {p: was, at: ruleStart, known: map[string]appuse.Slot{"default": own, "mcp": {Caller: appuse.CallerNamed}}, want: "--slot mcp"},
+		"nothing reported, after":     {p: was, at: ruleStart, want: "tool", sent: 1},
+		"nobody can say, and it asks": {p: was, at: before, asked: down, want: "down"},
+		"signed in, without an agent": {p: withoutAgent(was), at: ruleStart, known: map[string]appuse.Slot{"default": own, "mcp": own}, asked: down, want: "api", sent: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			principal = c.p
+			e := ruleEnvWith(t, testkit.NewClock(c.at), func(m *manifest.Manifest) {
+				m.Fence[manifest.MCPSignIn], m.MCP[0].Client = []string{"https://mcp.demo.example/docs"}, manifest.MCPClientOwn
+			}, func(cfg *opruntime.Config) {
+				cfg.SignIns = func(_ context.Context, _ core.WorkspaceID, cons ...core.ConnectionID) (consents.Known, error) {
+					return consents.Known{cons[0]: c.known}, c.asked
+				}
+			})
+			if c.toolErr {
+				e.byTool(`{"result":{"isError":true,"content":[{"type":"text","text":"no access"}]}}`)
+			}
+			def, op, err := e.cat.Resolve(t.Context(), principal, e.conn, "demo.page.get", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := json.RawMessage(`{"title":"a"}`)
+			d, _, err := e.rt.Describe(t.Context(), principal, def, op, in)
+			var res core.RunResult
+			if err == nil {
+				res, err = e.rt.Run(t.Context(), core.RunRequest{Call: "call_1", Descriptor: d, Decision: core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"r"}},
+					Def: def, Op: op, Input: in, DH: [32]byte{1}})
+			}
+			got := string(res.Output)
+			if err != nil {
+				got = err.Error()
+			}
+			if !strings.Contains(got, c.want) || e.sent() != c.sent {
+				t.Errorf("%s, %d sent; want %q and %d", got, e.sent(), c.want, c.sent)
 			}
 		})
 	}

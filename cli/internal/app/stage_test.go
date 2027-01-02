@@ -34,6 +34,7 @@ func withUploadOp(h *harness) *map[string]any {
 		Connection          string                          `json:"connection"`
 		Label               *string                         `json:"label,omitempty"`
 		Outcome             gen.CatalogOpConnectionsOutcome `json:"outcome"`
+		ProviderRule        *string                         `json:"provider_rule,omitempty"`
 	}{Connection: conID, Label: label("work-tg"), Outcome: gen.CatalogOpConnectionsOutcomeAllow})
 	h.g.Catalog = gen.Catalog{Ops: []gen.CatalogOp{op}}
 	var body map[string]any

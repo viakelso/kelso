@@ -201,7 +201,8 @@ func (s *Server) GetCatalog(ctx context.Context, _ gen.GetCatalogRequestObject) 
 			Connection          string                          `json:"connection"`
 			Label               *string                         `json:"label,omitempty"`
 			Outcome             gen.CatalogOpConnectionsOutcome `json:"outcome"`
-		}{Connection: string(d.Connection.ID), Label: nonEmpty(d.Connection.Label), Outcome: outcome})
+			ProviderRule        *string                         `json:"provider_rule,omitempty"`
+		}{Connection: string(d.Connection.ID), Label: nonEmpty(d.Connection.Label), Outcome: outcome, ProviderRule: nonEmpty(d.Barred)})
 	}
 	sort.Slice(order, func(i, j int) bool {
 		if order[i].id != order[j].id {

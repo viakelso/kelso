@@ -215,6 +215,7 @@ func (inv *invocation) noteHistory(c api.Connection) {
 	if c.Abilities != nil && c.Abilities.SocketModeEvents != nil && c.Abilities.SocketModeEvents.Detail != nil {
 		inv.note("%s: %s", c.Label, *c.Abilities.SocketModeEvents.Detail)
 	}
+	inv.noteAgents(c)
 	if c.Abilities == nil || c.Abilities.History == nil {
 		return
 	}
@@ -223,6 +224,42 @@ func (inv *invocation) noteHistory(c api.Connection) {
 		return
 	}
 	inv.note("%s: whole histories can't be read here: %s.", c.Label, *h.Detail)
+}
+
+// noteAgents says what a rule of the service's provider about AI agents means on c: what agents lose and what is still to do.
+func (inv *invocation) noteAgents(c api.Connection) {
+	if c.Abilities == nil || c.Abilities.Agents == nil {
+		return
+	}
+	a := c.Abilities.Agents
+	inv.note("%s: %s", c.Label, a.Detail)
+	if lost := agentsLose(a); lost != "" {
+		inv.note("%s: %s", c.Label, lost)
+	}
+	if a.NextStep != nil {
+		inv.note("%s: the sign-in for agents is missing. %s", c.Label, *a.NextStep)
+	}
+}
+
+func agentsLose(a *api.ConnectionAgents) string {
+	var what []string
+	for _, o := range a.ApiOnly {
+		what = append(what, o.Op)
+	}
+	for _, w := range a.Watches {
+		what = append(what, "the watch "+w)
+	}
+	if a.RawRequests {
+		what = append(what, "raw requests")
+	}
+	if len(what) == 0 {
+		return ""
+	}
+	when := "From then on agents"
+	if a.InForce {
+		when = "Agents"
+	}
+	return when + " can't use here what kelso has only by the API: " + strings.Join(what, ", ") + "."
 }
 
 func runAdopt(ctx context.Context, inv *invocation) error {

@@ -52,6 +52,7 @@ func withCatalog(g *fakegw.Gateway) {
 		Connection          string                          `json:"connection"`
 		Label               *string                         `json:"label,omitempty"`
 		Outcome             gen.CatalogOpConnectionsOutcome `json:"outcome"`
+		ProviderRule        *string                         `json:"provider_rule,omitempty"`
 	}{Connection: conID, Label: label("github-org"), Outcome: gen.CatalogOpConnectionsOutcomeAllow})
 	g.Catalog = gen.Catalog{Ops: []gen.CatalogOp{op}}
 }
@@ -404,6 +405,28 @@ func TestConnectionsShowSaysWhatHistoryNeeds(t *testing.T) {
 		}
 		if r := h.run("connections", "show", "team-slack", "--json"); r.code != 0 || !strings.Contains(r.out, reason) {
 			t.Errorf("%s: %d %s", reason, r.code, r.out)
+		}
+	}
+}
+
+// What a service's rule about AI agents takes away, whose rule it is and the next step are said before an agent runs into it.
+func TestConnectionsShowSaysWhatAgentsLose(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	next := "An admin has to sign in (kelso connections oauth mail)."
+	agents := &gen.ConnectionAgents{Provider: "Demo", Url: "https://demo.example/terms", Way: gen.ConnectionAgentsWayApi, Watches: []string{"demo.mail.received"},
+		RawRequests: true, Detail: "From 2027-02-01 on, Demo lets AI agents in only by its MCP servers.", NextStep: &next}
+	agents.ApiOnly = append(agents.ApiOnly, struct {
+		Op    string `json:"op"`
+		Title string `json:"title"`
+	}{"demo.file.get", "Get a file"})
+	h.g.Connections = []gen.Connection{{Id: conID, Label: "mail", Connector: "google", Status: gen.ConnectionStatusActive,
+		Origin: gen.ConnectionOriginTunnel, Scope: gen.ConnectionScopeShared, Health: gen.ConnectionHealthOk, BrokerGroup: "default",
+		Abilities: &gen.ConnectionAbilities{Agents: agents}}}
+	r := h.run("connections", "show", "mail")
+	for _, want := range []string{agents.Detail, "From then on agents can't use here what kelso has only by the API: demo.file.get, the watch demo.mail.received, raw requests.", next} {
+		if r.code != 0 || !strings.Contains(r.err, want) {
+			t.Errorf("%q isn't in %d %s", want, r.code, r.err)
 		}
 	}
 }
@@ -1191,5 +1214,20 @@ func TestConnectionsShowSaysSocketModeUnavailableInPool(t *testing.T) {
 	}
 	if r := h.run("connections", "show", "team-slack", "--json"); r.code != 0 || !strings.Contains(r.out, reason) {
 		t.Fatalf("%d %s", r.code, r.out)
+	}
+}
+
+// An op that the service's own rule keeps from the caller isn't listed as allowed, and its help has the rule.
+func TestOpsListNamesAProviderRule(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	withCatalog(h.g)
+	h.tty = true
+	h.g.Catalog.Ops[0].Connections[0].ProviderRule = label("This is Demo's rule (https://demo.example/terms).")
+	if r := h.run("ops", "list"); r.code != 0 || !strings.Contains(r.out, "github-org:provider rule") || strings.Contains(r.out, "github-org:allow") {
+		t.Errorf("%d %s%s", r.code, r.out, r.err)
+	}
+	if r := h.run("github", "issue", "get", "--help"); r.code != 0 || !strings.Contains(r.out, "Demo's rule") {
+		t.Errorf("%d %s%s", r.code, r.out, r.err)
 	}
 }

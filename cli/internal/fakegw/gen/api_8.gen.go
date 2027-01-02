@@ -250,6 +250,7 @@ func (e ConnectionHealthCredentialState) Valid() bool {
 // Defines values for ConnectionHealthIssueCode.
 const (
 	ConnectionHealthIssueCodeAccountMismatch       ConnectionHealthIssueCode = "account_mismatch"
+	ConnectionHealthIssueCodeAgentSignInMissing    ConnectionHealthIssueCode = "agent_sign_in_missing"
 	ConnectionHealthIssueCodeBrokerOffline         ConnectionHealthIssueCode = "broker_offline"
 	ConnectionHealthIssueCodeBrokerUnassigned      ConnectionHealthIssueCode = "broker_unassigned"
 	ConnectionHealthIssueCodeCallsFailing          ConnectionHealthIssueCode = "calls_failing"
@@ -276,6 +277,8 @@ const (
 func (e ConnectionHealthIssueCode) Valid() bool {
 	switch e {
 	case ConnectionHealthIssueCodeAccountMismatch:
+		return true
+	case ConnectionHealthIssueCodeAgentSignInMissing:
 		return true
 	case ConnectionHealthIssueCodeBrokerOffline:
 		return true
@@ -910,6 +913,9 @@ type CatalogOp struct {
 		Connection          string                      `json:"connection"`
 		Label               *string                     `json:"label,omitempty"`
 		Outcome             CatalogOpConnectionsOutcome `json:"outcome"`
+
+		// ProviderRule Present where a rule of the service's provider leaves the caller no way to the operation, as a sentence: every call is refused as `provider_rule`, whatever outcome says. No setting of kelso changes that.
+		ProviderRule *string `json:"provider_rule,omitempty"`
 	} `json:"connections"`
 	Effects      []string      `json:"effects"`
 	Hash         string        `json:"hash"`
@@ -1002,7 +1008,7 @@ type ConnectionHealthCredentialSource string
 // ConnectionHealthCredentialState ok (the last probe or call accepted it), missing (no credential in the slot), rejected (the service or the probe refused it, or it names another account), unknown (not probed yet).
 type ConnectionHealthCredentialState string
 
-// ConnectionHealthIssueCode daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
+// ConnectionHealthIssueCode agent_sign_in_missing: the service's provider lets AI agents in only by its MCP servers, from a date on or already, and the connection has no sign-in for them (abilities.agents). A warning until that date, and info from then on. daily_limit_near: by kelso's estimate, 80 percent or more of a daily limit of the service is used. sign_in_expired: the service refused to renew the OAuth sign-in (the broker's oauth_refresh_rejected: the refresh token expired or was revoked); only a new sign-in fixes it. person_token_shared: the connection is shared and holds a person's token, which the workspace settings don't allow; its calls are refused.
 type ConnectionHealthIssueCode string
 
 // ConnectionHealthProbe The broker's last identity probe of the credential (the connection's health, health_checked_at and health_code).

@@ -952,6 +952,43 @@ type ConnectionOrigin string
 // ConnectionAdoptScope defines model for ConnectionAdopt.Scope.
 type ConnectionAdoptScope string
 
+// ConnectionAgents Present where the service's provider lets AI agents in only by its MCP servers from a date on. It is the provider's rule and no setting of kelso. Every login and app counts as an agent unless its person or an admin stated that no AI agent or model is behind it, which kelso can't check.
+type ConnectionAgents struct {
+	// ApiOnly The operations that kelso reaches only by the API. Agents can't use them once in_force.
+	ApiOnly []struct {
+		Op    string `json:"op"`
+		Title string `json:"title"`
+	} `json:"api_only"`
+
+	// Detail The rule in a few sentences.
+	Detail string `json:"detail"`
+	From   Time   `json:"from"`
+
+	// InForce That time has come.
+	InForce bool `json:"in_force"`
+
+	// NextStep What an admin does so that agents can work here. Absent when nothing is missing or that isn't known.
+	NextStep *string `json:"next_step,omitempty"`
+
+	// Provider Whose rule it is.
+	Provider string `json:"provider"`
+
+	// RawRequests Whether the connector has raw requests, which agents can't use once in_force.
+	RawRequests bool `json:"raw_requests"`
+
+	// SignedIn Whether the connection holds the sign-in for those servers. Absent while the broker hasn't said.
+	SignedIn *bool `json:"signed_in,omitempty"`
+
+	// Url Where the provider says so.
+	Url string `json:"url"`
+
+	// Watches The watch kinds that agents can't use once in_force.
+	Watches []string `json:"watches"`
+
+	// Way How agents' calls of the operations that have both ways go to the service now: by its API, or by the tools of its MCP servers. It is tool as soon as the connection holds the sign-in for those servers, and for every connection once in_force.
+	Way ConnectionAgentsWay `json:"way"`
+}
+
 // ConnectionCheck defines model for ConnectionCheck.
 type ConnectionCheck struct {
 	// Slot The credential slot to check; default "default". Never app (the OAuth app's secret is not a bearer credential). For the MCP server's own slot and a stream's, see slot_check.

@@ -77,6 +77,7 @@ func TestSecondPageThroughTheCall(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			m.ProviderRules = nil // a service's rule begins on a day; this test holds on any
 			reg, err := catalog.NewRegistry(catalog.Source{Connector: conn, Manifest: m, Digest: mf.Digest})
 			if err != nil {
 				t.Fatal(err)

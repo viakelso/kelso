@@ -52,6 +52,9 @@ func (sess *session) instructions(set *toolSet) string {
 		}
 	}
 	accounts := accountsLine(set)
+	if len(set.barred) > 0 {
+		ops += " Some operations aren't open to AI agents: the service's own rule keeps them off its API, and kelso has these only by the API. " + ToolSessionInfo + " lists them."
+	}
 	var note string
 	if v := sess.view; v != nil && v.Note != "" {
 		note = " Note from the user: " + v.Note
@@ -149,6 +152,9 @@ func (sess *session) sessionInfo(ctx context.Context, set *toolSet) *mcp.CallToo
 	out["tools"] = tools
 	if !set.noCatalog {
 		out["accounts"] = set.accounts
+		if off := set.notOffered(nil); len(off) > 0 {
+			out["not_offered"] = off
+		}
 	}
 	if v := sess.view; v != nil {
 		out["view"] = true
@@ -190,6 +196,9 @@ func sessionText(sess *session, set *toolSet) string {
 		b.WriteString(" Discovery mode: find ops with " + ToolOpsSearch + ".")
 	} else {
 		b.WriteString(" Every op is a tool.")
+	}
+	for _, off := range set.notOffered(nil) {
+		b.WriteString(" Not offered here: " + strings.Join(off.Ops, ", ") + ". " + off.Why + ".")
 	}
 	if sess.p.Session == "" {
 		b.WriteString(" This token has no work session.")

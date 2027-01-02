@@ -266,7 +266,36 @@ func TestRemoteMCPWriteAnswered401(t *testing.T) {
 			}
 			res := w.exec(w.cons["allow"], fakes.MCPToolWrite, manifest.KindWrite, w.toolHash(fakes.MCPToolWrite), `{"title":"x"}`)
 			expectStatus(t, res, tc.want, grant.RefusalUpstreamError)
+			if said := res.Frame.GetRefusalDetail(); (said == grant.DetailSignInRefused) != (tc.resp != nil) {
+				t.Errorf("says %q", said)
+			}
 		})
+	}
+}
+
+// A server that doesn't take the sign-in says so with a 401 or a 403, at any step of the session. The result names it, so that nobody is
+// told to try again; another failure doesn't.
+func TestRemoteMCPSignInRefused(t *testing.T) {
+	for _, method := range []string{"initialize", "tools/list", "tools/call"} {
+		for status, want := range map[int]string{http.StatusUnauthorized: grant.DetailSignInRefused, http.StatusForbidden: grant.DetailSignInRefused, http.StatusBadGateway: ""} {
+			w := newMCPWorld(t, nil)
+			next := w.out.answer
+			w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+				var request struct {
+					Method string `json:"method"`
+				}
+				_ = json.Unmarshal(c.Body, &request)
+				if request.Method == method {
+					return &verify.Response{Status: status}, nil
+				}
+				return next(c, secret)
+			}
+			res := w.exec(w.cons["read"], fakes.MCPToolRead, manifest.KindRead, w.toolHash(fakes.MCPToolRead), `{"owner":"kelso","repo":"api","issue_number":7}`)
+			expectStatus(t, res, brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError)
+			if got := res.Frame.GetRefusalDetail(); got != want {
+				t.Errorf("%s answered %d: says %q, want %q", method, status, got, want)
+			}
+		}
 	}
 }
 

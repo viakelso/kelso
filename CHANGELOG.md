@@ -512,12 +512,25 @@ This will be the first public release. **There is no upgrade path from an instal
   (`sensitive: mark`) opens the tools too. Closed tools are refused with `policy_denied`, and the list marks their server
   `closed`.
 - A connector's manifest can carry a rule of the service's provider that lets AI agents in only by its MCP server from a date on
-  (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
+  (`provider_rules`); Google's does. A call that has no way left ends as `provider_rule` (403), before anyone is
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
+- **From 1 February 2027 on, AI agents use Google only through Google's MCP servers.** Google's terms ask for that of outside
+  agents, and no setting of kelso changes it. Google exempts certified internal use; kelso doesn't support that yet and applies the
+  rule to every agent. What nobody stated to be without an agent counts as one, the CLI and `kelso mcp` included.
+  - An agent's call goes there as soon as the connection holds the sign-in for these servers, also before that day, and never
+    steps back to Google's API. Logins and apps stated to be without an agent stay with the API; kelso can't check the statement.
+  - Until more of Google's tools are connected, agents only read from that day on: mail, labels, calendars and files. They lose sending, drafts,
+    changes of labels, the trash, changes of events, attachments of a mail, the mailbox history, watches and raw requests.
+  - The connection's page, `kelso connections show` and the health report (`agent_sign_in_missing`) say so beforehand, with the
+    sign-in that is missing and the next step. A sign-in that Google's servers refuse, that has expired or that lacks a permission is
+    named with its slot and the command, in the refusal and in the health report. New in the API: `abilities.agents` of a connection, and `provider_rule` of an
+    operation's connection in the catalog.
+  - An agent's tool list leaves out what the rule takes away; `kelso_session_info`, `kelso_ops_search` and `kelso_op_describe` name it.
+  - To do: update each Google connection, then follow [the guide](docs/setup/google.md#an-app-for-googles-mcp-servers).
 - Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
   used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). Google has such a limit.
 - Mail, conversations, labels and calendars at Google can be read through Google's MCP servers too, with an OAuth app marked for AI
-  agents and a sign-in of its own; no call takes that way yet. Message summaries and `google.message.get` say with
+  agents and a sign-in of its own. Message summaries and `google.message.get` say with
   `headers_missing` whether the mail's headers were read, and a page made from a search of conversations says
   `by_conversation` and names those with more messages (`conversations`). `size` of a mail attachment and `access` of a calendar are absent
   where Google doesn't give them. A list of events made that way holds the occurrences of a series and states the time it covers
@@ -528,7 +541,7 @@ This will be the first public release. **There is no upgrade path from an instal
 - Agents can find files in Google Drive (`google.drive.file.search`), see their details (`google.drive.file.get`) and read the text of a
   document (`google.drive.file.text.get`). Raw requests to a file, its content, its revisions, its comments and the file list now count as these
   operations; before, they counted as unknown reads. The three operations can also go through Google's Drive MCP server, with an OAuth app marked for AI agents and a
-  sign-in of its own; no call takes that way yet.
+  sign-in of its own.
 - A raw read with a `/` too many at the end of an operation's path now counts as that operation too, besides being a request
   kelso doesn't recognise: a rule on the operation holds for it. Write the path without the `/`, and it needs the operation alone.
   One that waits for an approval during the update has to be asked for again.
@@ -634,7 +647,7 @@ This will be the first public release. **There is no upgrade path from an instal
   as soon as kelso knows the rule. If the connection has no room for that, or its broker has to be updated first, they go on sharing and
   `source_reason` says so (`no_own_source`, `broker_outdated`). A watch that has to move and finds no room is paused as `no_room`
   until there is some. Such a rule also refuses a new watch of an agent, and says whose
-  rule it is and what you can do. Without such a rule, which no connector has yet, nothing changes for the sources. A broker
+  rule it is and what you can do. Without such a rule nothing changes for the sources. A broker
   that has stored a source without an agent doesn't start any more with an older release.
 - A service's rule about AI agents also covers what kelso keeps for a while: events that wait in a queue, the answer of an approved
   call, and withheld values. An agent doesn't get what came by the service's API once the rule holds, and hears whose rule it is and what

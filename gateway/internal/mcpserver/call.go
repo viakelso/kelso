@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -66,7 +67,7 @@ func (sess *session) callClass(ctx context.Context, req *mcp.CallToolRequest, se
 	}
 	g, ok := set.find(a.Op)
 	if !ok {
-		return sess.errorResult(ctx, kelso.New(problem.NotFound, "op"))
+		return sess.errorResult(ctx, set.unknown(a.Op))
 	}
 	if c := g.class(); c != class {
 		return sess.errorResult(ctx, kelso.New(problem.InvalidInput, "op is a "+c+" op: call it with "+
@@ -547,8 +548,47 @@ func (sess *session) search(ctx context.Context, req *mcp.CallToolRequest, set *
 		items = append(items, set.info(g, false))
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Op < items[j].Op })
-	b, _ := json.Marshal(map[string]any{"items": items, "complete": complete})
+	out := map[string]any{"items": items, "complete": complete}
+	if off := set.notOffered(words); len(off) > 0 {
+		out["not_offered"] = off[:min(len(off), limit)]
+	}
+	b, _ := json.Marshal(out)
 	return &mcp.CallToolResult{StructuredContent: json.RawMessage(b), Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+}
+
+// unknown is the error for an operation that set doesn't have: the rule that keeps the principal off it, where there is one.
+func (set *toolSet) unknown(ref string) error {
+	id, _, _ := strings.Cut(ref, "@")
+	if i := slices.IndexFunc(set.barred, func(d core.OpDef) bool { return d.Op.ID == id }); i >= 0 {
+		return kelso.New(problem.ProviderRule, set.barred[i].Barred)
+	}
+	return kelso.New(problem.NotFound, "op")
+}
+
+// offRule is a rule of a service's provider and the operations it keeps the principal off.
+type offRule struct {
+	Why string   `json:"why"`
+	Ops []string `json:"ops"`
+}
+
+// notOffered are the barred operations whose id, title or account holds all of words, by rule: an agent that looks for one learns
+// that it exists and whose rule stands in the way, and doesn't try others.
+func (set *toolSet) notOffered(words []string) []offRule {
+	var out []offRule
+	for _, d := range set.barred {
+		hay := strings.ToLower(d.Op.ID + " " + d.Title + " " + refOf(d.Connection))
+		if slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(hay, w) }) {
+			continue
+		}
+		i := slices.IndexFunc(out, func(r offRule) bool { return r.Why == d.Barred })
+		if i < 0 {
+			i, out = len(out), append(out, offRule{Why: d.Barred})
+		}
+		if !slices.Contains(out[i].Ops, d.Op.ID) {
+			out[i].Ops = append(out[i].Ops, d.Op.ID)
+		}
+	}
+	return out
 }
 
 // describe is kelso_op_describe.
@@ -561,7 +601,7 @@ func (sess *session) describe(ctx context.Context, req *mcp.CallToolRequest, set
 	}
 	g, ok := set.find(a.Op)
 	if !ok {
-		return sess.errorResult(ctx, kelso.New(problem.NotFound, "op"))
+		return sess.errorResult(ctx, set.unknown(a.Op))
 	}
 	b, err := json.Marshal(set.info(g, true))
 	if err != nil {

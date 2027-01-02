@@ -16,6 +16,7 @@ func TestTheCatalogIsReusedByETag(t *testing.T) {
 		Connection          string                          `json:"connection"`
 		Label               *string                         `json:"label,omitempty"`
 		Outcome             api.CatalogOpConnectionsOutcome `json:"outcome"`
+		ProviderRule        *string                         `json:"provider_rule,omitempty"`
 	}{Connection: "con_a", Label: &label, Outcome: "allow"})
 	var sent []string
 	fetch := func(etag string, answer Fetched) func(context.Context, string) (Fetched, error) {
