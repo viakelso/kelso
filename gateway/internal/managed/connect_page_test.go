@@ -959,6 +959,16 @@ func TestConnectOperationsBelongToTheApp(t *testing.T) {
 			t.Errorf("%s %s: %d %v, an unknown one: %d %v", call.method, call.path, theirs, one, nobodys, two)
 		}
 	}
+	for _, id := range []string{"x", "%00", ids.New(ids.PrefixWorkspace), c.ID + "a"} {
+		for _, call := range []struct {
+			method, path string
+			body         any
+		}{{http.MethodGet, "", nil}, {http.MethodDelete, "", nil}, {http.MethodPost, "/complete", map[string]any{"code": "x", "user": "u1"}}} {
+			if code, got := s.api(s.by.App, call.method, s.sessions()+"/"+id+call.path, call.body); code != http.StatusNotFound || got["code"] != string(problem.NotFound) {
+				t.Errorf("%s %s%s: %d %v", call.method, id, call.path, code, got)
+			}
+		}
+	}
 	s.is(c.ID, "created", "")
 }
 
