@@ -763,3 +763,38 @@ func TestServerIsChosenWithTheStagedToken(t *testing.T) {
 		t.Errorf("an ordinary broker: %q", code)
 	}
 }
+
+// At GitLab a person may sign in again to an account in the other way: the connection stays, and its credential changes.
+func TestGitLabChangesBetweenATokenAndOAuth(t *testing.T) {
+	w := stagedServerWorld(t, "gitlab", nil)
+	_, err := w.apps.SetSecret(w.ctx, "gitlab", fakes.GitLabClient.ID, "", []string{"https://" + fakes.HostGitLab}, []byte(fakes.GitLabClient.Secret))
+	must(t, err)
+	must(t, w.apps.Allow("gitlab", fakes.GitLabClient.ID, managingApp, true))
+	a := w.action(t, "cse_token")
+	id := a.Staging.Connection
+	paste := func(a *brokerv1.CredentialAction) *brokerv1.StagingResult {
+		submit := sealInput(t, w.hostWorld, w.key, a, stagedResult(t, w.stagingCall(a), "begun"), w.token)
+		stagedResult(t, w.stagingCall(submit), "staged")
+		return stagedResult(t, w.stagingCall(inputNext(submit, grant.OpStagingActivate)), "activated")
+	}
+	first := paste(a)
+	if first.Connection != id {
+		t.Fatalf("connected: %s", first)
+	}
+	// As the gateway does it, each sign-in has a proposed record of its own.
+	rec, err := w.state.LocalAddConnection(w.ctx, state.LocalConnection{Connector: "gitlab", Major: 1, Scope: brokerlocal.ScopePersonal, Owner: usrA, Config: map[string]string{"host": w.host}})
+	must(t, err)
+	signIn := stageAction(rec.ID, "cse_oauth")
+	signIn.StagingBegin.Authorization, signIn.StagingBegin.Reconnect = "oauth_app", id
+	w.stage(signIn)
+	if got := stagedResult(t, w.stagingCall(nextStageAction(signIn, grant.OpStagingActivate)), "activated"); got.Connection != id || got.Account.Id != first.Account.Id {
+		t.Fatalf("from a token to OAuth: %s", got)
+	}
+	must(t, w.read(t, id))
+	again := w.action(t, "cse_token_again")
+	again.StagingBegin.Reconnect = id
+	if got := paste(again); got.Connection != id || got.Account.Id != first.Account.Id {
+		t.Fatalf("from OAuth to a token: %s", got)
+	}
+	must(t, w.read(t, id))
+}
