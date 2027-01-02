@@ -601,8 +601,9 @@ type Session struct {
 	// Length is how long its agent may use it. It ends by EndsBy at the latest, nil until the agent has connected.
 	Length time.Duration
 	EndsBy *time.Time
-	// Uncertain is why it waits longer than for the sessions before it, and who can change that. Empty if nothing is wrong.
-	Uncertain string
+	// WaitsFor is what it waits for, if that is more than a moment: another session that has the profile, or that nobody can
+	// tell whether a browser of it still runs, with who can change that.
+	WaitsFor string
 }
 
 // of is change for the session id of the one that opened it: the same token family and work session. To anybody else
@@ -647,20 +648,53 @@ func (s *Service) Get(ctx context.Context, p core.Principal, id string) (out Ses
 		if b.State == stateAsked {
 			out.Approval = deref(b.ApprovalID)
 		}
-		if b.ActiveAt != nil && b.TurnAt != nil && b.State != stateEnded && b.State != stateEnding {
-			end := b.ActiveAt.Add(out.Length + personTime(b, p.now))
-			if last := b.TurnAt.Add(MaxLength); last.Before(end) {
-				end = last
-			}
-			out.EndsBy = &end
+		if b.State != stateEnded && b.State != stateEnding {
+			out.EndsBy = endsBy(b, p.now)
 		}
 		if b.State == stateWaiting || b.State == stateEnding {
-			out.Uncertain, err = p.uncertainText()
-			return err
+			if out.WaitsFor, err = p.uncertainText(); err != nil || out.WaitsFor != "" {
+				return err
+			}
+		}
+		if b.State == stateWaiting && p.cur != nil && p.cur.ID != b.ID {
+			own := deref(p.cur.FamilyID) == deref(b.FamilyID) && deref(p.cur.WorkSessionID) == deref(b.WorkSessionID)
+			out.WaitsFor = inUseText(p.cur, own, p.now)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// endsBy is when a session ends at the latest, nil until its agent has connected.
+func endsBy(b *store.BrowserSession, now time.Time) *time.Time {
+	if b.ActiveAt == nil || b.TurnAt == nil {
+		return nil
+	}
+	end := b.ActiveAt.Add(time.Duration(b.LengthS)*time.Second + personTime(b, now))
+	if last := b.TurnAt.Add(MaxLength); last.Before(end) {
+		end = last
+	}
+	return &end
+}
+
+// inUseText says who has the profile, to one that waits for it. It names a session only to the login that opened it: an
+// agent's own may be left over from a command that was killed, and then only closing it makes the wait shorter.
+func inUseText(cur *store.BrowserSession, own bool, now time.Time) string {
+	switch {
+	case cur.State == stateEnding:
+		return "the browser of the session before this one is closing"
+	case cur.PersonSince != nil || cur.PersonID != nil:
+		return "a person uses the browser profile now" // their time doesn't count, so no end can be named
+	}
+	who, free := "another session", ""
+	if own {
+		who, free = "your own session "+cur.ID, "; close it if nothing uses it any more"
+	}
+	until := ""
+	if end := endsBy(cur, now); end != nil {
+		until = " until " + end.UTC().Format(time.RFC3339) + " at the latest"
+	}
+	return who + " has the browser profile" + until + free
 }
 
 // Close ends a session. The approval of one that waits for it is taken back first: the same request would join it, and

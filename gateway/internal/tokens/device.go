@@ -77,8 +77,17 @@ func (s *Service) DeviceAuthorization(ctx context.Context, wsp core.WorkspaceID,
 		if err != nil {
 			return oauthInternal(err)
 		}
-		if int(n.KeyOpen) >= s.cfg.DeviceMaxOpen || int(n.KeyRecent) >= s.cfg.DeviceStarts {
-			return oauthErr("slow_down", "too many device requests; try again later")
+		wait, why := time.Duration(0), "too many sign-ins were started here" // wait: until one that counts no longer does
+		if int(n.KeyOpen) >= s.cfg.DeviceMaxOpen {
+			wait, why = n.KeyOpenUntil.Sub(now), why+" and not finished"
+		}
+		if int(n.KeyRecent) >= s.cfg.DeviceStarts {
+			wait = max(wait, n.KeyRecentSince.Add(time.Minute).Sub(now))
+		}
+		if wait > 0 {
+			full := oauthErr("slow_down", why)
+			full.RetryAfter = wait
+			return full
 		}
 		if err := s.spendOAuth(startProof); err != nil {
 			return err

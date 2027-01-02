@@ -78,7 +78,7 @@ func browserRelay(ctx context.Context, trust *gwtrust.Trust, address string) (to
 		ErrorLog:  quiet,
 		// Tools show the answer in their error, so it says what is wrong.
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			e := clierr.From(err)
+			e := clierr.From(&url.Error{Op: http.MethodGet, Err: err}) // as the HTTP client wraps what ends a request
 			http.Error(w, "kelso can't connect to the browser: "+e.Message, http.StatusBadGateway)
 		},
 	}

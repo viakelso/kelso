@@ -265,7 +265,7 @@ func waitsFor(b api.BrowserSession) string {
 	case b.WaitsFor != nil:
 		return "waiting: " + *b.WaitsFor
 	}
-	return "waiting for its turn and for the browser to start; if it stays here, ask your user to check its worker"
+	return "waiting for its turn and for the browser to start. Its worker may be busy with other browsers; if it stays here, ask your user to check the worker"
 }
 
 // browserEnded is the error for a session that ended before its agent had it.
@@ -280,8 +280,21 @@ func browserEnded(b api.BrowserSession) error {
 	}
 	e := clierr.New("browser_ended", exit, "the browser session ended before you could use it", "")
 	e.Reason = reason
-	e.Detail = strings.ReplaceAll(reason, "_", " ")
+	e.Detail = endText(reason)
+	if browserOffReason[reason] != "" { // a new request is refused with whichever of the two it is, and who can end it
+		e.Hint = "run the same command again to hear whether it can be opened, and who can change that"
+	}
 	return e
+}
+
+// browserOffReason is what the end reasons mean whose words alone don't say it.
+var browserOffReason = map[string]string{
+	"host_off":    "its worker was paused or withdrawn",
+	"profile_off": "the profile was paused or removed",
+}
+
+func endText(reason string) string {
+	return cmp.Or(browserOffReason[reason], strings.ReplaceAll(reason, "_", " "))
 }
 
 // runWithBrowser runs the command. Its exit code is the result.
@@ -500,8 +513,7 @@ func (inv *invocation) leaveBrowser(ctx context.Context, s *session, id string) 
 		case api.BrowserSessionStateEnding, api.BrowserSessionStateEnded:
 			why := ""
 			if b.EndReason != nil {
-				why = ": " + cmp.Or(map[string]string{"host_off": "its worker was paused or withdrawn", "profile_off": "the profile was paused or removed"}[*b.EndReason],
-					strings.ReplaceAll(*b.EndReason, "_", " "))
+				why = ": " + endText(*b.EndReason)
 			}
 			inv.note("the browser session ended before the command did%s", why)
 			return
@@ -509,6 +521,10 @@ func (inv *invocation) leaveBrowser(ctx context.Context, s *session, id string) 
 	}
 	r, err := s.api().CloseBrowserSessionWithResponse(ctx, id, &api.CloseBrowserSessionParams{OnlyWithoutPerson: new(true)})
 	if err := check(r, err, http.StatusNoContent); err != nil {
+		if slices.Contains([]string{"unauthenticated", "session_ended"}, clierr.From(err).Code) { // a close command would be refused too
+			inv.note("this login has ended, so the command lost its browser: kelso closes the browsers of a login that has ended")
+			return
+		}
 		inv.note("the browser session may still be open (%v): kelso browser close %s", err, id)
 	}
 }

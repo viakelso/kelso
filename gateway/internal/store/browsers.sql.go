@@ -2499,7 +2499,7 @@ func (q *Queries) BrowserSessionsQueuedBy(ctx context.Context, workspaceID strin
 const browserSessionsToEnd = `-- name: BrowserSessionsToEnd :many
 SELECT b.workspace_id, b.id, b.connection_id, b.place, b.family_id, b.work_session_id, b.approval_id, b.purpose, b.start_url, b.length_s, b.state, b.end_reason, b.created_at, b.queued_at, b.turn_at, b.active_at, b.person_since, b.person_ms, b.ended_at, b.agent_token, b.agent_number, b.person_id FROM browser_sessions b LEFT JOIN approvals a ON a.workspace_id=b.workspace_id AND a.id=b.approval_id
 WHERE b.workspace_id = $1 AND b.connection_id = $2
-  AND (b.state IN ('asked','waiting') OR b.state='ended' AND b.end_reason IN ('profile_changed','profile_removed') AND a.status='pending')
+  AND (b.state IN ('asked','waiting') OR b.state='ended' AND b.end_reason IN ('profile_off','profile_removed') AND a.status='pending')
 ORDER BY b.created_at,b.id
 `
 

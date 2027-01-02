@@ -98,5 +98,5 @@ func (s *Server) CloseBrowserSession(ctx context.Context, req gen.CloseBrowserSe
 
 func genBrowserSession(b browsers.Session) gen.BrowserSession {
 	return gen.BrowserSession{Id: b.ID, Profile: b.Profile, State: gen.BrowserSessionState(b.State), Approval: nonEmpty(b.Approval),
-		WaitsFor: nonEmpty(b.Uncertain), EndReason: nonEmpty(b.EndReason), LengthS: int(b.Length / time.Second), EndsBy: b.EndsBy}
+		WaitsFor: nonEmpty(b.WaitsFor), EndReason: nonEmpty(b.EndReason), LengthS: int(b.Length / time.Second), EndsBy: b.EndsBy}
 }

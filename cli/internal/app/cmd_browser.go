@@ -25,6 +25,7 @@ import (
 	"viakelso.com/kelso/cli/internal/gwtrust"
 	"viakelso.com/kelso/cli/internal/output"
 	"viakelso.com/kelso/pkg/gatewayid"
+	"viakelso.com/kelso/pkg/netguard"
 	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/api"
 )
@@ -42,6 +43,7 @@ func init() {
 			"kelso browser setup --name office --shared --browsers 3",
 			"kelso browser setup --source ~/src/kelso --memory 3g --yes",
 			"kelso browser setup --ca-file /etc/ssl/private-ca.pem",
+			"kelso browser setup --private-hosts nas.home.example,192.168.1.10",
 		},
 		spec: argv.Spec{Flags: []argv.Flag{
 			{Name: "name", Kind: argv.String, Help: "the worker's name in kelso and on this Docker (default: this machine's)"},
@@ -50,6 +52,8 @@ func init() {
 			{Name: "memory", Kind: argv.String, Help: "the memory of one browser, e.g. 2g (default 2g, or what the worker here has)"},
 			{Name: "worker-memory", Kind: argv.String, Help: "the memory of the worker itself, e.g. 256m (default 256m, or what the worker here has)"},
 			{Name: "ca-file", Kind: argv.String, Help: "the CA (PEM) of the gateway's TLS certificate, when only this machine trusts it"},
+			{Name: "private-hosts", Kind: argv.List, Help: "hosts in your own network, by name or address, that a browser here may reach once a profile names them too: " +
+				"whoever drives the browser, an agent too, then reaches these devices and pages (default none; added to what the worker here has; \"\" takes them all back)"},
 			{Name: "enrol-again", Kind: argv.Bool, Help: "enrol this active worker again, keeping its key, memory and profiles"},
 			{Name: "interrupt-sign-in", Kind: argv.Bool, Help: "update even while a person signs in; their browser ends"},
 			{Name: "gateway", Kind: argv.String, Help: "sign in to this gateway before setup, as in kelso login"},
@@ -152,6 +156,7 @@ type setupOptions struct {
 	memory, workerMemory int64
 	now                  *current // what the worker that runs here has, when there is one
 	caPEM                []byte
+	private              []string // hosts that may have a private address
 	images               browserSetupImages
 	machine              string // the machine's name, which the join token and its step-up name
 	again, hasState      bool
@@ -219,6 +224,7 @@ func requireVolume(ctx context.Context, m machine, volume, worker string) error 
 type current struct {
 	browsers             int
 	memory, workerMemory int64
+	private              []string
 }
 
 // budget is the memory that a worker with these limits may take, with the machine's own.
@@ -272,6 +278,12 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	if v := inv.str("worker_memory"); v != "" {
 		if workerMemory, err = parseBytes(v); err != nil || workerMemory < 128<<20 {
 			return clierr.Usage("--worker-memory must be a size of at least 128m, e.g. 256m")
+		}
+	}
+	private, privateSet := inv.listFlag("private_hosts")
+	for i, h := range private {
+		if private[i], err = netguard.CheckHost(strings.ToLower(h)); err != nil {
+			return clierr.Usage(fmt.Sprintf("--private-hosts: %q is no host: give names or addresses, without a port, a path or a *", output.Clean(h)))
 		}
 	}
 	if f := inv.str("ca_file"); f != "" {
@@ -374,6 +386,17 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	o.browsers, o.memory, o.workerMemory = 2, 2<<30, 256<<20
 	if o.now != nil {
 		o.browsers, o.memory, o.workerMemory = o.now.browsers, o.now.memory, o.now.workerMemory
+		o.private = o.now.private
+	}
+	if privateSet {
+		if len(private) == 0 {
+			o.private = nil
+		}
+		for _, h := range private {
+			if !slices.Contains(o.private, h) {
+				o.private = append(slices.Clip(o.private), h)
+			}
+		}
 	}
 	if browsersSet {
 		o.browsers = browsers
@@ -980,6 +1003,9 @@ func (o *setupOptions) current(ctx context.Context, m machine) (*current, error)
 	if n, err := strconv.ParseInt(mem, 10, 64); err == nil && n > 0 {
 		c.workerMemory = n
 	}
+	if v := value(args, "-private"); v != "" {
+		c.private = strings.Split(v, ",")
+	}
 	return c, nil
 }
 
@@ -1053,6 +1079,14 @@ func (o *setupOptions) plan(gateway string, need, free int64) []string {
 	}
 	say("Up to %d browsers at once, %s each, and %s for the worker%s take %s with 1 GiB for the machine; %s is free.",
 		o.browsers, size(o.memory), size(o.workerMemory), was, size(need), size(free))
+	if len(o.private) != 0 {
+		say("Its browsers can reach these hosts in your own network, once a profile names them: %s. Whoever drives such a browser, an agent too, reaches them then.", output.Clean(strings.Join(o.private, ", ")))
+		if o.shared || o.deferred { // deferred: whether the worker here is shared isn't known yet
+			say("On a shared worker every member of the workspace can name them in a profile of their own.")
+		}
+	} else if o.now != nil && len(o.now.private) != 0 {
+		say("Its browsers reach no host in your own network any more (until now: %s).", output.Clean(strings.Join(o.now.private, ", ")))
+	}
 	say("It opens no port, publishes nothing, and changes none of Docker's settings.")
 	return p
 }
@@ -1225,16 +1259,20 @@ func (inv *invocation) startWorker(ctx context.Context, m machine, o setupOption
 	mem := strconv.FormatInt(o.workerMemory, 10)
 	// On the machine's network, so that it reaches a gateway on this machine too and knows the machine's addresses,
 	// which it refuses to browsers (38 Where the worker runs).
-	if _, err := m.docker(ctx, nil, "run", "-d", "--pull", "never", "--name", o.names.container, "--restart", "unless-stopped",
-		"--label", browserHostLabel+"="+o.names.name, "--label", browserSetupLabel+"="+o.names.state, "--network", "host",
-		"--group-add", strconv.FormatUint(uint64(gid), 10), "--mount", "type=bind,src="+dockerSocket+",dst="+dockerSocket,
-		"--mount", "type=volume,src="+o.names.state+",dst="+workerStateDir,
-		"--mount", "type=volume,src="+o.names.sockets+",dst="+workerSocketsDir,
+	args := []string{"run", "-d", "--pull", "never", "--name", o.names.container, "--restart", "unless-stopped",
+		"--label", browserHostLabel + "=" + o.names.name, "--label", browserSetupLabel + "=" + o.names.state, "--network", "host",
+		"--group-add", strconv.FormatUint(uint64(gid), 10), "--mount", "type=bind,src=" + dockerSocket + ",dst=" + dockerSocket,
+		"--mount", "type=volume,src=" + o.names.state + ",dst=" + workerStateDir,
+		"--mount", "type=volume,src=" + o.names.sockets + ",dst=" + workerSocketsDir,
 		"--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--memory", mem, "--memory-swap", mem, "--pids-limit", "256", "--stop-timeout", "60",
 		"--log-opt", "max-size=10m", "--log-opt", "max-file=3",
 		o.images.worker, "-name", o.names.name, "-image", o.images.browser, "-socket-volume", o.names.sockets,
-		"-memory", strconv.FormatInt(o.memory, 10), "-slots", strconv.Itoa(o.browsers)); err != nil {
+		"-memory", strconv.FormatInt(o.memory, 10), "-slots", strconv.Itoa(o.browsers)}
+	if len(o.private) != 0 {
+		args = append(args, "-private", strings.Join(o.private, ","))
+	}
+	if _, err := m.docker(ctx, nil, args...); err != nil {
 		return false, fmt.Errorf("the worker's container: %w", err)
 	}
 	for end := inv.env.Now().Add(workerStarts); ; {

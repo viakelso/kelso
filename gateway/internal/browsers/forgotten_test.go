@@ -168,7 +168,7 @@ func TestProviderThatNeverConfirms(t *testing.T) {
 				w.round(longestPause)
 			}
 			for agent, id := range map[*core.Principal]string{&p: old, &next: waits} {
-				if got, err := w.s().Get(w.ctx, *agent, id); err != nil || !strings.Contains(got.Uncertain, "uncertain since "+since.UTC().Format(time.RFC3339)) {
+				if got, err := w.s().Get(w.ctx, *agent, id); err != nil || !strings.Contains(got.WaitsFor, "uncertain since "+since.UTC().Format(time.RFC3339)) {
 					t.Errorf("%+v, %v", got, err)
 				}
 			}

@@ -763,7 +763,8 @@ type Querier interface {
 	// Active users holding a role workspace-wide (14 Roles: there is at least one owner).
 	CountActiveRoleHolders(ctx context.Context, workspaceID string, roleName string) (int64, error)
 	// Open requests (pending or approved and not expired) of the workspace; and of one DPoP key, or without a key of one
-	// client address, the open ones and those started since @since: the start limits.
+	// client address, the open ones and those started since @since: the start limits. And when the first of each stops
+	// counting: the expiry of an open one (@now if there is none), and the start of a recent one (@since).
 	CountDeviceAuthorizations(ctx context.Context, arg CountDeviceAuthorizationsParams) (CountDeviceAuthorizationsRow, error)
 	CountLivingAccesses(ctx context.Context, workspaceID string) (int64, error)
 	CountUnsequencedAuditEntries(ctx context.Context, workspaceID string) (int64, error)

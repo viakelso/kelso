@@ -229,6 +229,18 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   command connects to the gateway itself, as before.
 - Closing the terminal ends `kelso` in order, as Ctrl-C does: `kelso browser open` stops its command and closes the browser.
   Under `nohup` it goes on.
+- `kelso browser setup --private-hosts nas.home.example` lets the browsers of a worker reach hosts in your own network, off
+  by default. Whoever drives such a browser, an agent too, then reaches these devices and pages. The profile has to name
+  the host as well; its page shows the command. Naming another host keeps the earlier ones, and "" takes them all back.
+- `kelso browser open` says what it waits for when another session has the profile, and until when. If it is a session of
+  the same login, as after a command that was killed, it names it, so that it can be closed. Before, it pointed to the worker.
+- `kelso browser open` says that the profile was paused, and no longer "profile changed"; that its login has ended, when the
+  agent was removed; and that the gateway doesn't answer while it starts again, where a tool read "EOF".
+- After too many sign-ins `kelso login` says so and when it works again, where it said "slow_down".
+- `kelso browser --help`, `kelso agent --help` and the help of every other group of commands list its commands. Flags
+  without a command after such words are an error, exit code 2.
+- The approval of opening a browser says that the agent can act as whoever is signed in there, and no longer that it
+  changes who can access what.
 
 - The Browser profiles page can pause a whole worker and resume it, apart from the pause of one profile. Without a worker it
   shows the complete setup command with the gateway's address.

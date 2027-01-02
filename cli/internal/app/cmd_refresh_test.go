@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,5 +141,48 @@ func TestHelpNamesSubcommands(t *testing.T) {
 		if !strings.Contains(r.out, sub) {
 			t.Fatalf("kelso mcp --help doesn't name %s:\n%s", sub, r.out)
 		}
+	}
+}
+
+// Words that begin commands and are none themselves list these commands, for every such group and without a sign-in.
+// A wrong word after them points to that list.
+func TestHelpOfAGroupListsItsCommands(t *testing.T) {
+	h := newHarness(t)
+	groups := map[string]bool{}
+	for _, c := range commands {
+		for words := strings.Fields(c.name); len(words) > 1; {
+			words = words[:len(words)-1]
+			name := strings.Join(words, " ")
+			groups[name] = !slices.ContainsFunc(commands, func(c *command) bool { return c.name == name })
+		}
+	}
+	if !groups["browser"] || !groups["browser profiles"] || !groups["agent"] {
+		t.Fatalf("groups %v", groups)
+	}
+	for name, only := range groups {
+		if !only {
+			continue // a command with help of its own
+		}
+		for _, last := range []string{"--help", "-h", "help", ""} {
+			args := strings.Fields(name + " " + last)
+			r := h.run(args...)
+			if r.code != 0 || !strings.Contains(r.out, "Commands under kelso "+name+":\n") {
+				t.Errorf("kelso %s: exit %d, %q %s", strings.Join(args, " "), r.code, r.out, r.err)
+			}
+			for _, c := range commands {
+				if strings.HasPrefix(c.name, name+" ") && !strings.Contains(r.out, "  "+c.name+" ") {
+					t.Errorf("kelso %s doesn't name %s", strings.Join(args, " "), c.name)
+				}
+			}
+		}
+	}
+	for _, args := range [][]string{{"browser", "--purpose", "x", "--", "true"}, {"browser", "--purpose", "x", "--", "true", "--help"}, {"browser", "--yes", "setup"},
+		{"team", "--bogus"}, {"admin", "--propose"}, {"browser", "--json"}, {"--json", "browser"}} {
+		if r := h.run(args...); r.code != 2 || r.out != "" || !strings.Contains(r.err, " --help` lists them") {
+			t.Errorf("%v: a wrong command: exit %d, %q %s", args, r.code, r.out, r.err)
+		}
+	}
+	if r := h.run("browser", "opne", "shop"); r.code != 2 || !strings.Contains(r.err, "kelso browser --help") {
+		t.Errorf("a wrong word: %d %s", r.code, r.err)
 	}
 }

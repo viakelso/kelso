@@ -447,7 +447,7 @@ WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND deleti
 -- An ended request with a pending approval retries a withdrawal that failed after the earlier commit.
 SELECT b.* FROM browser_sessions b LEFT JOIN approvals a ON a.workspace_id=b.workspace_id AND a.id=b.approval_id
 WHERE b.workspace_id = @workspace_id AND b.connection_id = @connection_id
-  AND (b.state IN ('asked','waiting') OR b.state='ended' AND b.end_reason IN ('profile_changed','profile_removed') AND a.status='pending')
+  AND (b.state IN ('asked','waiting') OR b.state='ended' AND b.end_reason IN ('profile_off','profile_removed') AND a.status='pending')
 ORDER BY b.created_at,b.id;
 
 -- name: BrowserProfileDismiss :exec

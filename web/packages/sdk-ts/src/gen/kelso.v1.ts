@@ -8379,7 +8379,7 @@ export interface components {
             state: "asked" | "waiting" | "ready" | "active" | "person" | "ending" | "ended";
             /** @description The approval it waits for, while it is asked. */
             approval?: string;
-            /** @description Why it waits longer than for the sessions before it, and who can change that. */
+            /** @description What it waits for, if that is more than a moment: another session that has the profile, or that nobody can tell whether a browser of it still runs. With who can change that. */
             waits_for?: string;
             end_reason?: string;
             /** @description How long its agent may use it, in seconds. A person's time doesn't count. */

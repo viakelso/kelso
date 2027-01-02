@@ -628,7 +628,7 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
 - **With kelso's own worker** ([38, annex](38-browser-host.md)), the gateway carries the agent's CDP messages, the
   pictures of the screen and what a person types, as streams in the worker's outbound connection. It doesn't parse,
   store or log them, but a compromised gateway can read and change them, typed passwords included. The worker's own
-  limits (private addresses, sessions at once, memory and processes) still hold against it; the sites a profile allows
+  limits (private addresses except for hosts that `--private-hosts` names, sessions at once, memory and processes) still hold against it; the sites a profile allows
   don't, because the gateway names them.
 - **Websites in one browser** share its keyboard. Letters that a US keyboard doesn't have get keys for a while. No page
   can read those, and they are emptied before another site gets keys, except where a page changes or takes the focus by

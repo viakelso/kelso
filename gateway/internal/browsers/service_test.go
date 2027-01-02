@@ -1348,7 +1348,7 @@ func TestHostNamesNoSession(t *testing.T) {
 func (w *world) uncertain(p core.Principal, id string) {
 	w.Helper()
 	got, err := w.s().Get(w.ctx, p, id)
-	if err != nil || !strings.Contains(got.Uncertain, "until its worker is back") || strings.Contains(got.Uncertain, "release") {
+	if err != nil || !strings.Contains(got.WaitsFor, "until its worker is back") || strings.Contains(got.WaitsFor, "release") {
 		w.Errorf("%+v, %v", got, err)
 	}
 	if n := len(w.said(EventUncertain)); n != 1 {

@@ -297,7 +297,7 @@ func (s *Service) UpdateProfile(ctx context.Context, by core.Principal, ref stri
 			p.con.Status = status
 		}
 		if stop {
-			if err := p.endAll("profile_changed", &approvals); err != nil {
+			if err := p.endAll("profile_off", &approvals); err != nil {
 				return err
 			}
 		} else if p.cur == nil {

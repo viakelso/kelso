@@ -417,6 +417,38 @@ func TestBrowserRelaySaysWhyItCantConnect(t *testing.T) {
 	refused("no gateway", http.StatusBadGateway, "cannot reach the gateway")
 }
 
+// While a gateway starts again, something before it may take the connection and close it, as Docker does for a port.
+func TestBrowserRelayNamesAGatewayThatDoesntAnswer(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Read(make([]byte, 1<<12)) // so that it ends with EOF, not with a reset
+			_ = c.Close()
+		}
+	}()
+	trust, err := gwtrust.New("https://"+l.Addr().String(), nil, gwtrust.Policy{Pinned: fakegw.Start(t).GID(), BindingOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, stop, err := browserRelay(t.Context(), trust, "wss://"+l.Addr().String()+"/v1/browser-sessions/x/cdp?token=x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if _, _, status, body, err := upgrade(address); err != nil || status != http.StatusBadGateway ||
+		body != "kelso can't connect to the browser: no answer from the gateway\n" {
+		t.Errorf("%d %q, %v", status, body, err)
+	}
+}
+
 // The command keeps its own exceptions, however Windows spells the variable. A wildcard stays as it is: with something
 // behind it, programs take it for a name.
 func TestWithoutProxyKeepsWhatIsThere(t *testing.T) {

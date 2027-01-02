@@ -671,7 +671,7 @@ type BrowserSession struct {
 	// State asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
 	State BrowserSessionState `json:"state"`
 
-	// WaitsFor Why it waits longer than for the sessions before it, and who can change that.
+	// WaitsFor What it waits for, if that is more than a moment: another session that has the profile, or that nobody can tell whether a browser of it still runs. With who can change that.
 	WaitsFor *string `json:"waits_for,omitempty"`
 }
 

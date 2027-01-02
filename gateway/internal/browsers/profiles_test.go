@@ -285,9 +285,11 @@ func TestProfilePauseAndDeleteSettlePendingApproval(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if w.row(opened.Session).State != stateEnded {
-				t.Fatal("request still waits")
+			reason := "profile_off" // as for a session that finds the profile paused
+			if remove {
+				reason = "profile_removed"
 			}
+			w.isOver(opened.Session, stateEnded, reason)
 			approval, err := w.apr.Get(w.ctx, w.wsp, opened.Approval.ID)
 			if err != nil || approval.Status != core.ApprovalCancelled {
 				t.Fatalf("approval %v, %v", approval.Status, err)

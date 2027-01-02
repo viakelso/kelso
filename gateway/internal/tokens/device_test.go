@@ -1,6 +1,7 @@
 package tokens_test
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -92,8 +93,20 @@ func TestDeviceFlowExpiryDenyAndLimits(t *testing.T) {
 		})
 		return err
 	}
-	if err := start(); oauthCode(err) != "slow_down" {
-		t.Fatalf("two open at most: %v", err)
+	says := func(err error) (text string) {
+		if oe := (*core.OAuthError)(nil); errors.As(err, &oe) {
+			text = oe.Description
+		}
+		return text
+	}
+	again := func(err error) (after time.Duration) {
+		if oe := (*core.OAuthError)(nil); errors.As(err, &oe) {
+			after = oe.RetryAfter
+		}
+		return after
+	}
+	if err := start(); oauthCode(err) != "slow_down" || again(err) != 10*time.Minute || !strings.HasSuffix(says(err), " and not finished") { // until the first code expires
+		t.Fatalf("two open at most: %v, again after %v", err, again(err))
 	}
 	if _, err := e.svc.DecideDeviceAuthorization(e.ctx, e.web(e.owner), b.UserCode, core.DeviceDecision{Verdict: "deny"}); err != nil {
 		t.Fatal(err)
@@ -101,11 +114,13 @@ func TestDeviceFlowExpiryDenyAndLimits(t *testing.T) {
 	if _, err := e.poll(k, b.DeviceCode); oauthCode(err) != "access_denied" {
 		t.Fatalf("denied: %v", err)
 	}
-	if err := start(); err != nil {
-		t.Fatalf("third start: %v", err)
+	third := e.startDevice(k, "")
+	if _, err := e.svc.DecideDeviceAuthorization(e.ctx, e.web(e.owner), third.UserCode, core.DeviceDecision{Verdict: "deny"}); err != nil {
+		t.Fatal(err)
 	}
-	if err := start(); oauthCode(err) != "slow_down" {
-		t.Fatalf("three starts a minute at most: %v", err)
+	e.clock.Advance(20 * time.Second)
+	if err := start(); oauthCode(err) != "slow_down" || again(err) != 40*time.Second || says(err) != "too many sign-ins were started here" {
+		t.Fatalf("three starts a minute at most, two of them denied: %v, again after %v", err, again(err))
 	}
 	e.clock.Advance(10*time.Minute + time.Second)
 	if _, err := e.poll(k, a.DeviceCode); oauthCode(err) != "expired_token" {
