@@ -255,12 +255,13 @@ func TestTheConsentIsAskedBeforeTheProvidersRule(t *testing.T) {
 		"pipeline.Pipeline.mayHave":    both,
 		"pipeline.Pipeline.runService": "checks the retained prefix before resuming; the runtime and broker enforce current provider rules before every continuation or subsequent request",
 
-		"approvals.Service.List":   "what an approval shows doesn't ask by which way it came (09, Not built yet)",
-		"approvals.Service.shown":  "the same",
-		"approvals.approvable":     "the same; what is allowed then runs, and each request is decided",
-		"audit.withholding.view":   "the log shows names and targets, and nothing says by which way they came",
-		"events.Watches.permitted": "for Deliverable, which asks the rule",
-		"pipeline.Results.Look":    "a released value: content.Service.Execute asked when it was released, minutes before",
+		"approvals.Service.List":      "what an approval shows doesn't ask by which way it came (09, Not built yet)",
+		"approvals.Service.shown":     "the same",
+		"approvals.approvable":        "the same; what is allowed then runs, and each request is decided",
+		"approvals.Service.withdrawn": "it only ends a question whose agreement is gone, and hands out nothing; the broker asks the rule when an answer is sent",
+		"audit.withholding.view":      "the log shows names and targets, and nothing says by which way they came",
+		"events.Watches.permitted":    "for Deliverable, which asks the rule",
+		"pipeline.Results.Look":       "a released value: content.Service.Execute asked when it was released, minutes before",
 	}
 	asks := []string{"consents.Kept", "known.Kept", "p.cfg.Consents.Kept", "s.kept", "s.permitted"}
 	found := map[string]bool{}
