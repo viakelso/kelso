@@ -56,7 +56,7 @@ document: a design change that touches a boundary updates this file in the same 
 | Threat | Example | Mitigation |
 |---|---|---|
 | T, I | whoever is on the path to Postgres reads or changes what the gateway stores | a database on another host must present a verified certificate (`sslmode=verify-full`); the gateway refuses to connect otherwise, unless the operator declares the network private ([16](16-operations.md#configuration)) |
-| I, E | the broker's container on the same host reaches Postgres | under Compose it is on a network without Postgres; on a loopback-only install it shares the gateway's network, and holds no database password ([deploy README](../../deploy/README.md#modes)) |
+| I, E | the broker's container on the same host reaches Postgres | under Compose it is on a network without Postgres, and holds no database password ([deploy README](../../deploy/README.md#modes)) |
 
 ### TB2 → TB3: gateway to broker
 

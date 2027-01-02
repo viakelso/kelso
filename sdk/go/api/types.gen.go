@@ -8441,6 +8441,9 @@ type FollowBundle struct {
 
 // GatewayInstall How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session learns it.
 type GatewayInstall struct {
+	// Cli Where the kelso CLI is on the gateway's host, when the gateway's address leads only there and a bare kelso isn't this CLI: an absolute path of letters, digits and . _ / - that goes into a command as it is. Absent otherwise.
+	Cli *string `json:"cli,omitempty"`
+
 	// Compose kelso-gateway and kelso-broker are only in containers on the gateway's host; the install folder has a script of each name.
 	Compose bool `json:"compose"`
 

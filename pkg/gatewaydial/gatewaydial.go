@@ -73,7 +73,7 @@ type Gateway struct {
 	// Proxy names an HTTP CONNECT proxy for a request URL (http.ProxyFromEnvironment); nil means none. https://
 	// proxies are not supported, and a TLS-inspecting proxy fails the binding check by design.
 	Proxy func(*http.Request) (*url.URL, error)
-	// Dial opens the TCP connection (tests); nil uses a net.Dialer.
+	// DialContext opens the TCP connection, where the way to the gateway differs from its address; nil uses a net.Dialer.
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Now is the clock for the binding's validity (default time.Now).
 	Now func() time.Time
