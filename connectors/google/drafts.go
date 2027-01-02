@@ -53,7 +53,7 @@ type gmailDraftList struct {
 // DraftSummary is a draft as google.draft.list returns it: recipients, subject and snippet, no body.
 type DraftSummary struct {
 	ID       string    `json:"id" doc:"Draft id."`
-	Version  string    `json:"version" doc:"The draft's message id, which changes whenever the draft does: google.draft.send takes it to send this version only."`
+	Version  string    `json:"version,omitempty" doc:"The draft's message id, which changes whenever the draft does: google.draft.send takes it to send this version only. Absent when the service didn't say it: google.draft.get has it."`
 	ThreadID string    `json:"thread_id,omitempty" doc:"Gmail thread id of the conversation the draft belongs to."`
 	To       []Mailbox `json:"to" doc:"Recipients."`
 	Cc       []Mailbox `json:"cc,omitempty" doc:"Copy recipients."`
@@ -72,6 +72,8 @@ type Draft struct {
 	Body        string       `json:"body,omitempty" kelso:"view=standard" doc:"The text: the text/plain part, or the HTML part's visible text; cut at 20000 characters (truncated.body)."`
 	Attachments []Attachment `json:"attachments,omitempty" doc:"The draft's attachments, as google.message.get lists a message's: name, type and size, and a download handle (download.op and download.args) for google.mail.attachment.download."`
 	Undisplayed bool         `json:"undisplayed,omitempty" doc:"The draft has content besides its attachments that body doesn't show: an inline image, an HTML part next to the text, a part in an unknown charset."`
+	// DetailsMissing: Google's MCP server shows neither.
+	DetailsMissing bool `json:"details_missing,omitempty" doc:"The draft was read without its headers and attachments: in_reply_to and attachments are unknown, not empty. Google's MCP server answers so for a draft that has an attachment or other content besides its text."`
 }
 
 // DraftSaved is what google.draft.create and google.draft.update return.
@@ -169,6 +171,9 @@ var DraftList = kit.Op[DraftListIn, kit.Page[DraftSummary]]{
 		if err != nil {
 			return kit.Page[DraftSummary]{}, err
 		}
+		if kit.ByTool(ctx) {
+			return listDraftsByTool(ctx, in.Cursor, limit, draftSizes{recipients: rcpts, chars: chars})
+		}
 		var list gmailDraftList
 		req := ctx.Request("GET", routeDrafts, kit.Query("maxResults", limit), kit.QueryIf("pageToken", in.Cursor))
 		if err := do(ctx, req, &list); err != nil {
@@ -229,6 +234,9 @@ var DraftGet = kit.Op[DraftGetIn, Draft]{
 		sz, err := draftSizesOf(ctx)
 		if err != nil {
 			return Draft{}, err
+		}
+		if kit.ByTool(ctx) {
+			return draftByTool(ctx, in.ID, format == "full", sz)
 		}
 		d := new(gmailDraft)
 		if err := do(ctx, draftRequest(ctx, in.ID, format), d); err != nil {
@@ -308,6 +316,13 @@ var DraftRawGet = kit.Op[DraftRawGetIn, Draft]{
 		sz, err := draftSizesOf(ctx)
 		if err != nil {
 			return Draft{}, err
+		}
+		if kit.ByTool(ctx) {
+			d, err := draftAsSentByTool(ctx, in.ID)
+			if err != nil {
+				return Draft{}, err
+			}
+			return projectDraft(d, sz, true, false)
 		}
 		var rd gmailRawDraft
 		if err := do(ctx, draftRequest(ctx, in.ID, "raw"), &rd); err != nil {

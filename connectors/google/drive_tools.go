@@ -73,7 +73,7 @@ func filesByTool(ctx kit.Ctx, in FileSearchIn) (raw driveFiles, err error) {
 		Files []toolFile `json:"files"`
 		Next  string     `json:"nextPageToken"`
 	}
-	if err := kit.CallTool(ctx, toolSearchFiles, args, &found); err != nil {
+	if err := callTool(ctx, toolSearchFiles, args, &found); err != nil {
 		return raw, err
 	}
 	raw.NextPageToken = found.Next
@@ -85,7 +85,7 @@ func filesByTool(ctx kit.Ctx, in FileSearchIn) (raw driveFiles, err error) {
 
 func fileByTool(ctx kit.Ctx, id string) (*driveFile, error) {
 	var f toolFile
-	if err := kit.CallTool(ctx, toolGetFile, map[string]any{"fileId": id, "excludeContentSnippets": true}, &f); err != nil {
+	if err := callTool(ctx, toolGetFile, map[string]any{"fileId": id, "excludeContentSnippets": true}, &f); err != nil {
 		return nil, err
 	}
 	out := f.api()
@@ -99,7 +99,7 @@ func textByTool(ctx kit.Ctx, id string) (fileText, error) {
 		Title string `json:"title"`
 		Text  string `json:"fileContent"`
 	}
-	if err := kit.CallTool(ctx, toolReadFile, map[string]any{"fileId": id}, &got); err != nil {
+	if err := callTool(ctx, toolReadFile, map[string]any{"fileId": id}, &got); err != nil {
 		return fileText{}, err
 	}
 	t := fileText{name: got.Title, text: plainText(got.Text), from: textConverted}

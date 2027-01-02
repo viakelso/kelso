@@ -266,8 +266,9 @@ type readFailure struct {
 // big" answer to getFile, which telegram.file.get reports as file_too_large), or the item is withheld at its source
 // (a mail message an intake connection's check holds, which the broker refuses held and mail.message.get reports as
 // withheld_by_filter, as for an item the content filter withholds). The read reached the service and the service
-// answered; the call that read it fails with the same refusal, not with target_unresolved or a failed preview.
-var answerRefusals = map[problem.Code]bool{problem.FileTooLarge: true, problem.WithheldByFilter: true}
+// answered; the call that read it fails with the same refusal, not with target_unresolved or a failed preview. Conflict is a read
+// op's word that the item is in a state it can't give (google.draft.raw.get of a draft that Google's tool doesn't show whole).
+var answerRefusals = map[problem.Code]bool{problem.FileTooLarge: true, problem.WithheldByFilter: true, problem.Conflict: true}
 
 // answerRefusal records err as the call's final error when it is a typed refusal (answerRefusals) the read op ro
 // made of the service's answer: the reader's only failure so far is that answer. It reports whether it did.
@@ -808,6 +809,9 @@ func (rd *reader) readOp(ctx context.Context, now time.Time, readOp string, inpu
 	}
 	oc := &opReadCtx{Context: ctx, conn: kitConnection(rd.conn), now: now, byTool: byTool, rd: rd, ro: ro}
 	out, err := invokeRead(impl, oc, input)
+	if err != nil && oc.failed != nil {
+		rd.record(oc.failed)
+	}
 	if _, ok := kit.IsNotInTarget(err); ok {
 		// 25 Binding: the read answered and its code found the file outside the target. That is the call's
 		// file_not_in_target, not a failed read; a refused or failed request inside it has marked the read failed
@@ -861,6 +865,9 @@ type opReadCtx struct {
 	byTool bool
 	rd     *reader
 	ro     manifest.Op
+	// failed is the first error a tool answered with. It fails the read only if ro's code ends in an error too: a tool that refuses
+	// one form of an item may give another.
+	failed *readFailure
 }
 
 var _ kit.Ctx = (*opReadCtx)(nil)

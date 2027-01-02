@@ -407,7 +407,7 @@ accepts, a `header` when the credential goes there in another form, and, for a s
   refused before anything is sent (`credential_missing`), also one for an operation that a tool carries out, and the refusal says
   which sign-in is missing and how to add it. If it goes during a session, the next request fails; failing to end the session
   doesn't change a finished action. All servers of the connector share it. Google's servers are such
-  ([09](09-connectors.md#google-reading-by-its-mcp-servers)).
+  ([09](09-connectors.md#google-its-mcp-servers)).
 - `one_client` (only with `client: own`): the config field by which whoever sets a connection up states that its one app is of the
   special kind too. Then the servers get the connection's own sign-in, and `mcp_app` and `mcp` aren't used or asked for. Only
   the statement does that: an empty slot never does, and the field has no default. It puts the servers in the fence of the slot

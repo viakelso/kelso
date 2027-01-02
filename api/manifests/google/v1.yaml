@@ -7,6 +7,9 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.29.0 Labels, the trash and reading drafts by the tools of Google's Gmail MCP server too. A listed draft may lack its version,
+#          a draft with an attachment is read with details_missing, and after a move to or from the trash the labels are unknown.
+#          Brokers first: an older one refuses these calls.
 #   1.28.0 Google's rule about AI agents (provider_rules): from 1 February 2027 on they get in only by its MCP servers. Before that
 #          day an agent's call takes them as soon as the connection holds the sign-in for them. Brokers and gateways in either order.
 #   1.27.0 Documents confirmation deadlines and choice lifetimes for the three MCP servers.
@@ -74,7 +77,7 @@
 # it. The account is Google's stable id from OIDC userinfo, which needs the openid and email scopes; its address,
 # lower-cased, is what rules and the ops name it by (06 Identity probe).
 id: google
-version: 1.28.0
+version: 1.29.0
 contract: 1
 title: "Google (Gmail, Calendar and Drive)"
 end_access:
@@ -753,6 +756,12 @@ ops:
     reads: [google.message.get]
     routes:
       - { method: POST, path: "/users/me/messages/{id}/modify" }
+      - tool:
+          name: gmail/update_message_labels
+          returns: { "messageId": string, "labelIds[*]": string }
+          hints: { readOnlyHint: false, destructiveHint: false }
+        rate_group: gmail_tools
+        rate_cost: 1
   # The mailbox history: ids and labels of added messages, no content. The profile route gives the current history
   # id to start from (the op with no start_history_id, and the mail watch's cursor start).
   - id: google.history.list
@@ -1000,6 +1009,11 @@ ops:
     reads: [google.message.get]
     routes:
       - { method: POST, path: "/users/me/messages/{id}/trash" }
+      - tool:
+          name: gmail/trash_message
+          hints: { readOnlyHint: false }
+        rate_group: gmail_tools
+        rate_cost: 1
   - id: google.message.untrash
     version: 1
     rate_group: gmail
@@ -1016,6 +1030,11 @@ ops:
     reads: [google.message.get]
     routes:
       - { method: POST, path: "/users/me/messages/{id}/untrash" }
+      - tool:
+          name: gmail/untrash_message
+          hints: { readOnlyHint: false, destructiveHint: false }
+        rate_group: gmail_tools
+        rate_cost: 1
   # Drafts (users.drafts). A draft's texts are free text (written by the owner or an agent, and a reply quotes the
   # mail it answers); its addresses are pii. No item class and no label scope: a draft is not received mail. The
   # draft writes that change an existing draft cover and read google.draft.get (delete's preview), and update and
@@ -1036,6 +1055,12 @@ ops:
     routes:
       - { method: GET, path: /users/me/drafts }
       - { method: GET, path: "/users/me/drafts/{id}", rate_cost: 10 }
+      - tool:
+          name: gmail/list_drafts
+          returns: { "drafts[*].id": string, "drafts[*].messageId": string, "drafts[*].threadId": string, "drafts[*].toRecipients[*]": string, "drafts[*].ccRecipients[*]": string, "drafts[*].bccRecipients[*]": string, "drafts[*].subject": string, "drafts[*].snippet": string, "drafts[*].plaintextBody": string, "drafts[*].htmlBody": string, "nextPageToken": string, "omittedContent.omittedReasonCounts[*].omittedCount": integer }
+          hints: { readOnlyHint: true }
+        rate_group: gmail_tools
+        rate_cost: 1
     identity: { type: google.mail.draft, list: /items, id: /id }
     content:
       free_text:
@@ -1057,9 +1082,15 @@ ops:
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
-    wire: single
+    wire: multi # by the tool, the raw form may need a second call
     routes:
       - { method: GET, path: "/users/me/drafts/{id}" }
+      - tool:
+          name: gmail/get_draft
+          returns: { "id": string, "messageId": string, "threadId": string, "toRecipients[*]": string, "ccRecipients[*]": string, "bccRecipients[*]": string, "subject": string, "snippet": string, "plaintextBody": string, "htmlBody": string, "raw": string }
+          hints: { readOnlyHint: true }
+        rate_group: gmail_tools
+        rate_cost: 1
     identity: { type: google.mail.draft, id: /id, version: /version, version_order: equality }
     content:
       free_text:
@@ -1090,6 +1121,12 @@ ops:
     covers: [google.draft.get]
     routes:
       - { method: GET, path: "/users/me/drafts/{id}" }
+      - tool:
+          name: gmail/get_draft
+          returns: { "id": string, "messageId": string, "threadId": string, "raw": string }
+          hints: { readOnlyHint: true }
+        rate_group: gmail_tools
+        rate_cost: 1
     identity: { type: google.mail.draft, id: /id, version: /version, version_order: equality }
     content:
       free_text:

@@ -116,15 +116,23 @@ func (c *describeCtx) CallTool(*kit.ToolRequest) (json.RawMessage, error) {
 
 // CallTool implements kit.ToolCaller for a declared read whose read op has a tool.
 func (c *opReadCtx) CallTool(req *kit.ToolRequest) (json.RawMessage, error) {
-	return c.rd.callTool(c.Context, c.ro, req)
+	answer, err := c.rd.callTool(c.Context, c.ro, req)
+	if err != nil {
+		return nil, err
+	}
+	out, err := kit.ToolAnswer(c.ro, answer)
+	if err != nil && c.failed == nil {
+		c.failed = &readFailure{op: manifest.OpRef(c.ro), layer: "the service (its tool failed)", answered: true}
+	}
+	return out, err
 }
 
-// callTool sends one tool call as a read of the declared read op ro: readAs for a tool.
-func (rd *reader) callTool(ctx context.Context, ro manifest.Op, req *kit.ToolRequest) (json.RawMessage, error) {
+// callTool sends one tool call as a read of the declared read op ro: readAs for a tool. It returns the server's answer as it came.
+func (rd *reader) callTool(ctx context.Context, ro manifest.Op, req *kit.ToolRequest) ([]byte, error) {
 	if err := rd.admit(ctx, ro); err != nil {
 		return nil, err
 	}
-	noRoute := func() (json.RawMessage, error) {
+	noRoute := func() ([]byte, error) {
 		return nil, rd.refuse(ctx, &ro, reasonRoute, kelso.New(problem.Internal, "declared read outside the read op's routes"))
 	}
 	p, err := kit.PrepareTool(ro, rd.m.Limits, req)
@@ -153,9 +161,5 @@ func (rd *reader) callTool(ctx context.Context, ro manifest.Op, req *kit.ToolReq
 	}); err != nil {
 		return nil, err
 	}
-	out, err := kit.ToolAnswer(ro, answer)
-	if err != nil {
-		rd.record(&readFailure{op: manifest.OpRef(ro), layer: "the service (its tool failed)", answered: true})
-	}
-	return out, err
+	return answer, nil
 }

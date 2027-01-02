@@ -50,7 +50,7 @@ func (e *toolEvent) api() *gcalEvent {
 
 func eventByTool(ctx kit.Ctx, calendar, event string) (*gcalEvent, error) {
 	var e toolEvent
-	if err := kit.CallTool(ctx, toolGetEvent, map[string]any{"calendarId": calendar, "eventId": event}, &e); err != nil {
+	if err := callTool(ctx, toolGetEvent, map[string]any{"calendarId": calendar, "eventId": event}, &e); err != nil {
 		return nil, err
 	}
 	return e.api(), nil
@@ -95,7 +95,7 @@ func eventsByTool(ctx kit.Ctx, cal string, in EventListIn, sz eventSizes) (Event
 		Events []toolEvent `json:"events"`
 		Next   string      `json:"nextPageToken"`
 	}
-	if err := kit.CallTool(ctx, toolListEvents, args, &found); err != nil {
+	if err := callTool(ctx, toolListEvents, args, &found); err != nil {
 		return EventPage{}, err
 	}
 	events := make([]gcalEvent, len(found.Events))
@@ -122,7 +122,7 @@ func calendarsByTool(ctx kit.Ctx, page kit.PageInput) (raw gcalCalendars, err er
 		Calendars []gcalCalendar `json:"calendars"`
 		Next      string         `json:"nextPageToken"`
 	}
-	if err := kit.CallTool(ctx, toolListCalendars, args, &found); err != nil {
+	if err := callTool(ctx, toolListCalendars, args, &found); err != nil {
 		return raw, err
 	}
 	// The account's own calendar has the account's address as its id.

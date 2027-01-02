@@ -10,7 +10,6 @@
     {
       "id": "m08invoice",
       "labels": [
-        "INBOX",
         "STARRED",
         "Label_12",
         "TRASH"
@@ -19,7 +18,7 @@
     }
   ],
   "preview": {
-    "after": "INBOX, STARRED, Label_12, TRASH",
+    "after": "STARRED, Label_12, TRASH",
     "before": "INBOX, STARRED, Label_12",
     "risk_notes": [
       "Moves the message to the trash; google.message.untrash brings it back. Gmail deletes mail in the trash for good after 30 days.",

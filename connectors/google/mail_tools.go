@@ -120,6 +120,12 @@ func (m *toolMessage) payload() *gmailPart {
 // snippetChars is about the length of Gmail's own snippets.
 const snippetChars = 200
 
+// snippetOf is the start of a text, for an answer that has no snippet of Google's.
+func snippetOf(text string) string {
+	s, _ := truncateRunes(strings.Join(strings.Fields(text), " "), snippetChars)
+	return s
+}
+
 // refusesRaw reports whether err is Google's refusal of the raw form, which it gives for a mail with an attachment or a long
 // text. It is a tool error without a code, like a used-up quota. What sets it apart are the values of the tool's own
 // messageFormat in it: the one that was asked for and the one to ask for instead. They are part of the tool's definition, where
@@ -137,7 +143,7 @@ var (
 func getMessageByTool(ctx kit.Ctx, in MessageGetIn, limit int, sz summarySizes) (Message, error) {
 	get := func(format string) (*toolMessage, error) {
 		var m toolMessage
-		if err := kit.CallTool(ctx, toolGetMessage, map[string]any{"messageId": in.ID, "messageFormat": format}, &m); err != nil {
+		if err := callTool(ctx, toolGetMessage, map[string]any{"messageId": in.ID, "messageFormat": format}, &m); err != nil {
 			return nil, err
 		}
 		if m.ID != in.ID {
@@ -157,7 +163,7 @@ func getMessageByTool(ctx kit.Ctx, in MessageGetIn, limit int, sz summarySizes) 
 			if p := m.rawPayload(); p != nil {
 				g := &gmailMessage{ID: m.ID, ThreadID: m.ThreadID, LabelIDs: m.LabelIDs, InternalDate: m.received(), Payload: p}
 				s := summarize(g, sz)
-				s.Snippet, _ = truncateRunes(strings.Join(strings.Fields(bodyText(p).Text), " "), snippetChars) // Google gives none here
+				s.Snippet = snippetOf(bodyText(p).Text) // Google gives none here
 				return messageOf(s, g, withBody, limit), nil
 			}
 		case !refusesRaw(err):
@@ -211,6 +217,13 @@ type toolThread struct {
 	Messages []toolMessage `json:"messages"`
 }
 
+// toolOmission says that Google left items out of an answer.
+type toolOmission struct {
+	Counts []struct {
+		N int `json:"omittedCount"`
+	} `json:"omittedReasonCounts"`
+}
+
 // searchThreads answers a page of messages from a search of conversations. A page is as many conversations as it may hold
 // messages: each gives its newest message first, and what doesn't fit is named in conversations. Google shows the five newest
 // messages of a conversation, whether they match or not. With labels only messages that carry them all are listed, whatever
@@ -234,13 +247,9 @@ func searchThreads(ctx kit.Ctx, page kit.PageInput, query string, spamTrash bool
 	var found struct {
 		Threads []toolThread `json:"threads"`
 		Next    string       `json:"nextPageToken"`
-		Omitted struct {
-			Counts []struct {
-				N int `json:"omittedCount"`
-			} `json:"omittedReasonCounts"`
-		} `json:"omittedContent"`
+		Omitted toolOmission `json:"omittedContent"`
 	}
-	if err := kit.CallTool(ctx, toolSearchThreads, args, &found); err != nil {
+	if err := callTool(ctx, toolSearchThreads, args, &found); err != nil {
 		return MailPage{}, err
 	}
 	out := MailPage{ByConversation: true}
@@ -333,7 +342,7 @@ func listByTool(ctx kit.Ctx, in MessageListIn) (MailPage, error) {
 		if !ok {
 			if names == nil {
 				var own toolLabels
-				if err := kit.CallTool(ctx, toolListLabels, nil, &own); err != nil {
+				if err := callTool(ctx, toolListLabels, nil, &own); err != nil {
 					return MailPage{}, err
 				}
 				names = map[string]string{}
@@ -360,7 +369,7 @@ func listByTool(ctx kit.Ctx, in MessageListIn) (MailPage, error) {
 // threadByTool reads a conversation; the tool leaves drafts out. count is the tool's own.
 func threadByTool(ctx kit.Ctx, id string, sz summarySizes) (threadID string, msgs []threadMessage, count int, err error) {
 	var t toolThread
-	if err := kit.CallTool(ctx, toolGetThread, map[string]any{"threadId": id, "messageFormat": "MINIMAL"}, &t); err != nil {
+	if err := callTool(ctx, toolGetThread, map[string]any{"threadId": id, "messageFormat": "MINIMAL"}, &t); err != nil {
 		return "", nil, 0, err
 	}
 	for i := range t.Messages {
@@ -381,7 +390,7 @@ type toolLabels struct {
 
 func labelsByTool(ctx kit.Ctx) (raw gmailLabels, err error) {
 	var own toolLabels
-	if err := kit.CallTool(ctx, toolListLabels, nil, &own); err != nil {
+	if err := callTool(ctx, toolListLabels, nil, &own); err != nil {
 		return raw, err
 	}
 	for _, l := range own.Labels {

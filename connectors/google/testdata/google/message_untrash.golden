@@ -15,7 +15,7 @@
   ],
   "preview": {
     "risk_notes": [
-      "Moves the message out of the trash, back to its labels; rules for those labels apply to it again.",
+      "Moves the message out of the trash; rules for its other labels apply to it again. It isn't back in the inbox by that: adding the label INBOX puts it there.",
       "The message is not in the trash."
     ],
     "text": "Message: m07plain\nFrom: \"Bob Colleague\" <bob@example.com>\nSubject: Lunch on Friday?\nReceived: 2026-01-15T09:30:00Z\nChange: move out of the trash\n"

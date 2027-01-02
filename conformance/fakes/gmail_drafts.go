@@ -341,7 +341,7 @@ func (g *Gmail) draftSend(w http.ResponseWriter, r *http.Request, _ Grant) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "threadId": thread, "labelIds": []string{"SENT"}})
 }
 
-// trash serves users.messages.trash (add TRASH) and untrash (remove it).
+// trash serves users.messages.trash (TRASH for INBOX) and untrash, which takes TRASH away and doesn't bring INBOX back.
 func (g *Gmail) trash(in bool) func(http.ResponseWriter, *http.Request, Grant) {
 	return func(w http.ResponseWriter, r *http.Request, _ Grant) {
 		id := r.PathValue("id")
@@ -351,7 +351,7 @@ func (g *Gmail) trash(in bool) func(http.ResponseWriter, *http.Request, Grant) {
 		}
 		change := map[string]any{"remove": []string{"TRASH"}}
 		if in {
-			change = map[string]any{"add": []string{"TRASH"}}
+			change = map[string]any{"add": []string{"TRASH"}, "remove": []string{"INBOX"}}
 		}
 		g.apply(Change{Kind: ChangeUpdate, ID: id, Data: change})
 		m, _ := g.message(id)

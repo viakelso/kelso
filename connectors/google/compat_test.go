@@ -52,10 +52,11 @@ func TestCompatWithPrevious(t *testing.T) {
 	// 1.26.0 lets a connection state that its one app is marked for agents, a setting that changes nothing where it is absent.
 	// 1.27.0 documents the MCP servers' confirmation lifetimes; it adds no operation or permission.
 	// 1.28.0 carries Google's rule about AI agents (provider_rules).
+	// 1.29.0: a tool of the Gmail MCP server beside the route of google.message.labels.update, on the same terms.
 	want := []string{"compat_auth_scopes", "compat_auth_variant", "compat_auth_variant", "compat_fence_widened", "compat_fence_widened", "compat_fence_widened",
 		"compat_fence_slot", "compat_files_limit", "compat_op_route", "compat_op_route", "compat_op_route",
 		"compat_op_route", "compat_op_covers", "compat_op_covers", "compat_op_route", "compat_op_route", "compat_op_wire",
-		"compat_op_route", "compat_op_route", "compat_op_covers", "compat_op_route"}
+		"compat_op_route", "compat_op_route", "compat_op_covers", "compat_op_route", "compat_op_route"}
 	if !slices.Equal(codes, want) {
 		t.Errorf("compat findings %v, want %v", codes, want)
 	}

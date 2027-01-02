@@ -230,7 +230,7 @@ func TestTrashAndUntrash(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if l := labels(google.MessageUntrash); slices.Contains(l, "TRASH") || !slices.Contains(l, "INBOX") {
+		if l := labels(google.MessageUntrash); slices.Contains(l, "TRASH") || slices.Contains(l, "INBOX") {
 			t.Fatalf("untrashed labels %v", l)
 		}
 	}

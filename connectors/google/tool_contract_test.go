@@ -18,6 +18,7 @@ import (
 func TestGoogleToolOutputDefinitionChanges(t *testing.T) {
 	const event = "id status summary description location start.dateTime start.date start.timeZone end.dateTime end.date end.timeZone organizer.email organizer.displayName organizer.self attendees[*].email attendees[*].displayName attendees[*].self attendees[*].responseStatus attendees[*].optionalAttendee recurringEventId recurrence[*] conferenceData.videoEntryPoint.uri htmlLink created updated"
 	const summary = "id sender toRecipients[*] ccRecipients[*] addressDisplayNames[*].displayName addressDisplayNames[*].emailAddress date internalDate labelIds[*] subject snippet"
+	const draft = "id messageId threadId toRecipients[*] ccRecipients[*] bccRecipients[*] subject snippet plaintextBody htmlBody"
 	const file = "id title mimeType parentId owner createdTime modifiedTime fileSize starred trashed viewUrl shortcutDetails.targetFileId shortcutDetails.targetMimeType"
 	prefix := func(at, fields string) string {
 		out := strings.Fields(fields)
@@ -39,6 +40,10 @@ func TestGoogleToolOutputDefinitionChanges(t *testing.T) {
 		{google.ThreadGet, `{"id":"t` + fakes.GmailPlain + `"}`, "gmail/get_thread", prefix("messages[*].", summary) + " id messageCount"},
 		{google.LabelList, `{}`, "gmail/list_labels", "labels[*].labelId labels[*].name labels[*].labelType"},
 		{google.MessageList, `{"labels":["` + fakes.GmailUserLabel + `"]}`, "gmail/list_labels", "labels[*].labelId labels[*].name labels[*].labelType"},
+		{google.DraftList, `{}`, "gmail/list_drafts", prefix("drafts[*].", draft) + " nextPageToken omittedContent.omittedReasonCounts[*].omittedCount"},
+		{google.DraftGet, `{"id":"` + fakes.GmailDraftNotes + `"}`, "gmail/get_draft", draft + " raw"},
+		{google.DraftRawGet, `{"id":"` + fakes.GmailDraftNotes + `"}`, "gmail/get_draft", "id messageId threadId raw"},
+		{google.MessageLabelsUpdate, `{"id":"` + fakes.GmailPlain + `","add":["STARRED"]}`, "gmail/update_message_labels", "messageId labelIds[*]"},
 		{google.FileSearch, `{}`, "drive/search_files", prefix("files[*].", file) + " nextPageToken"},
 		{google.FileGet, `{"id":"` + fakes.DriveDocument + `"}`, "drive/get_file_metadata", file},
 		{google.FileTextGet, `{"id":"` + fakes.DriveDocument + `"}`, "drive/read_file_content", "title fileContent"},
