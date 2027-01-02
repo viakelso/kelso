@@ -19,6 +19,7 @@ import { ErrorAlert, Page, PageLang, relative, when } from "../lib/ui";
 import { useLoad, useNow, usePoll } from "../lib/use-async";
 import { isOwner } from "./recovery-key";
 import { Ended, EndingSoon } from "./access-end";
+import { AskedAboutNews } from "./asked-about";
 
 /** NoScope stands for an area the session's scopes don't reach: it is never requested, and says so like a 403. */
 class NoScope extends Error {}
@@ -134,6 +135,7 @@ export function Home() {
       <RecoveryKeyPrompt lang={lang} working={health.data?.items.some((r) => r.state === "ok" && !waitingForAdoption(r)) ?? false} />
       <EndingSoon lang={lang} />
       <Ended lang={lang} />
+      <AskedAboutNews />
       {steps && !firstAccount ? <GetStarted s={steps} lang={lang} shortcut={perms.data?.data.shortcut} onHide={() => setHidden(true)} /> : null}
       {loaded && (!setup || setup.core) ? <Verdict needs={needs} t={t} /> : null}
       {perms.data && !steps && !firstAccount ? (

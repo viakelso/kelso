@@ -134,6 +134,38 @@ func (q *Queries) MemberAlone(ctx context.Context, workspaceID string, userID st
 	return alone, err
 }
 
+const memberAskedAbout = `-- name: MemberAskedAbout :many
+SELECT id, name FROM agents
+WHERE workspace_id = $1 AND owner_user_id IS NULL AND responsible = $2::text AND status = 'active'
+ORDER BY name, id
+`
+
+type MemberAskedAboutRow struct {
+	ID   string
+	Name string
+}
+
+// The agents of the workspace that name the user as the person to ask about them, by name. They go on without them.
+func (q *Queries) MemberAskedAbout(ctx context.Context, workspaceID string, userID string) ([]MemberAskedAboutRow, error) {
+	rows, err := q.db.Query(ctx, memberAskedAbout, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MemberAskedAboutRow{}
+	for rows.Next() {
+		var i MemberAskedAboutRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const memberClearConnectionMembers = `-- name: MemberClearConnectionMembers :execrows
 DELETE FROM connection_members WHERE workspace_id = $1 AND connection_id = $2
 `

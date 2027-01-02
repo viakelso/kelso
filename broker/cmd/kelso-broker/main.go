@@ -42,6 +42,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,6 +94,7 @@ type env struct {
 	stdout, stderr io.Writer
 	opts           options
 	getenv         func(string) string
+	logTo          io.Writer // nil: os.Stderr
 	// exportOut is an export's --out file, opened before root becomes the broker's user (exportOutFile).
 	exportOut     *os.File
 	exportOutPath string
@@ -213,6 +215,9 @@ func cli(ctx context.Context, args []string, e *env) int {
 		if who != "" {
 			_, _ = fmt.Fprintf(e.stderr, "kelso-broker: running as %s, the owner of %s\n", who, dir)
 		}
+	}
+	if compose, _ := strconv.ParseBool(e.env("KELSO_COMPOSE")); compose {
+		e.fitMessages(dir, rest[0])
 	}
 	if err := runCommand(ctx, dir, rest, e); err != nil {
 		err = e.discardExportOut(err)
@@ -526,7 +531,7 @@ func (e *env) runFlags(fs *flag.FlagSet, args []string) error {
 		if err != nil {
 			return err
 		}
-		e.opts.log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+		e.opts.log = slog.New(slog.NewTextHandler(cmp.Or[io.Writer](e.logTo, os.Stderr), &slog.HandlerOptions{Level: level}))
 	}
 	return nil
 }

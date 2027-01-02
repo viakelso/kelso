@@ -578,11 +578,17 @@ func (s *Service) handOver(ctx context.Context, q *store.Queries, p core.Princip
 func (s *Service) SetAgentResponsible(ctx context.Context, p core.Principal, agent core.AgentID, user core.UserID) (core.WorkspaceAgent, error) {
 	var out core.WorkspaceAgent
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		was, err := workspaceAgentOf(ctx, q, p, agent)
-		if err != nil {
+		if _, err := workspaceAgentOf(ctx, q, p, agent); err != nil {
 			return err
 		}
-		a, err := q.SetAgentResponsible(ctx, string(user), string(p.Workspace), was.ID)
+		was, err := q.LockAgent(ctx, string(p.Workspace), string(agent)) // or a change at the same time would be missing in the log
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if was.Status != "active" {
+			return errNotFound("agent")
+		}
+		a, err := q.SetAgentResponsible(ctx, string(user), string(p.Root()), string(p.Workspace), was.ID)
 		if store.IsNotFound(err) {
 			return kelso.New(problem.InvalidInput, "user: no active member of this workspace")
 		}
@@ -593,9 +599,36 @@ func (s *Service) SetAgentResponsible(ctx context.Context, p core.Principal, age
 		if err != nil {
 			return err
 		}
-		out = views[0]
+		if out = views[0]; deref(was.Responsible) == string(user) { // nothing changed
+			return nil
+		}
 		return s.appendAudit(ctx, q, p.Workspace, "agent.responsible_set", map[string]any{"agent": a.ID, "responsible": string(user),
 			"responsible_before": deref(was.Responsible), "by": string(p.ID)})
+	})
+	return out, asKelso(err)
+}
+
+// AskedAbout implements core.DeviceAdmin. Nothing of the agent but its name is shown: being asked about it gives no right to see more.
+func (s *Service) AskedAbout(ctx context.Context, p core.Principal) ([]core.AskedAbout, error) {
+	if !isPerson(p) {
+		return nil, nil
+	}
+	var out []core.AskedAbout
+	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+		rows, err := q.AgentsAskedAbout(ctx, string(p.Root()), string(p.Workspace))
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		out = make([]core.AskedAbout, len(rows))
+		for i, r := range rows {
+			if out[i] = (core.AskedAbout{Agent: core.AgentID(r.ID), Name: r.Name}); !r.Asked {
+				out[i].Instead = r.NowNamed
+			}
+			if r.ChangedAt.Unix() > 0 {
+				out[i].ChangedAt = r.ChangedAt
+			}
+		}
+		return nil
 	})
 	return out, asKelso(err)
 }

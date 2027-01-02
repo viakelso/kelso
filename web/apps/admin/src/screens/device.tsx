@@ -12,6 +12,7 @@ import { useSession } from "../lib/session";
 import { ErrorAlert, relative } from "../lib/ui";
 import { useAction } from "../lib/use-async";
 import { useConfirmWords } from "../lib/confirm-words";
+import { OutlastsHint } from "./asked-about";
 
 /** normaliseCode upper-cases a user code and drops spaces; the hyphen stays as typed. */
 export const normaliseCode = (s: string) => s.toUpperCase().replace(/\s+/g, "");
@@ -130,6 +131,7 @@ export function Device() {
                       {found.pairing.connection ? <label><input type="radio" name="pairing-reach" checked={pairingReach === "connection"} disabled={!account} onChange={() => setPairingReach("connection")} /> Only this account: {account ? <><PlainText text={account.label} /> <Code>{account.id}</Code>{account.account_label ? <> · <PlainText escaped={account.account_label} /></> : null}</> : <span>details unavailable</span>}</label> : null}
                       <label><input type="radio" name="pairing-reach" checked={pairingReach === "all"} onChange={() => setPairingReach("all")} /> Include workspace accounts and other people&apos;s accounts I can use, later ones too</label>
                     </fieldset>
+                    <OutlastsHint what="This agent" />
                     <p className="text-sm">Ends after 30 days without use, or the limit set by the gateway or workspace.</p>
                     <label className="text-sm"><input type="checkbox" checked={untilEnded} onChange={(e) => setUntilEnded(e.target.checked)} /> Keep until I end it, within the gateway&apos;s limits</label>
                   </>

@@ -479,17 +479,19 @@ export class World {
 
   /** ended are the owner's accesses that ended by themselves and weren't dismissed. */
   ended: S["EndedAccess"][] = [];
+  /** endingOfWorkspace are agents of the workspace whose access ends soon. */
+  endingOfWorkspace: S["EndingAccess"][] = [];
   /** endingSoon are the owner's devices, agents and apps whose access ends soon. */
   endingSoon(): Pick<S["Me"], "ending_soon"> {
     const held = [...this.signedIn.map((d) => ({ holder: d.id, name: d.name, access: d.access })), ...[...this.appsWorld.consents.values()].map((a) => ({ holder: a.app, name: a.name, access: a.access }))];
-    const soon = held.flatMap(({ access, ...h }) => (access?.soon ? [{ ...h, access }] : [])).sort((a, b) => Date.parse(a.access.ends_at!) - Date.parse(b.access.ends_at!));
+    const soon = [...held.flatMap(({ access, ...h }) => (access?.soon ? [{ ...h, access }] : [])), ...this.endingOfWorkspace].sort((a, b) => Date.parse(a.access.ends_at!) - Date.parse(b.access.ends_at!));
     return soon.length ? { ending_soon: soon } : {};
   }
   me(sessionID: string): S["Me"] {
     const s = this.sessions.get(sessionID)!;
     // The session's member (mock/team.ts); the owner unless a test made the session another member's.
     const u = this.team.users.get(s.user);
-    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], use: "without_agent", session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(s.user === this.user ? { ...this.endingSoon(), ...(this.ended.length ? { ended: this.ended } : {}) } : {}), ...(this.team.others(s.user) ? { with_others: true } : {}), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
+    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], use: "without_agent", session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(s.user === this.user ? { ...this.endingSoon(), ...(this.ended.length ? { ended: this.ended } : {}) } : {}), ...(this.team.others(s.user) ? { with_others: true } : {}), ...(this.team.askedAbout(s.user).length ? { asked_about: this.team.askedAbout(s.user) } : {}), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
   }
 
   async buildStatement(ids: string[], answers?: S["ServiceQuestionAnswers"]): Promise<S["ApprovalStatement"]> {
@@ -1948,10 +1950,11 @@ export function handlers(w: World) {
       return json({});
     }),
     http.post("*/__mock/signed-in", async ({ request }) => {
-      const b = (await request.json()) as { items?: S["SignedInDevice"][]; ended?: S["EndedAccess"][]; watches?: S["Watch"][] };
+      const b = (await request.json()) as { items?: S["SignedInDevice"][]; ended?: S["EndedAccess"][]; ending?: S["EndingAccess"][]; watches?: S["Watch"][] };
       for (const x of b.watches ?? []) w.appsWorld.watches.set(x.id, x);
       for (const x of b.items ?? []) if (!x.awaits_key) w.signedIn = w.signedIn.filter((d) => d.id !== x.id);
       w.ended.push(...(b.ended ?? []));
+      w.endingOfWorkspace = b.ending ?? w.endingOfWorkspace;
       w.signedIn.push(...(b.items ?? []).map((d) => (d.parent === "me" ? { ...d, parent: w.user } : d)));
       return json({});
     }),

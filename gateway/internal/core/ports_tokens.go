@@ -460,6 +460,9 @@ type DeviceAdmin interface {
 	// OwnAccess says when the access ends that p itself holds, nil when it has none of its own: a web session, a token without
 	// renewal, and what was lent.
 	OwnAccess(ctx context.Context, p Principal) (*AccessEnd, error)
+	// AskedAbout lists the agents of the workspace about which the person p is asked, and for 7 days those about which somebody else
+	// is asked now. An agent or an app gets none.
+	AskedAbout(ctx context.Context, p Principal) ([]AskedAbout, error)
 	// Ended lists the accesses of the person p that ended by themselves and that they haven't seen as ended, the latest first.
 	// An agent or an app gets none.
 	Ended(ctx context.Context, p Principal) ([]EndedAccess, error)
@@ -681,12 +684,26 @@ const (
 	ResetWorkspaceAgent
 )
 
+// AskedAbout is an agent of the workspace that names a person to ask about it, as that person sees it.
+type AskedAbout struct {
+	Agent AgentID
+	Name  string
+	// ChangedAt is when an owner or admin named the person, or somebody in their place. Zero if that is more than 7 days ago or
+	// never was.
+	ChangedAt time.Time
+	// Instead is who is asked now, when the person no longer is.
+	Instead string
+}
+
 // WorkspaceAgent is one of them as an owner or admin sees it. The device part has no Connections: what it was given is below.
 type WorkspaceAgent struct {
 	SignedInDevice
 	Responsible UserID
-	EveryShared bool
-	Given       []GivenConnection // without EveryShared
+	// ResponsibleName is their name, and ResponsibleInactive says that they left or are disabled: then nobody who is here is named.
+	ResponsibleName     string
+	ResponsibleInactive bool
+	EveryShared         bool
+	Given               []GivenConnection // without EveryShared
 	// LeftOut are the shared connections, given or not, that list who may use them without this agent.
 	LeftOut []GivenConnection
 	// Drafts is how many drafts it made kelso keeps alive. They stay when it ends.

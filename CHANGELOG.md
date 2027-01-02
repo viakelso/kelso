@@ -6,6 +6,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A customer of a product who connects an account again but chooses another one at the service now ends that connect session with
+  `failed` and `other_account`, as documented. It was `cancelled` and `access_ended`.
 - Customers of a product can connect Telegram, Mattermost and GitLab by pasting a token on kelso's page, also for their own
   Mattermost or GitLab server. The browser encrypts the token for the broker, so the gateway passes on what it can't
   read, and the page shows whose token it was before the person goes back to the product. A wrong server or token is corrected in place.
@@ -88,8 +90,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   recorded, locks the table of decisions while it runs. A page that had such a question open builds its statement again.
 
 - Questions of a service end when nobody can answer them any more: when the agent or its person loses access, when the person
-  is removed from a managed workspace, or when the use of the account is no longer agreed to. Before, they stayed in Approvals until their deadline and kept their place at the
-  broker. A right or a connection that is taken away ends none: it may be given back in time.
+  is removed from a managed workspace, or when the use of the account is no longer agreed to. That happens within about
+  a minute, and later while a managed workspace is suspended or its app stopped. Before, they stayed in Approvals until their
+  deadline and kept their place at the broker. A right or a connection that is taken away ends none: it may be given back in time.
 
 - An agent whose service question got no answer now reads why in a sentence, and that no answer was sent; the problem has
   `unanswered: true`. Before, it read a code, and that the service may have received the request. `service_code` is empty
@@ -199,6 +202,15 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - A browser worker's image built from a checkout with a strict umask (such as 077) keeps Chromium's password and card
   prompts off. Before, Chromium could not read its policy and said nothing. Run `kelso browser setup` again to rebuild.
+
+- A running broker pool takes up the workspaces that it refused before as soon as its host allows their app (`pool managing-app
+  allow`) or ordinary workspaces. Before, they waited until the pool was restarted.
+
+- A broker pool with Docker Compose names commands that run there: `./kelso-pool` in the install folder instead of
+  `kelso-broker pool`. For that, a `pool.yaml` made by [the guide](docs/setup/product.md#5-put-a-broker-pool-beside-the-gateway)
+  needs one more line, `KELSO_COMPOSE: "true"`, and then a new container: `docker compose -f compose.yaml -f pool.yaml up -d pool` in
+  the install folder. Without the line everything works as before, and the messages say `kelso-broker pool`. `kelso-gateway admin broker-pools token` prints `--binding-only` where no public
+  authority signed the gateway's certificate, and `pool status` says how a setup that waits is approved and resumed.
 
 - `kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that a product's customers connect from now on be
   changed, in all its workspaces at once: also with uploads, requests kelso doesn't recognise (raw requests) and the services' own tools.
@@ -835,6 +847,11 @@ This will be the first public release. **There is no upgrade path from an instal
   Without that, an agent still ends with its person, and the removal now says so with the agents' names. In the API: `offer` under
   `/v1/agents/{agent}`, `/v1/admin/agent-offers`, and `/v1/admin/agents/{agent}/responsible`, which names another person to ask
   about an agent of the workspace.
+- Whoever becomes the person to ask about an agent of the workspace, and everybody who was replaced, now reads it: on Home, with the next `kelso`
+  command, and as `asked_about` in `/v1/me`. Devices lists the agents that name you. `kelso team agent list` shows that person's
+  name and whether they are still here, `kelso team agent responsible` takes a name too, and disabling or removing a member names these
+  agents first. The agents go on. Pages and commands that make an agent of your own say where to make one that outlasts a person, and
+  [An agent of the workspace](docs/setup/workspace-agents.md) is a short guide.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
 - A new member's Home points to Connect and Team until they connect a CLI or agent. Approval lists say View request when the person cannot decide it;

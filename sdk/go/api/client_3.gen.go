@@ -120,7 +120,7 @@ func (c *Client) CreateWorkspaceAgent(ctx context.Context, params *CreateWorkspa
 	return c.Client.Do(req)
 }
 
-// SetWorkspaceAgentResponsibleWithBody Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+// SetWorkspaceAgentResponsibleWithBody Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 //
 // Takes any type of body and a specified content type.
 //
@@ -137,7 +137,7 @@ func (c *Client) SetWorkspaceAgentResponsibleWithBody(ctx context.Context, agent
 	return c.Client.Do(req)
 }
 
-// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 //
 // Takes a body of the `application/json` content type.
 //

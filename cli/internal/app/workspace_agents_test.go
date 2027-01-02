@@ -39,7 +39,7 @@ func TestWorkspaceAgentAdd(t *testing.T) {
 			t.Errorf("without %q before it is made: %s", want, r.err)
 		}
 	}
-	for _, want := range []string{"they open nothing for it:\n", "rule members: allow on github", "It can't use jira yet", "brings it back"} {
+	for _, want := range []string{"they open nothing for it:\n", "rule members: allow on github", "It can't use jira yet", "brings it back", "claude mcp add", "codex mcp add"} {
 		if !strings.Contains(r.err, want) {
 			t.Errorf("without %q: %s", want, r.err)
 		}
@@ -140,6 +140,38 @@ func TestHandOverInTheCLI(t *testing.T) {
 		"PUT /v1/admin/agents/{agent}/responsible " + id + ` {"user":"usr_y"}`}
 	if got := h.g.Team.AgentsDid; strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("did\n%q\nwant\n%q", got, want)
+	}
+}
+
+// Whom to ask about an agent is named by the person's name as well as their id. A name that nobody active has, or two have, changes
+// nothing, and the list says when the person named isn't here any more.
+func TestWhoIsAskedAboutAnAgentInTheCLI(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	const id = "agt_wwwwwwwwwwwwwwwwwwwwwwwwww"
+	h.g.Team.Users = []gen.TeamUser{{Id: "usr_a", DisplayName: "Ada", Status: gen.TeamUserStatusActive, Roles: []string{}},
+		{Id: "usr_gone", DisplayName: "Cy", Status: gen.TeamUserStatusLeft, Roles: []string{}}, {Id: "usr_b1", DisplayName: "Bo", Status: gen.TeamUserStatusActive, Roles: []string{}},
+		{Id: "usr_b2", DisplayName: "Bo", Status: gen.TeamUserStatusActive, Roles: []string{}}, {Id: "usr_cy", DisplayName: "Cy", Status: gen.TeamUserStatusActive, Roles: []string{}},
+		{Id: "usr_unnamed", Status: gen.TeamUserStatusActive, Roles: []string{}}}
+	gone := "usr_gone"
+	h.g.Team.Agents = []gen.WorkspaceAgent{{Id: id, Name: "nightly", EveryShared: true, Connections: []gen.GivenConnection{}, Scopes: []string{},
+		Responsible: &gone, ResponsibleName: new("Cy"), ResponsibleInactive: new(true)}}
+	h.tty = true
+	if r := h.run("team", "agent", "list"); r.code != 0 || !strings.Contains(r.out, "Cy (not active here any more)") {
+		t.Errorf("the list: %d %s %s", r.code, r.out, r.err)
+	}
+	h.tty = false
+	for _, name := range []string{"Bo", "Nobody"} {
+		if r := h.run("team", "agent", "responsible", "nightly", name); r.code != 2 || !strings.Contains(r.err, "kelso team list") || len(h.g.Team.AgentsDid) != 0 {
+			t.Errorf("%s: %d %s, did %v", name, r.code, r.err, h.g.Team.AgentsDid)
+		}
+	}
+	if r := h.run("team", "agent", "responsible", "nightly", ""); r.code != 2 || len(h.g.Team.AgentsDid) != 0 {
+		t.Errorf("an empty name picked somebody: %d %s, did %v", r.code, r.err, h.g.Team.AgentsDid)
+	}
+	if r := h.run("team", "agent", "responsible", "nightly", "Cy"); r.code != 0 || !strings.Contains(r.err, "gets no right by it") ||
+		len(h.g.Team.AgentsDid) != 1 || !strings.HasSuffix(h.g.Team.AgentsDid[0], `{"user":"usr_cy"}`) {
+		t.Errorf("by name: %d %s, did %v", r.code, r.err, h.g.Team.AgentsDid)
 	}
 }
 

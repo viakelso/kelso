@@ -1235,6 +1235,9 @@ type Me struct {
 	// Account The person's account (29 Account). It carries no verified address yet.
 	Account *Account `json:"account,omitempty"`
 
+	// AskedAbout The agents of the workspace that name the caller as the person to ask about them, and for 7 days after a change those that name somebody else instead. It gives the caller no right. Only for the person themselves, as ending_soon. Absent when there is none.
+	AskedAbout *[]AskedAbout `json:"asked_about,omitempty"`
+
 	// AuthorizationExpiresAt When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session.
 	AuthorizationExpiresAt *Time     `json:"authorization_expires_at,omitempty"`
 	Chain                  *[]string `json:"chain,omitempty"`

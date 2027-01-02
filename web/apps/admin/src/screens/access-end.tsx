@@ -80,12 +80,12 @@ export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holde
 }
 
 /** Again is what a person does to give an access again. */
-function Again({ holder, ofWorkspace, lang }: { holder: string; ofWorkspace?: boolean | undefined; lang: Lang }) {
+function Again({ holder, ofWorkspace, before, lang }: { holder: string; ofWorkspace?: boolean | undefined; before?: boolean; lang: Lang }) {
   const t = accessEndText[lang];
   if (ofWorkspace)
     return (
       <Link to="/team/agents" className="underline underline-offset-2">
-        {t.againOfWorkspace}
+        {before ? t.onceEndedOfWorkspace : t.againOfWorkspace}
       </Link>
     );
   if (holder.startsWith("app_")) return t.againApp;
@@ -176,9 +176,9 @@ export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
               <PlainText escaped={a.name || a.holder} max={64} /> {a.of_workspace ? t.ofWorkspace : null}
             </span>
             <AccessEnd holder={a.holder} name={a.name || a.holder} access={a.access} lang={lang} />
-            {a.access.unless_used ? null : (
+            {a.access.unless_used || (a.of_workspace && a.access.chosen) ? null : (
               <span className="text-muted-foreground">
-                <Again holder={a.holder} ofWorkspace={a.of_workspace} lang={lang} />
+                <Again holder={a.holder} ofWorkspace={a.of_workspace} before lang={lang} />
               </span>
             )}
           </li>

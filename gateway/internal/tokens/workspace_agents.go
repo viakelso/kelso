@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -340,8 +341,16 @@ func workspaceAgentViews(ctx context.Context, q *store.Queries, wsp ids.Workspac
 	}
 	out := make([]core.WorkspaceAgent, 0, len(agents))
 	for _, a := range agents {
+		who, err := q.TeamGetUser(ctx, string(wsp), deref(a.Responsible))
+		if err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
+		}
 		v := core.WorkspaceAgent{Responsible: core.UserID(deref(a.Responsible)), EveryShared: a.EveryShared, Drafts: drafts[a.ID], SignedInDevice: core.SignedInDevice{
 			ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}}
+		v.ResponsibleInactive = a.Responsible != nil && (len(who) == 0 || who[0].Status != core.UserActive)
+		if len(who) > 0 {
+			v.ResponsibleName = cmp.Or(who[0].DisplayName, who[0].Handle)
+		}
 		for _, g := range given {
 			if g.AgentID == a.ID {
 				v.Given = append(v.Given, core.GivenConnection{ID: core.ConnectionID(g.ID), Label: g.Label, Connector: g.Connector, May: g.May, Usable: g.Usable})

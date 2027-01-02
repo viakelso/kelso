@@ -30,6 +30,7 @@ More about particular services:
 - [Approval notifications](notifications.md)
 
 Running kelso on AWS: [Sealing the keyring with AWS KMS](aws-kms.md).
+For automation that has to go on when people leave, make [an agent of the workspace](workspace-agents.md).
 
 [Permission settings](../design/30-agent-permissions.md) explains Full access, Ask for changes and the narrower choices.
 For developing against fake services, [kelso-dev](../../conformance/cmd/kelso-dev/README.md) is a test-only stack with a
