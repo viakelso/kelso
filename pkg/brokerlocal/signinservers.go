@@ -17,8 +17,8 @@ const (
 	SignInList       = "list"
 )
 
-// ServerNotChosen is the host of a connection that a person is still connecting: they type the server with their token. The
-// name can't exist (RFC 6761), so until then nothing can be sent anywhere.
+// ServerNotChosen is the host of a connection that a person is still connecting: they type the server with their token or
+// password. The name can't exist (RFC 6761), so until then nothing can be sent anywhere. It stands for mail's login too.
 const ServerNotChosen = "not-chosen.invalid"
 
 // SignInServers opens a service to public servers, listed servers, or both. Listed origins may resolve to private

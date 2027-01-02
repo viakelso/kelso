@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"errors"
+	"maps"
 	"net"
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/mailwire"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 )
 
@@ -190,4 +193,39 @@ func TestSealedMailIsUnusableUntilActivationAndSendsNoMessage(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A mail connection is proposed before its person has named a server. It may say nothing else, because nobody confirms it.
+func TestMailServersAreChosenWithTheStagedPassword(t *testing.T) {
+	w := stagedMailWorld(t, false, nil)
+	template, _, err := w.state.Record(w.action(t, "cse_template", true).Staging.Connection)
+	must(t, err)
+	m, _ := w.state.Manifests().Get("mail", 1)
+	open := map[string]string{"imap_host": brokerlocal.ServerNotChosen, "login": brokerlocal.ServerNotChosen}
+	propose := func(more map[string]string) (string, string) {
+		rec := template
+		rec.ID, rec.Config = "con_"+strings.ToLower(rand.Text()), maps.Clone(open)
+		maps.Copy(rec.Config, more)
+		rec.Fence, err = manifest.ResolveFence(m.Manifest, rec.Config)
+		must(t, err)
+		raw, err := brokerlocal.Marshal(rec)
+		must(t, err)
+		return rec.ID, w.state.Apply(w.ctx, &brokerv1.ChangeProposal{ChangeId: "chg_" + rand.Text(), Kind: brokerv1.ChangeProposal_CREATE, ConnectionId: rec.ID, Object: raw}).Code
+	}
+	for what, more := range map[string]map[string]string{"a server for reading": {"imap_host": "mail.example.test"}, "a server for sending": {"smtp_host": "mail.example.test"},
+		"a login": {"login": "somebody"}, "a pinned certificate": {"tls_pin": "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}, "a sender": {"from": "other@example.test"}} {
+		if _, code := propose(more); code != brokerlocal.CodeFenceRequiresLocal {
+			t.Errorf("%s of the gateway's choice: %q", what, code)
+		}
+	}
+	id, code := propose(nil)
+	if code != "" {
+		t.Fatalf("without a server: %s", code)
+	}
+	a := w.action(t, "cse_later", false)
+	a.Staging.Connection = id
+	submit := sealInput(t, w.hostWorld, w.key, a, stagedResult(t, w.stagingCall(a), "begun"), w.srv.Password)
+	stagedResult(t, w.stagingCall(submit), "staged")
+	stagedResult(t, w.stagingCall(inputNext(submit, grant.OpStagingActivate)), "activated")
+	must(t, w.list(t, id))
 }

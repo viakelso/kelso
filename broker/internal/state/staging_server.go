@@ -20,11 +20,14 @@ func inputKeys(connector string) []string {
 }
 
 // serverComesLater reports a personal connection of a managed pool's store that names no server yet. The person types it
-// with their token on the staged path, where the host's admission decides, and no other way brings a credential into such a
-// store. Until then the record names a server that can't exist, so nothing can be sent.
+// with their token or password on the staged path, where the host's admission decides, and no other way brings a credential into
+// such a store. Until then the record names a server that can't exist and sets nothing else, so nothing can be sent.
 func (s *State) serverComesLater(rec brokerlocal.ConnectionRecord) bool {
-	return s.SealedStagingSupported() && rec.Scope == brokerlocal.ScopePersonal && slices.Equal(inputKeys(rec.Connector), []string{"host"}) &&
-		rec.Config["host"] == brokerlocal.ServerNotChosen
+	open := map[string]string{"host": brokerlocal.ServerNotChosen}
+	if rec.Connector == "mail" {
+		open = map[string]string{"imap_host": brokerlocal.ServerNotChosen, "login": brokerlocal.ServerNotChosen}
+	}
+	return s.SealedStagingSupported() && rec.Scope == brokerlocal.ScopePersonal && len(inputKeys(rec.Connector)) > 0 && maps.Equal(rec.Config, open)
 }
 
 func sameServerAuth(a, b brokerlocal.ConnectionRecord) bool {
