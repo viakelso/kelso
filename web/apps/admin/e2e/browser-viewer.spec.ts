@@ -276,7 +276,7 @@ test("a notice names spaces, marks and fillers by their number", async ({ page, 
 test("a key that writes two characters types both, a named one types nothing", async ({ page, violations }) => {
   void violations;
   const { messages } = await openControls(page, true);
-  const list = ["لا", "q\u0303", "C'h", "CH", "F13", "Fn", "TV", "CapsLock", "AudioVolumeUp", "Unidentified"].flatMap((key) => tapOf({ key, code: "" }));
+  const list = ["لا", "q\u0303", "C'h", "CH", "F13", "Fn", "TV", "OS", "CapsLock", "AudioVolumeUp", "Unidentified"].flatMap((key) => tapOf({ key, code: "" }));
   expect(written(await strokes(page, messages, [...list, ...tapOf({ key: "لا", code: "", ctrlKey: true })]))).toEqual({ out: "لاq\u0303C'hCH", held: [] });
 });
 
@@ -540,6 +540,18 @@ test("a Mac's Option writes characters, elsewhere Alt is a shortcut", async ({ p
     await page.goto("about:blank");
     await page.unrouteAll();
   }
+});
+
+test("a hundred letters that were left out are named, the rest is only told of", async ({ page, violations }) => {
+  void violations;
+  const { say } = await openControls(page, true);
+  const notice = page.getByRole("alert"), letters = Array.from({ length: 130 }, (_, i) => String.fromCodePoint(0x4e00 + i));
+  for (const c of letters) say({ left_out: c });
+  await expect(notice).toHaveText(new RegExp(`^Left out: ${letters.slice(0, 100).join(" ")} and more\\. Check`));
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  await expect(notice).toBeEmpty();
+  say({ left_out: "ü" });
+  await expect(notice).toHaveText(/^Left out: ü\. Check/);
 });
 
 test("letters without a US key are left out and named on the picture of an older worker", async ({ page, violations }) => {

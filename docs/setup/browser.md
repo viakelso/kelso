@@ -125,8 +125,11 @@ If Chromium itself hangs, such letters are left out instead of coming out wrong,
 when the picture moves.
 
 Pages get the text as from any keyboard, but not the names of these keys: in a page's `keydown` event, `key` is the
-character U+0000 for a letter that a US keyboard doesn't have. A page that reads letters only from there doesn't get them. No
-page can read from the keyboard what was typed on another site.
+character U+0000 for a letter that a US keyboard doesn't have. A page that reads letters only from there doesn't get them.
+
+Pages of other sites don't see such letters on the keyboard, with one exception: a page that replaces the one you typed into, or
+takes the focus from it, without a click or a key such as Enter and within a second of your last letter. It could learn
+which of its own letters you had typed just before, and about how many different ones.
 
 If the notice says that the worker is an older one, only plain English letters, digits and common symbols work. Run
 `kelso browser setup` on the worker's machine to update it.

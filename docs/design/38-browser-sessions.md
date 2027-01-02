@@ -730,8 +730,10 @@ Pages can see the keyboard, so a spare key must not tell one site what was typed
   page gets the text, and a `keydown` whose `key` is the character U+0000 for each of these letters.
 - Which key was pressed (`KeyboardEvent.code`) could tell that a letter still had its key from before. So all spare keys are
   emptied after a click, after a key that writes nothing such as Enter or Ctrl, and after a second without such a letter; the
-  next letters get them in the same order as ever. Only a page that changes to another site by itself within that second
-  could still learn that a letter typed on it had been typed just before.
+  next letters get them in the same order as ever. One case is left: a page that changes to another site, or takes the
+  focus from another site's frame or window, without a click or such a key and within a second of the last letter. It could
+  learn which of the letters typed on it had been typed since the last click, such key or pause, and roughly how many
+  different ones that were. A page that can take the focus gets the next letters themselves anyway.
 
 The worker says in its `Hello` that its image takes any character. To one that doesn't say so the page sends only ASCII,
 names the rest and says that the worker needs an update. Chromium's input method takes characters for the start of a

@@ -56,7 +56,7 @@ const modifiers=[["shiftKey",65505],["ctrlKey",65507],["altKey",65513],["metaKey
 function shifted(c) { return /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(c); }
 function writes(e) { return e.getModifierState("AltGraph") || !e.ctrlKey && !e.metaKey && (!e.altKey || mac); }
 function character(e) { return Array.from(e.key).length===1 && writes(e); }
-const named=/^(Fn?\d*|TV|DVR|(?=.{3})[A-Z]\w*[a-z]\w*)$/;
+const named=/^(Fn?\d*|TV|DVR|OS|(?=.{3})[A-Z]\w*[a-z]\w*)$/;
 function holdModifiers(e,assume) {
  const graph=e.getModifierState("AltGraph");
  for(const [name,n] of modifiers) {
@@ -135,10 +135,20 @@ function impossible(c) { const low=c.codePointAt(0)&0xffff;return /\p{Cc}|\p{Cs}
 const left=new Map(), late="The browser didn't answer, so these weren't typed. Try again when it does.";
 function typeable(c) { return plain.test(c) || anyCharacter && !impossible(c); }
 function why() { return anyCharacter ? "These characters can't be typed here." : "The worker of this browser is an older one and types only plain English letters, digits and common symbols. Run kelso browser setup on its machine to update it."; }
-function say(message) { left.clear();notice.textContent=message; }
+let more=false;
+function say(message) { left.clear();more=false;notice.textContent=message; }
 function mark(value,reason) {
- for(const c of value)if(reason===late || !typeable(c))left.set(visible(c),reason);
- notice.textContent="Left out: "+[...left.keys()].join(" ")+". Check the text in the picture. "+[...new Set(left.values())].join(" ");
+ let changed=!left.size;
+ for(const c of value) {
+  if(reason!==late && typeable(c))continue;
+  const name=visible(c);
+  if(left.get(name)===reason || more && !left.has(name))continue;
+  changed=true;
+  if(left.size<100 || left.has(name))left.set(name,reason);
+  else more=true;
+ }
+ if(!changed)return;
+ notice.textContent="Left out: "+[...left.keys()].join(" ")+(more?" and more":"")+". Check the text in the picture. "+[...new Set(left.values())].join(" ");
 }
 function visible(value) { return value.replace(/[\p{C}\p{Z}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/gu,c=>"U+"+c.codePointAt(0).toString(16).toUpperCase().padStart(4,"0")); }
 function type(value,piece) {
