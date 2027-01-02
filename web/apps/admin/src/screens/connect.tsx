@@ -596,15 +596,19 @@ export function IssuedLogin({ issued, at = { to: "/devices", label: "Devices" },
 
 export function AgentMCPClients({ name, paired = false }: { name: string; paired?: boolean }) {
   const [copied, setCopied] = useState<string>();
+  const cli = useInstall()?.cli;
   // Only the slug enters shell syntax; the original name may contain quotes or substitutions.
   const dir = `"$HOME/.config/kelso-agent-${slug(name)}"`;
   const commands = [
-    { client: "Claude Code", command: `claude mcp add kelso --env KELSO_CONFIG_DIR=${dir} --transport stdio -- kelso mcp` },
-    { client: "codex", command: `codex mcp add kelso --env KELSO_CONFIG_DIR=${dir} -- kelso mcp` },
+    { client: "Claude Code", command: `claude mcp add --scope user kelso --env KELSO_CONFIG_DIR=${dir} --transport stdio -- ${cli ?? "kelso"} mcp` },
+    { client: "codex", command: `codex mcp add kelso --env KELSO_CONFIG_DIR=${dir} -- ${cli ?? "kelso"} mcp` },
   ];
   return (
     <div className="flex flex-col gap-3" data-testid="agent-mcp-clients">
-      <p className="text-sm text-muted-foreground">{paired ? "These commands use the agent’s separate login directory. They never use your personal CLI login." : "After import, with kelso on PATH, add it to your client. These commands use the imported agent login."}</p>
+      <p className="text-sm text-muted-foreground">{paired ? "These commands use the agent’s separate login directory. They never use your personal CLI login." : `After import${cli ? "" : ", with kelso on PATH"}, add it to your client. These commands use the imported agent login.`}</p>
+      <p className="text-sm text-muted-foreground">
+        They add kelso for every folder of yours. For one project only, run the Claude Code command in its folder with <code>--scope local</code> in place of <code>--scope user</code>; for codex, put the entry into the project&apos;s <code>.codex/config.toml</code>. If Claude Code says that kelso exists already, run <code>claude mcp remove --scope user kelso</code> first.
+      </p>
       {commands.map(({ client, command }) => (
         <div key={client} className="flex flex-col gap-1.5">
           <span className="text-sm font-medium">{client}</span>

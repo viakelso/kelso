@@ -8464,6 +8464,11 @@ components:
           description: >-
             No public authority vouches for the certificate the gateway serves here, so a CLI needs --tls-binding-only
             with the gateway identity. False too when a proxy serves the certificate: the gateway doesn't see that one.
+        cli:
+          type: string
+          description: >-
+            Where the kelso CLI is on the gateway's host, when the gateway's address leads only there and a bare kelso isn't
+            this CLI: an absolute path of letters, digits and . _ / - that goes into a command as it is. Absent otherwise.
     Passkey:
       type: object
       required: [id, name, created_at]
@@ -13491,24 +13496,32 @@ components:
           enum: [outside_ceiling, turned_off, no_oauth_app, needs_operator, unsupported]
           description: >-
             Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on.
-            no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its
-            secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
-        oauth_app: { type: string, enum: [own, host], description: "When offered: whose OAuth app the service's page will name." }
+            no_oauth_app, neither the app nor the host has one, and no other way is open. needs_operator, the host has to enter
+            the OAuth app's secret again, or to allow a server first. unsupported, kelso can't serve it from a pool yet.
+        oauth_app: { type: string, enum: [own, host], description: "When a way with the method oauth2 is offered: whose OAuth app the service's page will name." }
         sign_ins: { type: array, items: { $ref: "#/components/schemas/ManagedSignIn" }, description: "The ways in which the person can sign in, one or more. createConnectSession takes the id of one. While offered is absent, all that the connector has: a workspace may offer fewer. Absent when it isn't offered." }
     ManagedSignIn:
       type: object
-      required: [id, description, signs_in_as, asks_for, asks_to_write, default]
+      required: [id, description, method, signs_in_as, asks_for, asks_to_write, default]
       description: One way to sign in at a service. The texts are English words for people and may change; the id doesn't.
       properties:
         id: { type: string, description: "What createConnectSession takes as sign_in. It belongs to this connector." }
         description: { type: string, description: 'In a few words, such as "As yourself, only to read".' }
+        method:
+          type: string
+          enum: [oauth2, sealed]
+          description: >-
+            oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste
+            it on kelso's page, where their browser encrypts it for the pool's broker; the page needs JavaScript for that, and
+            asks for the server too where the service has several. The link, the return and the completion are the same.
         signs_in_as:
           type: string
           enum: [person, bot]
           description: >-
-            Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of
-            a workspace; for another the session fails with bot_already_connected.
-        asks_for: { type: array, items: { type: string }, description: "What the service will ask the person to allow, in kelso's words. The service words its own page." }
+            Whose account is connected: the person's own, or a bot. With oauth2 it is the bot of the OAuth app, which can be
+            connected by one user of a workspace; for another the session fails with bot_already_connected. With sealed it is a
+            bot of the person's, and person can also be the bot account that a pasted token belongs to.
+        asks_for: { type: array, items: { type: string }, description: "What the service will ask the person to allow, in kelso's words. The service words its own page. With sealed, what a token lets kelso do: it has the rights it was made with, and kelso can't make them smaller at the service." }
         asks_to_write:
           type: boolean
           description: >-
@@ -13553,7 +13566,8 @@ components:
       type: string
       enum: [created, started, awaiting_completion, completing, completed, failed, expired, cancelled]
       description: |
-        created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes.
+        created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes,
+        and a pasted token for 30, in which the person can correct it.
         awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
         are final and never change. x-kelso-transitions lists the states that may follow each.
       x-kelso-transitions:
@@ -13696,7 +13710,7 @@ components:
         sign_in: { type: string, description: "The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen." }
         reason:
           type: string
-          enum: [declined, other_account, already_connected, bot_already_connected, account_busy, account_limited, other_person, service_refused, service_unavailable, refresh_required, setup_error, kelso_error]
+          enum: [declined, other_account, already_connected, bot_already_connected, account_busy, account_limited, other_person, service_refused, service_unavailable, refresh_required, tries_exhausted, setup_error, kelso_error]
           description: |
             declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
             already_connected, the account belongs to another user's connection in this workspace; neither is named.
@@ -13707,7 +13721,8 @@ components:
             the session for another user than the one it was made for. service_refused, an administrator must approve
             first, or the service blocks the app. service_unavailable, the service failed or gave another error.
             refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
-            person has to connect again and agree to lasting access.
+            person has to connect again and agree to lasting access. tries_exhausted, the service refused five pasted tokens, or
+            too many servers were tried; the person can start again.
             setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
             kelso.
     ConnectSessionExpired:

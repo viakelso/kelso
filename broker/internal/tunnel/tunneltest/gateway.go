@@ -156,6 +156,14 @@ func Start(t testing.TB) *Gateway {
 	return g
 }
 
+// SetOrigin makes url the gateway's origin, while it goes on listening where it did.
+func (g *Gateway) SetOrigin(url string) {
+	g.mu.Lock()
+	g.URL = url
+	g.signBindingLocked()
+	g.mu.Unlock()
+}
+
 // Close drops every session and stops the server.
 func (g *Gateway) Close() {
 	g.DropAll()
@@ -178,7 +186,7 @@ func (g *Gateway) spki() []byte {
 }
 
 func (g *Gateway) signBindingLocked() {
-	o, _ := gatewayid.CanonicalOrigin(g.srv.URL)
+	o, _ := gatewayid.CanonicalOrigin(g.URL)
 	now := time.Now()
 	b, err := gatewayid.SignBinding(context.Background(), gatewayid.NewSigner(g.idKey), gatewayid.Binding{V: 1,
 		Origin: o, SPKI: [][]byte{g.spki()}, Iat: uint64(now.Add(-time.Minute).Unix()), //nolint:gosec // test time
@@ -292,7 +300,7 @@ func (g *Gateway) wellKnown(w http.ResponseWriter, _ *http.Request) {
 	if broken {
 		// A binding for another TLS key.
 		other := sha256.Sum256([]byte("another key"))
-		o, _ := gatewayid.CanonicalOrigin(g.srv.URL)
+		o, _ := gatewayid.CanonicalOrigin(g.URL)
 		now := time.Now()
 		g.mu.Lock()
 		d.TLSBinding, _ = gatewayid.SignBinding(context.Background(), gatewayid.NewSigner(g.idKey), gatewayid.Binding{V: 1,

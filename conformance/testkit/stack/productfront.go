@@ -373,9 +373,22 @@ func (s *Stack) OfferSlack(ctx context.Context, pool *PoolHost, t managed.Target
 	return s.offer(ctx, pool, t, client, false, "slack", "github")
 }
 
-// offer lets app connect the connectors, and sets the OAuth app of the first.
-func (s *Stack) offer(ctx context.Context, pool *PoolHost, t managed.Target, client fakes.Client, own bool, connectors ...string) error {
-	s.Fakes.OAuth.Register(client)
+// OfferMattermost lets app connect accounts of the fake Mattermost server with a token that the person pastes.
+func (s *Stack) OfferMattermost(ctx context.Context, pool *PoolHost, t managed.Target) error {
+	if err := s.connectSettings(ctx, t, "mattermost", "slack", "github"); err != nil {
+		return err
+	}
+	admitted, err := json.Marshal(map[string]any{"sign_in_servers": []any{map[string]any{"service": "mattermost", "mode": "list",
+		"servers": []string{"https://" + fakes.HostMattermost + ":443"}}}})
+	if err != nil {
+		return err
+	}
+	_, err = pool.Cmd(ctx, string(admitted), "pool", "sign-in-servers", "apply")
+	return err
+}
+
+// connectSettings lets app's customers connect the connectors.
+func (s *Stack) connectSettings(ctx context.Context, t managed.Target, connectors ...string) error {
 	settings, err := json.Marshal(map[string]any{"name": "Product", "return_urls": []string{t.ReturnURL}, "connectors": connectors, "accent": "#0055aa"})
 	if err != nil {
 		return err
@@ -384,7 +397,14 @@ func (s *Stack) offer(ctx context.Context, pool *PoolHost, t managed.Target, cli
 	if err != nil {
 		return err
 	}
-	if _, err := s.GatewayCommand(ctx, "admin", "managing-apps", "connect-settings", "--app", t.App.ClientID, "--file", file); err != nil {
+	_, err = s.GatewayCommand(ctx, "admin", "managing-apps", "connect-settings", "--app", t.App.ClientID, "--file", file)
+	return err
+}
+
+// offer lets app connect the connectors, and sets the OAuth app of the first.
+func (s *Stack) offer(ctx context.Context, pool *PoolHost, t managed.Target, client fakes.Client, own bool, connectors ...string) error {
+	s.Fakes.OAuth.Register(client)
+	if err := s.connectSettings(ctx, t, connectors...); err != nil {
 		return err
 	}
 	// The pool's host says which product the managing app is: consents are given to it.

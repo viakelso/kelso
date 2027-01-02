@@ -164,7 +164,7 @@ func TestConnectPortPendingCanonicalTargetNeedsPolicy(t *testing.T) {
 	second := first
 	second.Session, second.Connection = ids.New(ids.PrefixConnectSession), core.ConnectionID(ids.New(ids.PrefixConnection))
 	w.q(func(q *store.Queries) error {
-		if err := port.Prepare(w.ctx, q, w.wsp, &second); err != nil {
+		if _, err := port.Prepare(w.ctx, q, w.wsp, &second); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(second)
@@ -257,7 +257,7 @@ func TestConnectPortPublishedCanonicalTargetMayUseAnotherMajor(t *testing.T) {
 	next := target
 	next.Session, next.Connection = ids.New(ids.PrefixConnectSession), core.ConnectionID(ids.New(ids.PrefixConnection))
 	w.q(func(q *store.Queries) error {
-		if err := w.port.Prepare(w.ctx, q, w.wsp, &next); err != nil {
+		if _, err := w.port.Prepare(w.ctx, q, w.wsp, &next); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(next)

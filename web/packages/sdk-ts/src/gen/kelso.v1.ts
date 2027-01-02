@@ -5552,6 +5552,8 @@ export interface components {
             compose: boolean;
             /** @description No public authority vouches for the certificate the gateway serves here, so a CLI needs --tls-binding-only with the gateway identity. False too when a proxy serves the certificate: the gateway doesn't see that one. */
             private_ca: boolean;
+            /** @description Where the kelso CLI is on the gateway's host, when the gateway's address leads only there and a bare kelso isn't this CLI: an absolute path of letters, digits and . _ / - that goes into a command as it is. Absent otherwise. */
+            cli?: string;
         };
         Passkey: {
             id: string;
@@ -9401,12 +9403,12 @@ export interface components {
             /** @description Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later. */
             offered?: boolean;
             /**
-             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
+             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one, and no other way is open. needs_operator, the host has to enter the OAuth app's secret again, or to allow a server first. unsupported, kelso can't serve it from a pool yet.
              * @enum {string}
              */
             not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "needs_operator" | "unsupported";
             /**
-             * @description When offered: whose OAuth app the service's page will name.
+             * @description When a way with the method oauth2 is offered: whose OAuth app the service's page will name.
              * @enum {string}
              */
             oauth_app?: "own" | "host";
@@ -9420,11 +9422,16 @@ export interface components {
             /** @description In a few words, such as "As yourself, only to read". */
             description: string;
             /**
-             * @description Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+             * @description oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste it on kelso's page, where their browser encrypts it for the pool's broker; the page needs JavaScript for that, and asks for the server too where the service has several. The link, the return and the completion are the same.
+             * @enum {string}
+             */
+            method: "oauth2" | "sealed";
+            /**
+             * @description Whose account is connected: the person's own, or a bot. With oauth2 it is the bot of the OAuth app, which can be connected by one user of a workspace; for another the session fails with bot_already_connected. With sealed it is a bot of the person's, and person can also be the bot account that a pasted token belongs to.
              * @enum {string}
              */
             signs_in_as: "person" | "bot";
-            /** @description What the service will ask the person to allow, in kelso's words. The service words its own page. */
+            /** @description What the service will ask the person to allow, in kelso's words. The service words its own page. With sealed, what a token lets kelso do: it has the rights it was made with, and kelso can't make them smaller at the service. */
             asks_for: string[];
             /** @description Whether that includes writing. With false kelso only reads, whatever the service grants. An account that is first connected so stays read only in its workspace, also when it signs in again in another way, until the pool's host opens it. */
             asks_to_write: boolean;
@@ -9452,7 +9459,8 @@ export interface components {
             connection?: string;
         };
         /**
-         * @description created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes.
+         * @description created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes,
+         *     and a pasted token for 30, in which the person can correct it.
          *     awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
          *     are final and never change. x-kelso-transitions lists the states that may follow each.
          * @enum {string}
@@ -9540,12 +9548,13 @@ export interface components {
              *     the session for another user than the one it was made for. service_refused, an administrator must approve
              *     first, or the service blocks the app. service_unavailable, the service failed or gave another error.
              *     refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
-             *     person has to connect again and agree to lasting access.
+             *     person has to connect again and agree to lasting access. tries_exhausted, the service refused five pasted tokens, or
+             *     too many servers were tried; the person can start again.
              *     setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
              *     kelso.
              * @enum {string}
              */
-            reason: "declined" | "other_account" | "already_connected" | "bot_already_connected" | "account_busy" | "account_limited" | "other_person" | "service_refused" | "service_unavailable" | "refresh_required" | "setup_error" | "kelso_error";
+            reason: "declined" | "other_account" | "already_connected" | "bot_already_connected" | "account_busy" | "account_limited" | "other_person" | "service_refused" | "service_unavailable" | "refresh_required" | "tries_exhausted" | "setup_error" | "kelso_error";
         };
         /** @description A deadline passed. Nothing was connected. */
         ConnectSessionExpired: {

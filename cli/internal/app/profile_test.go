@@ -218,7 +218,11 @@ func TestLoginProfiles(t *testing.T) {
 		t.Fatalf("settings lost:\n%s", b)
 	}
 	// A login never moves a profile to another gateway.
-	p.fails(p.term("", "login", "--gateway", "https://other.example"), "signed_in_elsewhere", 4)
+	elsewhere := p.term("", "login", "--gateway", "https://other.example", "--gateway-identity", p.g.Fingerprint(), "--tls-binding-only")
+	p.fails(elsewhere, "signed_in_elsewhere", 4)
+	if want := "--profile <new> --gateway https://other.example --gateway-identity " + p.g.Fingerprint() + " --tls-binding-only"; !strings.Contains(elsewhere.errJSON(t)["hint"].(string), want) {
+		t.Fatalf("no %q in %s", want, elsewhere.err)
+	}
 	// A second profile needs --gateway. The one there was becomes default_profile, so bare commands keep
 	// using it; without a default, two profiles make resolution ambiguous outside folders.
 	p.fails(p.term("", "login", "--profile", "work"), "usage", 2)

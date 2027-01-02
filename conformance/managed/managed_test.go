@@ -84,7 +84,11 @@ func failures(t *testing.T, tg managed.Target) []managed.Failure {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return append(f, choice...)
+	pasted, err := managed.PastedToken(context.Background(), tg, managed.Pasted{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(append(f, choice...), pasted...)
 }
 
 // The fake follows design 37 and the contract, as far as the suite sees.

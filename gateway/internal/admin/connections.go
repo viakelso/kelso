@@ -28,6 +28,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 
@@ -35,7 +36,7 @@ import (
 )
 
 // SealSuite is the HPKE suite credentials are sealed with (pkg/hpke).
-const SealSuite = "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM"
+const SealSuite = hpke.SuiteName
 
 // localCeiling converts an API ceiling to the broker's.
 func localCeiling(c gen.Ceiling) (brokerlocal.Ceiling, error) {

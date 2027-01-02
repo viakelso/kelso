@@ -1082,7 +1082,7 @@ type LimitUsage struct {
 	Principal string `json:"principal"`
 }
 
-// ManagedConnectorOauthApp When offered: whose OAuth app the service's page will name.
+// ManagedConnectorOauthApp When a way with the method oauth2 is offered: whose OAuth app the service's page will name.
 type ManagedConnectorOauthApp string
 
 // ManagedOutcomeReachedService Whether a request of the call may have reached the service, as the call's own answer said it (Problem, reached_service). With status failed as that problem says; no with denied, expired and cancelled; unknown with state unknown_outcome. Absent for a call that ran (ok, tool_error), one that is still open, and a watch or subscription. Read a missing or any other value of a failed call as unknown.

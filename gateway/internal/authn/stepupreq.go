@@ -285,10 +285,22 @@ const secretShown = "a secret, set and not shown"
 // the request as sent, this value with it, so the line says what it is rather than that it isn't shown.
 const opaqueShown = "a protocol value, not a secret: bound as the request sends it"
 
+// opaqueLine is the line of the opaque value name: in words of its own for the two of a stored token, which a newcomer meets
+// first. Each still names its value and that the touch binds it.
+func opaqueLine(name string) string {
+	switch name {
+	case "sealed":
+		return name + ": the credential, encrypted so that only the broker reads it; bound as the request sends it"
+	case "number":
+		return name + ": a random number from the broker, so that this sealed credential can be stored only once; bound as the request sends it"
+	}
+	return name + ": " + opaqueShown
+}
+
 // rest is a details line for each value of obj (at path prefix) that the route's summary fields don't show, in key
 // order: a list item by item, anything else whole. An object some of whose members are summary fields
 // ("limits.watches") is gone into, so only its other members are added; a write-only value, and a top-level one the
-// route names opaque, is named, its value left to the request (opaqueShown).
+// route names opaque, is named, its value left to the request (opaqueLine).
 func rest(obj map[string]json.RawMessage, prefix, shown, opaque []string, writeOnly [][]string) []string {
 	var lines []string
 	for _, k := range slices.Sorted(maps.Keys(obj)) {
@@ -303,7 +315,7 @@ func rest(obj map[string]json.RawMessage, prefix, shown, opaque []string, writeO
 			continue
 		}
 		if len(prefix) == 0 && slices.Contains(opaque, k) {
-			lines = append(lines, name+": "+opaqueShown)
+			lines = append(lines, opaqueLine(name))
 			continue
 		}
 		if slices.ContainsFunc(shown, func(f string) bool { return strings.HasPrefix(f, name+".") }) {

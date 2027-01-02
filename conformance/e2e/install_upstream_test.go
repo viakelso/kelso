@@ -124,6 +124,7 @@ func (w *world) startBinaryInstall(args ...string) *binaryInstall {
 	all := append([]string{installScript, "--mode", "binary", "--origin", w.origin, "--dir", in.dir, "--prefix", in.prefix,
 		"--answers-from-stdin", "--listen", w.listen}, args...)
 	in.args = all[1:]
+	w.releasePort() // the installer refuses a port that somebody listens on
 	in.inst = w.start("install.sh", in.env, answers, "sh", all...)
 	// Runs before the world's stopAll: an installer stopped early leaves `kelso-broker join` holding its output, and
 	// the installer's own wait would never end. Its process tree (started here) is killed first.
@@ -184,7 +185,6 @@ func (in *binaryInstall) startGateway() {
 		w.t.Fatalf("local CA: %v", err)
 	}
 	w.caFile = w.file("ca.pem", append(append([]byte{}, w.ca.PEM...), self...))
-	w.releasePort()
 	w.gateway = w.start("kelso-gateway (installed unit)", w.baseEnv(in.dir), nil, "sh", "-c", gwRun)
 	w.enrol = in.wait(reEnrol.String(), 60*time.Second) // printed once the gateway answers
 }

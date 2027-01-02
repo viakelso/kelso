@@ -349,14 +349,33 @@ privacy, so it allows the output and warns that anyone who can read the file can
 address out of command arguments and masks complete endpoints in child diagnostics across writes. At EOF, only a
 partial scheme or host stays public; a partial path or query is masked too.
 
-If the gateway's certificate is self-signed and its basic constraints say that it is no authority, the command also gets `NODE_EXTRA_CA_CERTS` with a private temporary file that
-holds the one certificate the CLI verified on this gateway, deleted when the command ends. It is set only if the browser's
-address is at the gateway's host and the variable isn't set, also not to an empty value. A certificate signed by a private
-authority isn't passed on: Node needs the authority, which the CLI, trusting the gateway's identity, never verified, so the
-command says which file to name. Node applies the variable to every host, for the command and what it starts. A
-self-signed certificate that may sign others (`CA:TRUE`, openssl's default, or no basic constraints) would let the holder
-of the gateway's TLS key pose as any host towards this command, so it isn't passed on either: a note names the variable,
-the file and this meaning, the command runs, and the person decides.
+<a id="relay-in-the-cli"></a>**A certificate that a tool doesn't know.** A tool checks certificates against a list of its own, so it refuses a gateway with
+a self-signed certificate or one from a private authority. Then the command gets the address of a relay in the CLI instead
+(`ws://127.0.0.1:…/cdp?token=…`). The CLI checks the gateway for each connection as it does for its own, by the certificate
+or by the pinned identity and its TLS binding, and passes the bytes on. The command trusts nothing more than before, needs no
+setting, and never sees the gateway's token. A public certificate, or a browser at a provider, needs no relay. The CLI takes
+a certificate for public if it has verified it and the certificate carries proof of the public logs, which a private
+authority has no part in.
+
+- **Who can use the relay.** It listens on loopback only, where every user of the computer and, by guessing, a web page can
+  connect. So its address has a random secret. Whoever doesn't show it is refused before anything goes to the gateway,
+  and can't keep the connection open for more than a few seconds.
+- **The secret opens this one browser,** from this computer, while the command runs. Programs of the same user, and root, can
+  read it in the command's environment, as they can read the CLI's login; the relay doesn't protect against them.
+- **The end.** When the command ends, the relay takes no new connection, and the open ones have a second to pass on what a tool
+  said last. Then it cuts them, also one of a program that the command left behind, and the session is closed. When the session
+  ends first, the gateway cuts the connection and refuses new ones.
+- **Who can pose as the browser.** While the CLI runs, it keeps the port, so nobody else on the computer can take it. Once the
+  CLI has ended, anybody there can. A program that still knows the address and connects again then shows them the secret,
+  which opens nothing any more, and believes what they answer. That concerns a program that the command left behind, and the
+  command itself if the CLI was killed at once (SIGKILL, or a second Ctrl-C). Closing the terminal (SIGHUP) or SIGTERM ends
+  the command and the relay in order.
+- **When the gateway is away,** an open connection is cut, and a new one is answered with status 502 and a sentence that says
+  why. The address stays, so a tool that tries again goes on once the gateway is back. If somebody else answers in the
+  gateway's place, they get neither the gateway's token nor anything the tool says.
+- **Proxies.** The CLI goes to the gateway through `HTTPS_PROXY` as always. The command gets 127.0.0.1 added to `NO_PROXY`, or
+  a tool could send the relay's address to a proxy.
+- **Without a command** nothing stays that could relay. The address is the gateway's, and a note says that a tool may refuse it.
 
 One live wrapper owns an identical local request: an operating-system file lock in the login's private state folder,
 keyed by login, profile and purpose, stays held while it waits or runs. A second wrapper refuses before opening anything;

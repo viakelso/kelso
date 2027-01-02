@@ -19,13 +19,7 @@ import (
 )
 
 func main() {
-	// SIGTERM too: MCP clients stop `kelso mcp` with it, and a download in flight must remove its temporary file.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	go func() {
-		// After the first Ctrl-C the default handling comes back, so a second one ends the program whatever it does.
-		<-ctx.Done()
-		stop()
-	}()
+	ctx, stop := interruptible()
 	code := app.Run(ctx, app.Env{
 		Args:       os.Args[1:],
 		Stdin:      os.Stdin,
@@ -41,6 +35,27 @@ func main() {
 	})
 	stop()
 	os.Exit(code)
+}
+
+// interruptible is a context that ends when somebody ends the program. After the first Ctrl-C the default handling comes
+// back, so a second one ends the program whatever it does.
+func interruptible() (context.Context, context.CancelFunc) {
+	// SIGTERM too: MCP clients stop `kelso mcp` with it, and a download in flight must remove its temporary file.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// A terminal that closes sends SIGHUP, often twice, from the shell and from the system: the second must not end the
+	// program while it still stops a command and closes its browser. Under nohup the program goes on.
+	if hup := make(chan os.Signal, 1); !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(hup, syscall.SIGHUP)
+		go func() {
+			<-hup
+			stop()
+		}()
+	}
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	return ctx, stop
 }
 
 // readSecret reads a line from the terminal without echo. On Ctrl-C it puts the terminal back as it was and returns.

@@ -8,16 +8,17 @@ import (
 	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/pkg/brokerlocal"
-	"viakelso.com/kelso/pkg/netguard"
 )
 
 type poolInputServer struct{ pool.SignInServer }
 
+// inputServerError is what a person who typed the server may know. A name that leads to an address where nothing may be sent gets the
+// same code as one that doesn't exist: otherwise whoever can type names here could list those of the pool host's own network.
 func inputServerError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, pool.ErrDestinationNotAdmitted) || errors.Is(err, netguard.ErrBlocked) {
+	if errors.Is(err, pool.ErrDestinationNotAdmitted) {
 		return &state.ChangeError{Code: "destination_not_admitted"}
 	}
 	return &state.ChangeError{Code: brokerlocal.CodeEndpointUnreachable}

@@ -69,6 +69,31 @@ type DB struct {
 // QuotedSchema is Schema quoted as an SQL identifier, for statements that name it.
 func (d *DB) QuotedSchema() string { return pgx.Identifier{d.Schema}.Sanitize() }
 
+// Holding returns the tables of the schema in which a row's text contains s, also inside JSON and, as UTF-8, in bytes.
+func (d *DB) Holding(ctx context.Context, s string) ([]string, error) {
+	rows, err := d.Admin.Query(ctx, `SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relkind = 'r' ORDER BY 1`, d.Schema)
+	if err != nil {
+		return nil, err
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	for _, t := range tables {
+		var n int
+		// Bytes show as hexadecimal digits in a row's text.
+		err := d.Admin.QueryRow(ctx, `SELECT count(*) FROM `+pgx.Identifier{d.Schema, t}.Sanitize()+` t WHERE strpos(t::text, $1) > 0 OR strpos(t::text, encode(convert_to($1, 'UTF8'), 'hex')) > 0`, s).Scan(&n)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", t, err)
+		}
+		if n > 0 {
+			found = append(found, t)
+		}
+	}
+	return found, nil
+}
+
 // Columns lists the "table.column" names of the schema's columns whose name matches the POSIX regular expression re,
 // for tests outside the store that check the migrated schema (only the store and testkit touch SQL).
 func (d *DB) Columns(ctx context.Context, re string) ([]string, error) {

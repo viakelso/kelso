@@ -19,7 +19,7 @@ import (
 
 // A correct product passes its whole suite on a real gateway with a real pool: its customers connect GitHub on the
 // gateway's page, with the host's OAuth app and with one of the product's own, and their accounts work. At Slack the product
-// chooses how they sign in.
+// chooses how they sign in, and at Mattermost they paste a token, which nothing of the gateway's ever holds in clear.
 func TestProductOnARealGateway(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end processes")
@@ -33,7 +33,7 @@ func TestProductOnARealGateway(t *testing.T) {
 	dir = filepath.Join(dir, "s")
 	var log bytes.Buffer
 	s, err := stack.Start(t.Context(), stack.Config{Root: repoRoot, Dir: dir, DatabaseURL: db.AdminDSN(),
-		Bins: stack.Bins{Gateway: bins.Gateway, Broker: bins.Broker}, Connectors: []string{"github", "slack"}, Log: &log})
+		Bins: stack.Bins{Gateway: bins.Gateway, Broker: bins.Broker}, Connectors: []string{"github", "slack", "mattermost"}, Log: &log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +123,31 @@ func TestProductOnARealGateway(t *testing.T) {
 	}
 	for _, f := range findings {
 		t.Error(f)
+	}
+
+	if err := s.OfferMattermost(t.Context(), pool, target); err != nil {
+		t.Fatal(err)
+	}
+	done = measure("pasting a token")
+	findings, err = managed.PastedToken(t.Context(), target, managed.Pasted{Server: fakes.HostMattermost, Token: fakes.MattermostToken})
+	done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		t.Error(f)
+	}
+	for _, token := range []string{fakes.MattermostToken, "no-such-token"} {
+		tables, err := s.DB.Holding(t.Context(), token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tables) > 0 {
+			t.Errorf("the gateway's database holds a pasted token in %v", tables)
+		}
+	}
+	if tables, err := s.DB.Holding(t.Context(), fakes.HostMattermost); err != nil || len(tables) == 0 {
+		t.Errorf("the database doesn't say where the token went, so the search finds nothing at all: %v", err)
 	}
 	if s.Gateway.Raced() || pool.Run.Raced() || s.Gateway.Leaked() || pool.Run.Leaked() {
 		t.Fatal("gateway or broker raced or leaked a canary")

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
-	"viakelso.com/kelso/pkg/netguard"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 type serverWorld struct {
@@ -51,7 +52,7 @@ func serverAdmissionError(err error) error {
 		return nil
 	}
 	code := brokerlocal.CodeEndpointUnreachable
-	if errors.Is(err, pool.ErrDestinationNotAdmitted) || errors.Is(err, netguard.ErrBlocked) {
+	if errors.Is(err, pool.ErrDestinationNotAdmitted) {
 		code = "destination_not_admitted"
 	}
 	return &state.ChangeError{Code: code}
@@ -710,4 +711,89 @@ func TestGitLabAdmissionWithdrawnDuringOptionalMetadataStillRefusesStaging(t *te
 	case <-ctx.Done():
 		t.Fatal("staging did not finish after withdrawal")
 	}
+}
+
+// A gateway proposes the connection before the person has typed their server. Over the tunnel only a personal one in a pool's store
+// may leave it open, and until a token is activated it leads nowhere.
+func TestServerIsChosenWithTheStagedToken(t *testing.T) {
+	w := stagedServerWorld(t, "mattermost", nil)
+	local := w.action(t, "cse_template").Staging.Connection
+	template, _, err := w.state.Record(local)
+	must(t, err)
+	m, _ := w.state.Manifests().Get("mattermost", 1)
+	propose := func(s *state.State, host, scope string) (string, string) {
+		rec := template
+		rec.ID, rec.Scope, rec.Config = "con_"+strings.ToLower(rand.Text()), scope, map[string]string{"host": host}
+		if scope != brokerlocal.ScopePersonal {
+			rec.Owner = ""
+		}
+		rec.Fence, err = manifest.ResolveFence(m.Manifest, rec.Config)
+		must(t, err)
+		raw, err := brokerlocal.Marshal(rec)
+		must(t, err)
+		return rec.ID, s.Apply(w.ctx, &brokerv1.ChangeProposal{ChangeId: "chg_" + rand.Text(), Kind: brokerv1.ChangeProposal_CREATE, ConnectionId: rec.ID, Object: raw}).Code
+	}
+	for what, p := range map[string][2]string{"a server of the gateway's choice": {w.host, brokerlocal.ScopePersonal},
+		"another server that can't exist": {"other.invalid", brokerlocal.ScopePersonal}, "a shared connection": {brokerlocal.ServerNotChosen, brokerlocal.ScopeShared}} {
+		if _, code := propose(w.state, p[0], p[1]); code != brokerlocal.CodeFenceRequiresLocal {
+			t.Errorf("%s: %q", what, code)
+		}
+	}
+	id, code := propose(w.state, brokerlocal.ServerNotChosen, brokerlocal.ScopePersonal)
+	if code != "" {
+		t.Fatalf("without a server: %s", code)
+	}
+	a := stageAction(id, "cse_later")
+	a.StagingBegin.Authorization = "token"
+	a.StagingInput = &brokerv1.StagingInput{TryId: "unset", Config: map[string]string{"host": brokerlocal.ServerNotChosen}}
+	if got := w.stagingCall(a); got.Refusal != "destination_not_admitted" {
+		t.Errorf("the open server as the person's: %s", got)
+	}
+	a.StagingInput = &brokerv1.StagingInput{TryId: "first", Config: map[string]string{"host": w.host}}
+	submit := sealInput(t, w.hostWorld, w.key, a, stagedResult(t, w.stagingCall(a), "begun"), w.token)
+	stagedResult(t, w.stagingCall(submit), "staged")
+	stagedResult(t, w.stagingCall(inputNext(submit, grant.OpStagingActivate)), "activated")
+	must(t, w.read(t, id))
+
+	ms, err := state.EmbeddedManifests()
+	must(t, err)
+	ordinary := newWorldHostSealingConfig(t, ms, nil, false, nil, w.key, nil)
+	if _, code := propose(ordinary.state, brokerlocal.ServerNotChosen, brokerlocal.ScopePersonal); code != brokerlocal.CodeFenceRequiresLocal {
+		t.Errorf("an ordinary broker: %q", code)
+	}
+}
+
+// At GitLab a person may sign in again to an account in the other way: the connection stays, and its credential changes.
+func TestGitLabChangesBetweenATokenAndOAuth(t *testing.T) {
+	w := stagedServerWorld(t, "gitlab", nil)
+	_, err := w.apps.SetSecret(w.ctx, "gitlab", fakes.GitLabClient.ID, "", []string{"https://" + fakes.HostGitLab}, []byte(fakes.GitLabClient.Secret))
+	must(t, err)
+	must(t, w.apps.Allow("gitlab", fakes.GitLabClient.ID, managingApp, true))
+	a := w.action(t, "cse_token")
+	id := a.Staging.Connection
+	paste := func(a *brokerv1.CredentialAction) *brokerv1.StagingResult {
+		submit := sealInput(t, w.hostWorld, w.key, a, stagedResult(t, w.stagingCall(a), "begun"), w.token)
+		stagedResult(t, w.stagingCall(submit), "staged")
+		return stagedResult(t, w.stagingCall(inputNext(submit, grant.OpStagingActivate)), "activated")
+	}
+	first := paste(a)
+	if first.Connection != id {
+		t.Fatalf("connected: %s", first)
+	}
+	// As the gateway does it, each sign-in has a proposed record of its own.
+	rec, err := w.state.LocalAddConnection(w.ctx, state.LocalConnection{Connector: "gitlab", Major: 1, Scope: brokerlocal.ScopePersonal, Owner: usrA, Config: map[string]string{"host": w.host}})
+	must(t, err)
+	signIn := stageAction(rec.ID, "cse_oauth")
+	signIn.StagingBegin.Authorization, signIn.StagingBegin.Reconnect = "oauth_app", id
+	w.stage(signIn)
+	if got := stagedResult(t, w.stagingCall(nextStageAction(signIn, grant.OpStagingActivate)), "activated"); got.Connection != id || got.Account.Id != first.Account.Id {
+		t.Fatalf("from a token to OAuth: %s", got)
+	}
+	must(t, w.read(t, id))
+	again := w.action(t, "cse_token_again")
+	again.StagingBegin.Reconnect = id
+	if got := paste(again); got.Connection != id || got.Account.Id != first.Account.Id {
+		t.Fatalf("from OAuth to a token: %s", got)
+	}
+	must(t, w.read(t, id))
 }
