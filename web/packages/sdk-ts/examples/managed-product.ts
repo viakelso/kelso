@@ -103,6 +103,8 @@ export interface ProductOptions {
   now?: () => Date;
   /** How long to wait before asking for a workspace again, in ms. */
   poll?: number;
+  /** How long openWorkspace waits for a new workspace in all, in ms. Without an end a pool that is missing would hang a request. */
+  wait?: number;
 }
 
 interface Token {
@@ -122,12 +124,13 @@ export class Product {
 
   /**
    * openWorkspace makes the customer's workspace, or finds the one it has, and waits until it is active. One in any other
-   * state is thrown as NotActive: a suspended one comes back, and one in deletion may be restored, so neither is a reason
-   * to forget it.
+   * state is thrown as NotActive: one still creating may only need longer, a suspended one comes back, and one in deletion
+   * may be restored, so none is a reason to forget it.
    */
   async openWorkspace(customer: string): Promise<Workspace> {
     let ws = await this.manage<Workspace>("POST", "/v1/managed-workspaces", { external_id: customer });
-    while (ws.state === "creating") {
+    const end = Date.now() + (this.o.wait ?? 60_000);
+    while (ws.state === "creating" && Date.now() < end) {
       await new Promise((r) => setTimeout(r, this.o.poll ?? 1000));
       ws = await this.manage<Workspace>("GET", `/v1/managed-workspaces/${seg(ws.id)}`);
     }
@@ -163,6 +166,11 @@ export class Product {
   /** removeUser repeats the product's durable removal order, including one confirmed before a restore. */
   removeUser(ws: string, user: string): Promise<Schemas["ManagedUser"]> {
     return this.manage("DELETE", `/v1/managed-workspaces/${seg(ws)}/users/${seg(user)}`);
+  }
+
+  /** connectors says what can be connected in this workspace, in which ways, and why something can't. */
+  async connectors(ws: string): Promise<Schemas["ManagedConnector"][]> {
+    return (await this.manage<{ items: Schemas["ManagedConnector"][] }>("GET", `/v1/managed-workspaces/connectors?workspace=${seg(ws)}`)).items;
   }
 
   // --- Connecting an account: three duties (37 What each side must do) ----------------------------------------------

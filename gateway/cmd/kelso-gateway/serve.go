@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1036,7 +1038,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Compose: compose, PrivateCA: g.privateCA, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
+	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Compose: compose, PrivateCA: g.privateCA, CLI: pagesCLI(os.Getenv("KELSO_CLI"), cfg.Origin), Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
 		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed, Connect: g.connect, ConnectSessionOf: adm.ConnectSessionOf, BackupDays: f.backupDays,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
@@ -1344,6 +1346,19 @@ func (g *gateway) watchHistory(ctx context.Context, every time.Duration) error {
 		}
 	}
 }
+
+// pagesCLI is the CLI's path for the web pages' commands: only where the gateway's address leads to this host alone, since
+// any other computer has a CLI of its own and needn't learn a path of this one, and only a path that is one word in
+// every shell.
+func pagesCLI(path, origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil || !isLoopback(u.Hostname()) && !strings.HasSuffix(u.Hostname(), ".localhost") || !plainPath.MatchString(path) {
+		return ""
+	}
+	return path
+}
+
+var plainPath = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+$`)
 
 func isLoopback(host string) bool {
 	if host == "localhost" {

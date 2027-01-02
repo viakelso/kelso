@@ -34,6 +34,7 @@ export function useFirstAccountAccess(enabled: boolean, onChange: () => void) {
     const lines = [...stepUpLines(t, names, base, draft, actionChanges(before, after), after.summary, serviceNames(after), stillStopped(t, brokers)), ...(after.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.keeps_settings) }] : []), { label: "Applies to", value: "This workspace's defaults, including later connections. Existing connection settings and policy refusals still apply." }];
     const result = await api.putPermissions(draft, view.etag ?? "", "en", after.widening ? stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: "en", lines }) : undefined);
     setSaved(result);
+    setChoice(selected); // stays marked: these settings are in force now, and the connection still needs its confirmation
   };
   const fields = !enabled ? null : (
     <div className="flex flex-col gap-3" data-testid="first-account-access">
@@ -49,9 +50,9 @@ export function useFirstAccountAccess(enabled: boolean, onChange: () => void) {
           {selected ? <p className="text-sm text-muted-foreground">This sets the workspace's defaults, including later connections. Existing connection settings stay. <Link to="/settings/permissions" className="underline underline-offset-4">Choose stricter or custom settings</Link>.</p> : null}
         </>}
         <ErrorAlert error={loaded.error} />
-        {saved ? <Alert role="status">{changed ? "Your previous permission choice was saved; the choice above is not saved until you continue." : "Permission settings were saved. If connecting fails, they stay saved; you can change them in What agents may do."}</Alert> : null}
+        {saved ? <Alert role="status">{changed ? "Your previous permission choice was saved; the choice above is not saved until you continue." : "1 of 2 saved. Permission settings were saved. Now confirm the connection, 2 of 2. If that fails, they stay saved; you can change them in What agents may do."}</Alert> : null}
       </> : <p>The workspace's permission settings apply. Whoever manages them decides what agents may do.</p>}
     </div>
   );
-  return { fields, save, ready: !enabled || !mayEdit || !!view };
+  return { fields, save, saved: !!saved && !changed, ready: !enabled || !mayEdit || !!view };
 }

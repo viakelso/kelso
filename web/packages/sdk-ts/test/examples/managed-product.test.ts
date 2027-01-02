@@ -164,9 +164,10 @@ describe("the sample product", () => {
   // Calls into a suspended workspace fail one by one, and a product that took it for a usable one would show them as errors
   // of the service; one in deletion would get new connections that can't be made.
   it("gives a workspace only once it is active, and shows any other state", async () => {
-    const open = async (...states: string[]) => {
+    const open = async (...states: string[]) => (await opening({}, ...states));
+    const opening = async (more: Partial<ProductOptions>, ...states: string[]) => {
       const answer = (s: string) => [200, { id: ws, state: s, history: h1 }] as Answer;
-      const { product } = await setup({ "POST /v1/managed-workspaces": () => answer(states[0]!), [`GET /v1/managed-workspaces/${ws}`]: (_, n) => answer(states[n]!) });
+      const { product } = await setup({ "POST /v1/managed-workspaces": () => answer(states[0]!), [`GET /v1/managed-workspaces/${ws}`]: (_, n) => answer(states[n] ?? states.at(-1)!) }, undefined, more);
       return product.openWorkspace("customer-1");
     };
     expect(await open("creating", "creating", "active")).toMatchObject({ id: ws, state: "active" });
@@ -175,6 +176,8 @@ describe("the sample product", () => {
       expect(e, states.join()).toBeInstanceOf(NotActive);
       expect((e as NotActive).workspace.state).toBe(states.at(-1));
     }
+    // A pool that doesn't take the app never makes it active.
+    await expect(opening({ wait: 20 }, "creating")).rejects.toMatchObject({ name: "NotActive", workspace: { state: "creating" } });
   });
 
   it("stops after a second unauthenticated, with a new assertion and the same Idempotency-Key", async () => {

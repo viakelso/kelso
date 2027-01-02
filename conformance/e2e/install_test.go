@@ -18,6 +18,7 @@ import (
 	"io"
 	"maps"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -583,7 +585,6 @@ if [ -n "${FAKE_SCRIPTS:-}" ]; then
 	exit 0
 fi
 # Compose prefers the environment to .env: the installer's own KELSO_DATABASE_URL must not reach it.
-[ -z "${KELSO_BROKER_NETWORK:-}" ] || { echo "fake docker: KELSO_BROKER_NETWORK leaked into compose" >&2; exit 1; }
 [ -z "${KELSO_DATABASE_URL:-}" ] || { echo "fake docker: KELSO_DATABASE_URL leaked into compose" >&2; exit 1; }
 stdin() { got=$(cat); [ -z "$got" ] || printf 'STDIN %s\n' "$got" >>"$log"; }
 case "$*" in
@@ -809,7 +810,7 @@ func TestInstallerComposeFlow(t *testing.T) {
 		for _, line := range []string{
 			"KELSO_VERSION=v0.0.0-e2e", "KELSO_GATEWAY_IMAGE=" + testImages["kelso-gateway"],
 			"KELSO_BROKER_IMAGE=" + testImages["kelso-broker"], "KELSO_ORIGIN=" + origin, "KELSO_PORT=9443",
-			"KELSO_BIND=127.0.0.1", "KELSO_BROKER_NETWORK=service:gateway",
+			"KELSO_BIND=127.0.0.1",
 		} {
 			if !strings.Contains(string(envb), line+"\n") {
 				t.Errorf(".env lacks %s:\n%s", line, envb)
@@ -883,10 +884,9 @@ func TestInstallerComposeFlow(t *testing.T) {
 		// A re-run upgrades: same identity, no new join (the broker's enrolment is kept), the services restarted.
 		before := len(calls)
 		out, err = runInstaller(t, env, "", args...)
-		if err != nil || !strings.Contains(out, "Upgraded to kelso v0.0.0-e2e\nGateway identity: "+fakeGID+"\n\nDone\nOpen kelso:\n\n    "+origin+"\n\n"+
-			"The pages' commands call the CLI kelso. To use that name in this terminal:\n\n    export PATH='"+dir+"':\"$PATH\"\n\n"+
-			"Sign in with the CLI:\n\n    "+dir+"/kelso login --gateway "+origin+" --gateway-identity "+fakeGID+" --tls-binding-only\n") ||
-			strings.Contains(out, "Join command") {
+		if err != nil || !strings.Contains(out, "Already on kelso v0.0.0-e2e\nGateway identity: "+fakeGID+"\n\nFor later\n") ||
+			!strings.Contains(out, "\nSign in with the CLI:\n\n    "+dir+"/kelso login --gateway "+origin+" --gateway-identity "+fakeGID+" --tls-binding-only\n") ||
+			!strings.HasSuffix(strings.TrimSpace(out), "\n\nDone\nOpen kelso:\n\n    "+origin) || strings.Contains(out, "Join command") {
 			t.Fatalf("re-run: %v\n%s", err, out)
 		}
 		calls = readLog(t, log)[before:]
@@ -1080,6 +1080,18 @@ func TestInstallerComposeFlow(t *testing.T) {
 	})
 }
 
+// The shell of macOS (bash 3.2), in a UTF-8 locale, takes the first byte of a letter outside ASCII into the name before it,
+// so "$ORIGIN…" stopped the installer there.
+func TestInstallerEndsNamesBeforeOtherLetters(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot, "deploy", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := regexp.MustCompile(`\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]`).FindString(string(b)); m != "" {
+		t.Errorf("%q: write the name in braces", m)
+	}
+}
+
 // TestComposeImagesArePinned: every image the compose file and the Dockerfile use is pinned by digest, or is a
 // variable the installer fills from the verified manifest (which it checks is a digest); every service is hardened.
 func TestComposeImagesArePinned(t *testing.T) {
@@ -1128,8 +1140,9 @@ func TestComposeImagesArePinned(t *testing.T) {
 	}
 }
 
-// TestComposeBrokerNetwork: the broker's container is on the edge network, away from Postgres, whenever the gateway is
-// reachable beyond this host's loopback; compose.yaml has no default, so a hand-written .env has to choose.
+// TestComposeBrokerNetwork: the broker's container is on the edge network alone, away from Postgres, whatever the
+// origin, and dials the gateway's container where the origin leads to loopback. Sharing the gateway's network namespace
+// would cut it off at every restart of the gateway.
 func TestComposeBrokerNetwork(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -1139,24 +1152,30 @@ func TestComposeBrokerNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), `network_mode: "${KELSO_BROKER_NETWORK:?`) {
-		t.Fatal("compose.yaml doesn't take the broker's network from .env")
+	_, broker, _ := strings.Cut(string(b), "\n  broker:\n")
+	broker, _, _ = strings.Cut(broker, "\nsecrets:\n")
+	for _, want := range []string{"\n    networks: [edge]\n", "\n      KELSO_BROKER_GATEWAY_HOST: gateway\n"} {
+		if !strings.Contains(broker, want) {
+			t.Errorf("compose.yaml's broker lacks %q", want)
+		}
+	}
+	if regexp.MustCompile(`(?m)^\s+network_mode:`).Match(b) {
+		t.Error("a service shares another one's network namespace")
 	}
 	r := newRelease(t)
-	for _, tc := range []struct{ origin, listen, project, want string }{
-		{"https://kelso.example.org:8443", "", "", "kelso_edge"},
-		{"https://kelso.example.org:8443", "", "other", "other_edge"},
-		{"https://192.0.2.7:8443", "192.0.2.7:8443", "", "kelso_edge"},
-		{"https://kelso.example.org:8443", "127.0.0.1:8443", "", "service:gateway"},
-		{"https://localhost:8443", "", "", "service:gateway"},
-		{"https://kelso.localhost:8443", "", "", "service:gateway"},
-		{"https://[::1]:8443", "", "", "service:gateway"},
+	for _, tc := range []struct{ origin, listen, project string }{
+		{"https://kelso.example.org:8443", "", ""},
+		{"https://kelso.example.org:8443", "", "other"},
+		{"https://192.0.2.7:8443", "192.0.2.7:8443", ""},
+		{"https://kelso.example.org:8443", "127.0.0.1:8443", ""},
+		{"https://localhost:8443", "", ""},
+		{"https://kelso.localhost:8443", "", ""},
+		{"https://[::1]:8443", "", ""},
 	} {
 		home := t.TempDir()
 		dir := filepath.Join(home, "kelso")
 		// docker pulls nothing, which ends the install right after .env is written.
-		env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker}),
-			"KELSO_BROKER_NETWORK=from-the-shell")
+		env := installEnv(t, home, r, map[string]string{"docker": projectsDocker, "curl": noListener})
 		if tc.project != "" {
 			env = append(env, "COMPOSE_PROJECT_NAME="+tc.project)
 		}
@@ -1166,11 +1185,33 @@ func TestComposeBrokerNetwork(t *testing.T) {
 		}
 		out, _ := runInstaller(t, env, "", args...)
 		got, _ := os.ReadFile(filepath.Join(dir, ".env"))
-		if !strings.Contains(string(got), "\nKELSO_BROKER_NETWORK="+tc.want+"\n") || !strings.HasPrefix(string(got), "COMPOSE_PROJECT_NAME="+cmp.Or(tc.project, "kelso")+"\n") {
-			t.Errorf("%s %s: want %s and the project in .env:\n%s\n%s", tc.origin, tc.listen, tc.want, got, out)
+		// The pages' commands get the CLI's path where they can only be read on this computer.
+		cli := ""
+		if h := strings.TrimPrefix(tc.origin, "https://"); strings.Contains(h, "localhost") || strings.HasPrefix(h, "[::1]") {
+			cli = regexp.MustCompile(`The kelso CLI is (\S+)`).FindStringSubmatch(out)[1]
+		}
+		if !strings.Contains(string(got), "\nKELSO_CLI='"+cli+"'\n") {
+			t.Errorf("%s: want the CLI %q in .env:\n%s", tc.origin, cli, got)
+		}
+		if !strings.HasPrefix(string(got), "COMPOSE_PROJECT_NAME="+cmp.Or(tc.project, "kelso")+"\n") {
+			t.Errorf("%s %s: want the project in .env:\n%s\n%s", tc.origin, tc.listen, got, out)
 		}
 	}
 }
+
+// freeAddr is an address of this machine with a port that nothing listens on: the installer refuses a taken one.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	addr, release, err := testkit.ReserveAddr("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	return addr
+}
+
+// noListener is a curl that reaches nobody: the port an install wants is free, whatever this machine runs.
+const noListener = "#!/bin/sh\nexit 7\n"
 
 // projectsDocker is a docker that pulls nothing, which ends an install right after its files are written. Its containers
 // are FAKE_CONTAINERS, lines of a project, a tab and the folder it was started from; its volumes' projects FAKE_VOLUMES.
@@ -1224,7 +1265,7 @@ func TestInstallerSharesNoComposeProject(t *testing.T) {
 			if tc.other {
 				writeFile(t, filepath.Join(home, "other", "compose.yaml"), nil)
 			}
-			env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker}), "FAKE_CONTAINERS="+in(tc.containers), "FAKE_VOLUMES="+tc.volumes)
+			env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker, "curl": noListener}), "FAKE_CONTAINERS="+in(tc.containers), "FAKE_VOLUMES="+tc.volumes)
 			if tc.shell != "" {
 				env = append(env, "COMPOSE_PROJECT_NAME="+tc.shell)
 			}
@@ -1254,7 +1295,7 @@ func TestInstallerSharesNoComposeProject(t *testing.T) {
 		}
 		dir := filepath.Join(home, "kelso")
 		writeFile(t, filepath.Join(dir, ".env"), []byte(named))
-		env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker}), "FAKE_CONTAINERS=kelso\t"+closed+"/kelso\n")
+		env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker, "curl": noListener}), "FAKE_CONTAINERS=kelso\t"+closed+"/kelso\n")
 		if out, err := runInstaller(t, env, "", "--mode", "compose", "--dir", dir, "--answers-from-stdin"); err == nil || !strings.Contains(out, "belongs to another folder too") {
 			t.Fatalf("installer: %v\n%s", err, out)
 		}
@@ -1281,7 +1322,7 @@ func TestInstallerFindsAnOldComposeProject(t *testing.T) {
 			dir := filepath.Join(home, "kelso")
 			before := "KELSO_ORIGIN=https://kelso.example.org:8443\nKELSO_BROKER_NETWORK=" + tc.network + "\n"
 			writeFile(t, filepath.Join(dir, ".env"), []byte(before))
-			env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker}), "FAKE_CONTAINERS="+strings.ReplaceAll(tc.containers, "HOME", home))
+			env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker, "curl": noListener}), "FAKE_CONTAINERS="+strings.ReplaceAll(tc.containers, "HOME", home))
 			if tc.shell != "" {
 				env = append(env, "COMPOSE_PROJECT_NAME="+tc.shell)
 			}
@@ -1320,14 +1361,14 @@ func TestInstallerKeepsItsComposeProject(t *testing.T) {
 			writeFile(t, filepath.Join(dir, ".env"), []byte(tc.env+"KELSO_ORIGIN="+origin+"\n"))
 			writeFile(t, filepath.Join(dir, "kelso-gateway"), []byte(tc.script))
 			// docker pulls nothing, which ends the install right after the files are written.
-			env := installEnv(t, home, r, map[string]string{"docker": projectsDocker})
+			env := installEnv(t, home, r, map[string]string{"docker": projectsDocker, "curl": noListener})
 			if tc.shell != "" {
 				env = append(env, "COMPOSE_PROJECT_NAME="+tc.shell)
 			}
 			out, _ := runInstaller(t, env, "", "--mode", "compose", "--dir", dir, "--answers-from-stdin")
 			got, _ := os.ReadFile(filepath.Join(dir, ".env"))
 			script, _ := os.ReadFile(filepath.Join(dir, "kelso-gateway"))
-			if !strings.Contains(string(got), "COMPOSE_PROJECT_NAME="+tc.want+"\n") || !strings.Contains(string(got), "KELSO_BROKER_NETWORK="+tc.want+"_edge\n") ||
+			if !strings.Contains(string(got), "COMPOSE_PROJECT_NAME="+tc.want+"\n") || strings.Contains(string(got), "KELSO_BROKER_NETWORK") ||
 				strings.Contains(string(script), "export COMPOSE_PROJECT_NAME") || !strings.Contains(out, tc.says) || tc.says == "" && strings.Contains(out, "project name") {
 				t.Fatalf("want the project %s:\n%s\n%s\n%s", tc.want, got, script, out)
 			}
@@ -1336,7 +1377,7 @@ func TestInstallerKeepsItsComposeProject(t *testing.T) {
 	t.Run("no name for Compose", func(t *testing.T) {
 		home := t.TempDir()
 		dir := filepath.Join(home, "kelso")
-		env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker}), "COMPOSE_PROJECT_NAME=My Project")
+		env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker, "curl": noListener}), "COMPOSE_PROJECT_NAME=My Project")
 		out, err := runInstaller(t, env, "", "--mode", "compose", "--dir", dir, "--answers-from-stdin")
 		if _, statErr := os.Stat(dir); err == nil || !strings.Contains(out, "COMPOSE_PROJECT_NAME takes lower-case letters") || !os.IsNotExist(statErr) {
 			t.Fatalf("installer: %v, folder: %v\n%s", err, statErr, out)
@@ -1378,6 +1419,273 @@ func TestInstallerRefusesARepository(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestInstallerChecksThePort: a port that another program has stops a new install before anything is written, and the
+// message names an address that works. An installation that holds its port itself goes on; one whose port somebody else
+// took says so, and how to start over only while its database says that it holds nothing and its Compose project is this
+// folder's alone. A database that can't be asked is said to be one to look at first.
+func TestInstallerChecksThePort(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("end-to-end: needs the built binaries")
+	}
+	r := newRelease(t)
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	go func() {
+		for {
+			c, err := taken.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	port := strconv.Itoa(taken.Addr().(*net.TCPAddr).Port)
+	origin := "https://localhost:" + port
+	hint := regexp.MustCompile(`--origin https://localhost:(\d+)`)
+	free := func(t *testing.T, out string) {
+		t.Helper()
+		m := hint.FindStringSubmatch(out)
+		if m == nil || m[1] == port {
+			t.Fatalf("no other address is named:\n%s", out)
+		}
+		l, err := net.Listen("tcp", "127.0.0.1:"+m[1])
+		if err != nil {
+			t.Fatalf("the address named is taken too: %v", err)
+		}
+		_ = l.Close()
+	}
+	for _, mode := range []string{"compose", "binary"} {
+		t.Run("new, "+mode, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, "kelso")
+			out, err := runInstaller(t, installEnv(t, home, r, map[string]string{"docker": projectsDocker}), "", "--mode", mode, "--systemd", "none",
+				"--prefix", filepath.Join(home, "bin"), "--dir", dir, "--origin", origin, "--answers-from-stdin")
+			if err == nil || !strings.Contains(out, "uses port "+port+" of this computer; nothing was written") {
+				t.Fatalf("installer: %v\n%s", err, out)
+			}
+			free(t, out)
+			for _, p := range []string{dir, filepath.Join(home, "bin")} {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Fatalf("the refusal wrote %s: %v", p, err)
+				}
+			}
+		})
+	}
+	t.Run("new, the name is taken too", func(t *testing.T) {
+		home := t.TempDir()
+		env := append(installEnv(t, home, r, map[string]string{"docker": projectsDocker}), "FAKE_CONTAINERS=kelso\t"+home+"/other\n")
+		out, err := runInstaller(t, env, "", "--mode", "compose", "--dir", filepath.Join(home, "kelso"), "--origin", origin, "--answers-from-stdin")
+		if err == nil || !strings.Contains(out, "COMPOSE_PROJECT_NAME=kelso-2, and a port of its own, --origin ") {
+			t.Fatalf("installer: %v\n%s", err, out)
+		}
+		free(t, out)
+	})
+	const ours = "kelso\tDIR\n"
+	for _, tc := range []struct {
+		name, containers, state, running string
+		repo, another                    bool
+		// tables is how many of the tables asked for the database has ("": it doesn't answer); used what it says then.
+		tables, used string
+		says, not    string
+	}{
+		{name: "half made", containers: ours, tables: "4", used: "f", says: " down -v\n"},
+		{name: "half made, another address", containers: ours, tables: "4", used: "f", another: true, says: " down -v\n"},
+		{name: "half made, before the database had tables", containers: ours, tables: "0", says: " down -v\n"},
+		{name: "joined or enrolled by hand", containers: ours, tables: "4", used: "t", not: "remove"},
+		{name: "joined or enrolled by hand, another address", containers: ours, tables: "4", used: "t", another: true, not: "remove"},
+		{name: "the database doesn't answer", containers: ours, says: "Look first", not: " down -v"},
+		{name: "the database doesn't answer, another address", containers: ours, another: true, says: " up -d postgres\n", not: "rm -r"},
+		{name: "some tables are missing", containers: ours, tables: "2", says: "Look first", not: " down -v"},
+		{name: "the tables can't be read", containers: ours, tables: "4", says: "Look first", not: " down -v"},
+		{name: "half made, in a repository", containers: ours, tables: "4", used: "f", repo: true, not: " down -v"},
+		{name: "half made, the name is another folder's too", containers: "kelso\tDIR\nkelso\t/elsewhere\n", tables: "4", used: "f", another: true, not: " down -v"},
+		{name: "half made, nothing in Docker", tables: "4", used: "f", not: " down -v"},
+		{name: "in use", containers: ours, tables: "4", used: "f", state: "broker joined\n", not: " down -v"},
+		{name: "in use, another address", containers: ours, tables: "4", used: "f", state: "broker joined\n", another: true, not: " down -v"},
+		{name: "its own gateway runs", containers: ours, running: "abc", not: "another program"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, "kelso")
+			before := "COMPOSE_PROJECT_NAME=kelso\nKELSO_ORIGIN=" + origin + "\n"
+			writeFile(t, filepath.Join(dir, ".env"), []byte(before))
+			writeFile(t, filepath.Join(dir, "installed"), []byte(tc.state))
+			if tc.repo {
+				writeFile(t, filepath.Join(dir, ".git", "HEAD"), nil)
+			}
+			docker := strings.Replace(projectsDocker, "*) exit 1 ;;", "*' ps -q --status running gateway') printf '%s' \"${FAKE_RUNNING:-}\" ;;\n"+askedDatabase+"*) exit 1 ;;", 1)
+			env := append(installEnv(t, home, r, map[string]string{"docker": docker}), "FAKE_CONTAINERS="+strings.ReplaceAll(tc.containers, "DIR", dir), "FAKE_RUNNING="+tc.running, "FAKE_TABLES="+tc.tables, "FAKE_USED="+tc.used)
+			args := []string{"--mode", "compose", "--dir", dir, "--answers-from-stdin"}
+			refusal := "another program uses port " + port + ", and this installation keeps its address"
+			if tc.another {
+				args = append(args, "--origin", "https://localhost:1")
+				refusal = "--origin cannot change it"
+			}
+			out, err := runInstaller(t, env, "", args...)
+			if err == nil || !strings.Contains(out, tc.says) || tc.not != "" && strings.Contains(out, tc.not) || (tc.running == "") != strings.Contains(out, refusal) {
+				t.Fatalf("installer: %v\n%s", err, out)
+			}
+			if got, _ := os.ReadFile(filepath.Join(dir, ".env")); tc.running == "" && string(got) != before {
+				t.Fatalf("the refusal changed .env:\n%s", got)
+			}
+		})
+	}
+}
+
+// askedDatabase answers for projectsDocker what start_over asks the database: how many of the tables are there, then whether
+// anything is in them. Empty answers are a database that fails.
+const askedDatabase = `*' exec -T postgres psql '*to_regclass*) [ -n "${FAKE_TABLES:-}" ] || exit 1; echo "$FAKE_TABLES" ;;
+*' exec -T postgres psql '*EXISTS*) [ -n "${FAKE_USED:-}" ] || exit 1; echo "$FAKE_USED" ;;
+`
+
+// TestInstallerNamesOnlyItsFiles: the printed removal takes the whole folder only when nothing but the installer's files is
+// in it. --dir can be a folder that somebody had before, even a home folder. The commands are run here.
+func TestInstallerNamesOnlyItsFiles(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("end-to-end: needs the built binaries")
+	}
+	r := newRelease(t)
+	const origin = "https://kelso.example.org:8443"
+	for name, theirs := range map[string][]string{
+		"the installer's alone": nil,
+		"others beside them":    {"notes.txt", ".profile", "a file; touch SHOULD_NOT_EXIST"},
+		"others in its folders": {"secrets/bank.txt", "downloads/holiday.jpg", "ca/theirs.pem", "initdb/20-more.sql"},
+		"an ignore file":        {".gitignore"},
+		"a pool's files":        {"pool.yaml", "kelso-pool"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, "it's here")
+			for _, f := range theirs {
+				writeFile(t, filepath.Join(dir, f), []byte("theirs\n"))
+			}
+			docker := strings.Replace(projectsDocker, "*) exit 1 ;;", askedDatabase+"*) exit 1 ;;", 1)
+			env := append(installEnv(t, home, r, map[string]string{"docker": docker, "curl": noListener}), "FAKE_TABLES=4", "FAKE_USED=f")
+			// It stops where it would pull the images: its files are there by then.
+			if out, err := runInstaller(t, env, "", "--mode", "compose", "--dir", dir, "--origin", origin, "--answers-from-stdin"); err == nil || !strings.Contains(out, "docker compose pull failed") {
+				t.Fatalf("installer: %v\n%s", err, out)
+			}
+			out, err := runInstaller(t, append(env, "FAKE_CONTAINERS=kelso\t"+dir+"\n"), "", "--mode", "compose", "--dir", dir, "--origin", "https://localhost:1", "--answers-from-stdin")
+			m := regexp.MustCompile(`(?m)^    ((?:cd .* && )?rm -r .*)$`).FindStringSubmatch(out)
+			if err == nil || m == nil {
+				t.Fatalf("no command to remove the files: %v\n%s", err, out)
+			}
+			cmd := exec.Command("sh", "-c", m[1]) //nolint:gosec // G204: the command the installer prints, in this test's folder
+			cmd.Dir = home
+			if b, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v\n%s", m[1], err, b)
+			}
+			var left []string
+			_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					rel, _ := filepath.Rel(dir, p)
+					left = append(left, rel)
+				}
+				return nil
+			})
+			slices.Sort(left)
+			want := slices.Sorted(slices.Values(theirs))
+			if !slices.Equal(left, want) {
+				t.Fatalf("%s\nleft %q, want %q", m[1], left, want)
+			}
+			if _, err := os.Stat(dir); (err == nil) != (len(theirs) > 0) {
+				t.Fatalf("the folder: %v", err)
+			}
+		})
+	}
+}
+
+// TestInstallerNamesCutOffServices: a service that somebody added to the project and that lived in the gateway's network
+// loses it when the gateway's container is made anew. The installer's end names it, with the command that makes it anew,
+// and touches nothing. A container in a network that is there, or one of the installer's own, isn't named.
+func TestInstallerNamesCutOffServices(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "it's here")
+	writeFile(t, filepath.Join(folder, "compose.yaml"), nil)
+	writeFile(t, filepath.Join(folder, "pool.yaml"), nil)
+	both := folder + "/compose.yaml," + folder + "/pool.yaml"
+	quoted := "'" + strings.ReplaceAll(folder, "'", `'\''`) + "'"
+	command := "    env -u COMPOSE_PROJECT_NAME docker compose --project-directory " + quoted + " -f " + strings.TrimSuffix(quoted, "'") + "/compose.yaml' -f " +
+		strings.TrimSuffix(quoted, "'") + "/pool.yaml' up -d pool\n"
+	fns := installerFunc(t, "cut_off", "compose_files", "quoted", "section", "say", "copy_block")
+	for name, tc := range map[string]struct{ inspected, says, not string }{
+		"a pool from before":       {"container:old\tpool\t" + both + "\n", command, "you started it with"},
+		"its files are elsewhere":  {"container:old\tpool\t/gone/compose.yaml,/gone/pool.yaml\n", "you started it with: … up -d pool", "docker compose --project"},
+		"no files are noted":       {"container:old\tpool\t\n", "you started it with: … up -d pool", "docker compose --project"},
+		"two containers of one":    {"container:old\tpool\t" + both + "\ncontainer:old\tpool\t" + both + "\n", command, ""},
+		"in a network of its own":  {"kelso_edge\tpool\t" + both + "\n", "", "pool"},
+		"with a container that is": {"container:new\tpool\t" + both + "\n", "", "pool"},
+		"the installer's own":      {"container:old\tbroker\t" + folder + "/compose.yaml\n", "", "broker"},
+		"nothing else":             {"", "", "Needs your hand"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bins := fakeBins(t, map[string]string{"docker": `#!/bin/sh
+case "$*" in
+'ps -a -q --no-trunc') echo new; echo c1 ;;
+'ps -a -q --no-trunc --filter label=com.docker.compose.project=kelso-x --filter label=com.docker.compose.oneoff=False') echo new; echo c1 ;;
+'inspect --format '*' new c1') printf 'kelso_edge\tgateway\t\n%s' "$FAKE_INSPECTED" ;;
+*) echo "fake docker: unexpected $*" >&2; exit 1 ;;
+esac
+`})
+			cmd := exec.Command("sh", "-c", "set -eu\n_BLANK= _SB= _SV= _S0=\n"+fns+`MODE=compose PROJECT=kelso-x; cut_off; echo reached the end`) //nolint:gosec // G204: the installer's own functions
+			cmd.Env = []string{"PATH=" + bins + string(os.PathListSeparator) + os.Getenv("PATH"), "DIR=" + folder, "TMP=" + t.TempDir(), "FAKE_INSPECTED=" + tc.inspected}
+			b, err := cmd.CombinedOutput()
+			out := string(b)
+			if err != nil || !strings.HasSuffix(out, "reached the end\n") || !strings.Contains(out, tc.says) || tc.not != "" && strings.Contains(out, tc.not) {
+				t.Fatalf("%v\n%s\nwant %q", err, out, tc.says)
+			}
+			if strings.Count(out, "The service pool") > 1 {
+				t.Fatalf("one service is named twice:\n%s", out)
+			}
+		})
+	}
+	// The flow reaches it: every run ends with finish.
+	if body := installerFunc(t, "finish"); !strings.Contains(body, "cut_off") || strings.Index(body, "cut_off") > strings.Index(body, `section "Done"`) {
+		t.Error("finish doesn't name the services that were cut off before its last lines")
+	}
+}
+
+// TestInstallerKeepsSecretsOutOfARepository: a folder inside somebody's repository is accepted, since a home folder may be
+// one, and git sees none of its keys. An ignore file that is there already stays.
+func TestInstallerKeepsSecretsOutOfARepository(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("end-to-end: needs the built binaries")
+	}
+	r := newRelease(t)
+	home := t.TempDir()
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", home}, args...)...) //nolint:gosec // G204: fixed arguments
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	git("init", "-q")
+	dir := filepath.Join(home, "kelso")
+	env := installEnv(t, home, r, map[string]string{"docker": projectsDocker, "curl": noListener})
+	args := []string{"--mode", "compose", "--dir", dir, "--answers-from-stdin"}
+	out, _ := runInstaller(t, env, "", args...)
+	if _, err := os.Stat(filepath.Join(dir, "secrets", "pg_owner")); err != nil {
+		t.Fatalf("no install folder: %v\n%s", err, out)
+	}
+	if seen := git("status", "--porcelain", "--untracked-files=all"); strings.Contains(seen, "kelso/") {
+		t.Fatalf("git would take the install folder's files:\n%s", seen)
+	}
+	own := filepath.Join(dir, ".gitignore")
+	writeFile(t, own, []byte("mine\n"))
+	_, _ = runInstaller(t, env, "", args...)
+	if b, _ := os.ReadFile(own); string(b) != "mine\n" {
+		t.Fatalf("the ignore file was replaced: %q", b)
 	}
 }
 
@@ -1551,7 +1859,9 @@ func TestInstallBinaryMode(t *testing.T) {
 	t.Cleanup(func() { _ = answer.Close() })
 	args := []string{installScript, "--mode", "binary", "--origin", w.origin, "--dir", dir, "--prefix", prefix,
 		"--answers-from-stdin"}
-	// --listen binds the gateway to the one address given; the readiness check connects there.
+	// --listen binds the gateway to the one address given; the readiness check connects there. The installer refuses a port
+	// that somebody listens on.
+	w.releasePort()
 	inst := w.start("install.sh", env, answers, "sh", append(args, "--listen", w.listen)...)
 
 	// 3. init ran (the migrations on the empty schema); the gateway's unit is started.
@@ -1580,7 +1890,6 @@ func TestInstallBinaryMode(t *testing.T) {
 		t.Fatalf("local CA: %v", err)
 	}
 	w.caFile = w.file("ca.pem", append(append([]byte{}, w.ca.PEM...), self...))
-	w.releasePort()
 	w.gateway = w.start("kelso-gateway (installed unit)", w.baseEnv(dir), nil, "sh", "-c", gwRun)
 
 	// 4. the owner enrols at the URL the installer prints once it saw the gateway answer.
@@ -1621,7 +1930,7 @@ func TestInstallBinaryMode(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatalf("the installer didn't finish:\n%s", inst.Out.String())
 	}
-	if inst.Err != nil || !regexp.MustCompile(`\nDone\nOpen kelso:\n\n    https://\S+\n\nNext, on Home: [^\n]+\n\n    https://\S+/connections/new\?for_agent=1\n\n[^\n]+\nThe pages' commands call the CLI kelso\. [^\n]+\n\n    export PATH='[^\n]+':"\$PATH"\n\nSign in with the CLI:\n\n    \S+/kelso login --gateway \S+ --gateway-identity kelso-gw:[a-z2-7]+ --tls-binding-only\n`).MatchString(inst.Out.String()) {
+	if inst.Err != nil || !regexp.MustCompile(`(?s)\nFor later\nSign in with the CLI:\n\n    \S+/kelso login --gateway \S+ --gateway-identity kelso-gw:[a-z2-7]+ --tls-binding-only\n.*\nDone\nOpen kelso:\n\n    https://\S+\n\nNext, on Home: [^\n]+\n\n    https://\S+/connections/new\?for_agent=1\s*$`).MatchString(inst.Out.String()) {
 		t.Fatalf("installer (the local CA: the CLI trusts the binding): %v\n%s", inst.Err, inst.Out.String())
 	}
 	if !strings.Contains(inst.Out.String(), "Website accounts (optional, on Linux with Docker):\n\n    "+prefix+"/kelso browser setup --gateway "+w.origin+" --gateway-identity "+w.gid+" --tls-binding-only\n") {
@@ -1773,7 +2082,7 @@ func TestInstallBinaryMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	rerun, rerunErr, err := w.run("install.sh (again)", rerunEnv, "", "sh", rerunArgs...)
-	if rerun += rerunErr; err != nil || !strings.Contains(rerun, "Upgraded to kelso v0.0.0-e2e\nGateway identity: "+w.gid+"\n\nDone\nOpen kelso:\n\n    "+w.origin+"\n") ||
+	if rerun += rerunErr; err != nil || !strings.Contains(rerun, "Already on kelso v0.0.0-e2e\nGateway identity: "+w.gid+"\n") || !strings.Contains(rerun, "\n\nDone\nOpen kelso:\n\n    "+w.origin+"\n") ||
 		strings.Contains(rerun, "Join command") || !strings.Contains(rerun, "fake systemctl: restart kelso-broker") ||
 		strings.Contains(rerun, "database URL") {
 		t.Fatalf("re-run: %v\n%s", err, rerun)
@@ -2091,6 +2400,10 @@ func checkLocalCA(t *testing.T, caFile string, leaf *x509.Certificate, host stri
 	if leaf.IsCA || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
 		t.Fatalf("leaf: CA %v, EKU %v", leaf.IsCA, leaf.ExtKeyUsage)
 	}
+	// Two installations' CAs for one host differ in name, which is how browsers and certutil list them.
+	if !regexp.MustCompile(`^kelso local CA for ` + regexp.QuoteMeta(host) + ` \([0-9a-f]{8}\)$`).MatchString(ca.Subject.CommonName) {
+		t.Errorf("local CA subject %q", ca.Subject.CommonName)
+	}
 	if !keyKept {
 		if _, err := os.Stat(keyFile); !os.IsNotExist(err) {
 			t.Fatalf("%s: %v, want it deleted", keyFile, err)
@@ -2152,10 +2465,11 @@ func TestInstallerUnverifiedDatabase(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, "kelso")
 	const setting = "KELSO_DATABASE_ALLOW_UNVERIFIED_TLS"
+	origin := "https://" + freeAddr(t)
 	run := func(url string, extra ...string) (string, string) {
 		env := append(installEnv(t, home, r, nil), "XDG_CONFIG_HOME="+filepath.Join(home, "config"), "KELSO_DATABASE_URL="+url)
 		out, _ := runInstaller(t, append(env, extra...), "", "--mode", "binary", "--systemd", "none", "--prefix",
-			filepath.Join(home, "bin"), "--dir", dir, "--origin", "https://127.0.0.1:9443", "--answers-from-stdin")
+			filepath.Join(home, "bin"), "--dir", dir, "--origin", origin, "--answers-from-stdin")
 		b, _ := os.ReadFile(filepath.Join(dir, "etc", "gateway", "gateway.env"))
 		return out, string(b)
 	}
@@ -2205,7 +2519,8 @@ func TestInstallerRerunKeepsSettings(t *testing.T) {
 	env := append(installEnv(t, home, r, nil), "XDG_CONFIG_HOME="+filepath.Join(home, "config"))
 	args := []string{"--mode", "binary", "--systemd", "none", "--prefix", filepath.Join(home, "bin"), "--dir", dir,
 		"--answers-from-stdin"}
-	const origin = "https://127.0.0.1:9443"
+	addr := freeAddr(t)
+	origin := "https://" + addr
 	out, _ := runInstaller(t, env, "", append(args, "--origin", origin)...) // init fails: no database
 	if !strings.Contains(out, "the release has no kelso CLI for "+strings.ReplaceAll(other, " ", "/")) {
 		t.Fatalf("no warning for the missing CLI build:\n%s", out)
@@ -2260,7 +2575,7 @@ func TestInstallerRerunKeepsSettings(t *testing.T) {
 			t.Fatalf("re-run %d didn't keep the origin:\n%s", rerun, out)
 		}
 		gw, br := read(gwEnv), read(brEnv)
-		for _, want := range []string{"KELSO_ORIGIN='" + origin + "'\n", "KELSO_LISTEN='127.0.0.1:9443'\n",
+		for _, want := range []string{"KELSO_ORIGIN='" + origin + "'\n", "KELSO_LISTEN='" + addr + "'\n",
 			"# tuned by hand\nKELSO_ADMIN_SESSION_MAX='4h'\nKELSO_WEB_SESSION_IDLE='30m'\n"} {
 			if strings.Count(gw, want) != 1 {
 				t.Errorf("re-run %d: gateway.env doesn't have %q once:\n%s", rerun, want, gw)
@@ -2319,7 +2634,7 @@ func TestInstallerRefusesShortDNSNames(t *testing.T) {
 
 // TestInstallerEquivalentOrigin: an upgrade accepts the same origin in another spelling and keeps the stored one.
 func TestInstallerEquivalentOrigin(t *testing.T) {
-	fns := installerFunc(t, "die", "matches", "installed_origin", "choose_origin", "split_origin", "origin_changed")
+	fns := installerFunc(t, "die", "matches", "installed_origin", "choose_origin", "split_origin", "origin_changed", "start_over")
 	for _, mode := range []string{"binary", "compose"} {
 		for _, tc := range []struct {
 			stored, requested string

@@ -1,5 +1,8 @@
 # Connecting a service
 
+Do you develop a product whose customers should connect their accounts? Begin with
+[Build a product on kelso](product.md). This page is about connecting your own.
+
 Start in **Connections → New connection**. Each service's page gives its current setup guide, callback address, scopes,
 and what to do when the service refuses a sign-in. Choose the token or OAuth route that the page offers for the account.
 
