@@ -96,11 +96,11 @@ func TestConnectTypedPageWholeWay(t *testing.T) {
 	b := s.browser()
 	way, _ := managed.ConnectWay("gitlab", "token")
 	first := b.get(link(c))
-	first.has(t, http.StatusOK, append([]string{"<h1>Connect your GITLAB account</h1>", "You'll paste a token from GITLAB on the next page.", "Board never gets it", "<noscript>", "needs JavaScript"}, way.AsksFor...)...)
+	first.has(t, http.StatusOK, append([]string{"<h1>Connect your GITLAB account</h1>", "kelso connects accounts for Board:", "You'll paste a token from GITLAB on the next page.", "Board never gets it", "<noscript>", "needs JavaScript"}, way.AsksFor...)...)
 	if r := b.press(link(c), "start"); r.to != page(c) {
 		t.Fatalf("Start: %d %q", r.code, r.to)
 	}
-	b.get(page(c)).has(t, http.StatusOK, "Your GitLab server", `name="host"`, `value="gitlab.com"`, "Back to Board")
+	b.get(page(c)).has(t, http.StatusOK, "Your GitLab server", "Don't type the token here", `name="host"`, `value="gitlab.com"`, "Back to Board")
 
 	server := func(host string) shown {
 		t.Helper()
@@ -110,7 +110,7 @@ func TestConnectTypedPageWholeWay(t *testing.T) {
 		return b.get(page(c))
 	}
 	server("no address").has(t, http.StatusOK, "That isn't a server's address.", `value="gitlab.com"`)
-	server("nowhere.example.com").has(t, http.StatusOK, "kelso can't find nowhere.example.com.", `value="nowhere.example.com"`)
+	server("nowhere.example.com").has(t, http.StatusOK, "kelso can't find nowhere.example.com on the internet. Check how you spelled it.", `value="nowhere.example.com"`)
 	form := server("git.example.com")
 	form.has(t, http.StatusOK, "sends it only to git.example.com.", `id="secret" type="password"`, "<noscript>", "needs JavaScript", "https://git.example.com/-/user_settings/personal_access_tokens", `href="?server"`)
 	field := regexp.MustCompile(`<input id="secret"[^>]*>`).FindString(form.body)
@@ -169,6 +169,25 @@ func TestConnectTypedPageSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// A person who didn't choose the server isn't asked to check it, and learns that the token may not be whole.
+func TestConnectTypedPageWithoutAServer(t *testing.T) {
+	s := newConnectSite(t)
+	s.offersTokens()
+	for code, want := range map[string]string{"credentials_rejected": "TELEGRAM doesn't accept this token. Check that you copied the whole token",
+		"probe_failed": "TELEGRAM gave no answer that kelso understands. Check that you copied the whole token", "server_unreachable": "kelso can't reach TELEGRAM right now.",
+		"certificate_invalid": "The security certificate of TELEGRAM isn't valid"} {
+		c, b := s.typing("telegram", "")
+		s.pool.verdicts["typed"] = code
+		r := b.paste(c, "typed")
+		r.has(t, http.StatusOK, want, `id="secret"`)
+		for _, not := range []string{"Check the address", "is a TELEGRAM server", "administrator"} {
+			if strings.Contains(html.UnescapeString(r.body), not) {
+				t.Errorf("%s: %q", code, not)
+			}
+		}
+	}
+}
+
 // An old tab, a reload, the back button and a second press never use a secret again, and say so where it matters.
 func TestConnectTypedPageTwoTabs(t *testing.T) {
 	s := newConnectSite(t)
@@ -215,12 +234,26 @@ func TestConnectTypedPageWaits(t *testing.T) {
 	s.offersTokens()
 	c, b := s.typing("telegram", "")
 	try := b.get(page(c)).try(t)
-	sealed := b.sealed(c, try, "right")
 	for _, bad := range []string{"", "%%%", "right", base64.RawURLEncoding.EncodeToString(make([]byte, 6000))} {
 		if r := b.submit(c, try, bad); r.to != page(c)+"?again" {
 			t.Errorf("%d characters: %d %q", len(bad), r.code, r.to)
 		}
 	}
+	// The script keeps what was typed while the broker is away, and the same try goes on when it is back.
+	s.pool.unavailable = true
+	prepare := url.Values{"do": {"prepare"}, "try": {try}}
+	for range 2 {
+		if r := b.do(http.MethodPost, page(c), prepare); r.code != http.StatusServiceUnavailable || r.header.Get("Content-Type") != "application/json" {
+			t.Errorf("while the broker is away: %d %s", r.code, r.body)
+		}
+	}
+	if r := b.do(http.MethodPost, page(c), url.Values{"do": {"prepare"}, "try": {"another"}}); r.code != http.StatusConflict {
+		t.Errorf("an old page while the broker is away: %d", r.code)
+	}
+	s.pool.unavailable = false
+	s.clock.Advance(time.Minute)
+	s.run(c.ID)
+	sealed := b.sealed(c, try, "right")
 	s.pool.unavailable = true
 	b.submit(c, try, sealed)
 	r := b.get(page(c))
@@ -265,6 +298,17 @@ func TestConnectTypedPageForItsBrowserOnly(t *testing.T) {
 	if len(s.pool.opened) != 0 {
 		t.Errorf("the service saw %d", len(s.pool.opened))
 	}
+	// Asking for a target counts like any other guess, until this address has to wait.
+	guesses := 0
+	for ; guesses <= httpapi.DefaultConnectMissLimit.Burst; guesses++ {
+		if r := other.do(http.MethodPost, page(c), url.Values{"do": {"prepare"}, "try": {try}}); r.code == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if guesses > httpapi.DefaultConnectMissLimit.Burst {
+		t.Error("guesses for a target are free")
+	}
+	s.clock.Advance(time.Minute)
 	// An OAuth session has no such form.
 	g := s.create()
 	gb := s.started(g)

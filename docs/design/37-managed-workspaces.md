@@ -1131,7 +1131,8 @@ A failed try returns `status: retry`, fixed `code`, `failure_class` and `input.t
 number. The gateway keeps the session `started` and prepares a fresh try after correction. The fifth charged failure
 ends `failed`/`tries_exhausted`. Probe waits are bounded to twenty seconds. TLS verification failure is
 `certificate_invalid`/`configuration`; no service request means no charged try. A transport failure is
-`server_unreachable`/`unavailable`; refusal of a token is `credentials_rejected`/`rejected`, without service text.
+`server_unreachable`/`unavailable`; refusal of a token is `credentials_rejected`/`rejected`, without service text. Telegram's
+404 is one too: the token is part of the address, and that is the answer to one that was cut off.
 Unusable identity answers are `probe_failed`; an unavailable service has class `unavailable`. The added `failure_part`
 is empty for Telegram and is `reading`/`sending` in mail. Success stages the secret with the usual five-minute
 completion deadline; the old live credential keeps working until activation.
@@ -1162,7 +1163,9 @@ is retained. Explicit reconnects retain the existing connection's pin and say `s
 login at a mail server is not a steady account identity.
 
 Preparation checks current host admission and every resolved address before issuing a number. An unavailable DNS
-answer is the existing `endpoint_unreachable` refusal: no entry target and no service try spent. Invalid forms and
+answer is the existing `endpoint_unreachable` refusal: no entry target and no service try spent. A name that leads to an address
+where nothing may be sent gets the same one, so that nobody learns which names the host's own network has; admission comes
+before the lookup. Invalid forms and
 `destination_not_admitted` likewise produce no entry target. Before opening the sealed password the broker checks
 again; it checks admission before dialing, before authentication, in the staging and activation transactions, and
 before cached-session use. A live connection retains the admission decision it opened under, so a later lookup
@@ -2501,7 +2504,7 @@ session's cookie, and each body is bounded like every other:
 | `do` | With | What it does |
 |---|---|---|
 | `server` | `host` | a new try: the broker judges the address and gives a number |
-| `prepare` | `try` | answers the script, as JSON, with what to seal for, and a fresh number if the last one ran out. `409`: the session has gone on, and the page reads itself again |
+| `prepare` | `try` | answers the script, as JSON, with what to seal for, and a fresh number if the last one ran out. `409`: the session has gone on, and the page reads itself again and says that the token wasn't used. `503`: the broker doesn't answer now; the field keeps the token |
 | `submit` | `try`, `sealed` | takes the ciphertext of this try, once. Another try's is not used, and the page says so |
 | `back`, `return` | | as with OAuth |
 
@@ -2522,8 +2525,9 @@ without X25519 or Ed25519 in its Web Crypto is told that too, and the field stay
 third party. All other pages keep the policy without scripts.
 
 **What a stranger learns:** nothing. Every `do` needs the cookie of the browser that used the link. What the person reads after a
-failure is made from the broker's fixed codes; the service's own text never gets to the gateway. An address that isn't one
-is not repeated or kept, since it can be the token in the wrong field.
+failure is made from the broker's fixed codes; the service's own text never gets to the gateway. A server that doesn't exist and one at
+a private address read the same. What isn't an address, or ends like a GitLab token, is not repeated or kept, since it can be the token in the
+wrong field. Only such a slip brings a token to the gateway in clear, and the page warns of it there.
 
 | Limit | Value | Protects | Who can change it |
 |---|---|---|---|
@@ -2534,6 +2538,9 @@ is not repeated or kept, since it can be the token in the wrong field.
 
 These hold beside the page's limit for strangers and the host's admission of servers. The two marked "yet" protect only whoever
 runs kelso, so each is one constant that a host's setting can replace later.
+
+**Open:** nothing limits how many sessions one person starts, so the 40 questions hold for a session, not for a person. What could be
+found out so is [in the threat model](04-threat-model.md#an-app-that-runs-managed-workspaces).
 
 #### The form for a mailbox
 

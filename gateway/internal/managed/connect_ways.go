@@ -66,10 +66,10 @@ var connectWays = map[string][]SignInWay{
 		{ID: "oauth_app_read", Description: "Only to read",
 			AsksFor: []string{"Read everything that your GitLab account can, in all your groups and projects, with code and packages"}},
 		{ID: "token", Description: "With an access token, also on your own GitLab server", AsksFor: []string{
-			"With the scope api: read and change everything that the token's account can, in all its groups and projects, with code and packages",
-			"With the scope read_api: only read that", allItsRights + "GitLab, so make one with no more than is needed"}, Writes: true,
+			"With api ticked when you make it: read and change everything that the token's account can, in all its groups and projects, with code and packages",
+			"With only read_api ticked: only read that", allItsRights + "GitLab, so make one with no more than is needed"}, Writes: true,
 			Form: &SignInForm{Fields: []SignInField{{Key: "host", Label: "Your GitLab server", Default: "gitlab.com", Hint: "gitlab.com, or the address of your own server, such as gitlab.example.com"}},
-				Secret: SignInField{Label: "Access token", Hint: "In GitLab, open your profile's settings and then Access tokens, and add one with the scope api, or read_api if it should only read. The token of a project or a group works too."},
+				Secret: SignInField{Label: "Access token", Hint: "In GitLab, open your profile's settings and then Access tokens, and add one. Tick api there, or read_api if it should only read. The token of a project or a group works too."},
 				Link:   "https://{host}/-/user_settings/personal_access_tokens"}},
 	},
 	"google": {
@@ -115,7 +115,7 @@ var connectWays = map[string][]SignInWay{
 	"telegram": {{ID: "bot_token", Description: "With your bot's token", Bot: true, AsksFor: []string{
 		"Read the messages that the bot gets, with their files, and see the chats it is in", "Send, change and delete messages as the bot, and do all else that the bot can in its chats",
 		allItsRights + "Telegram"}, Writes: true,
-		Form: &SignInForm{Secret: SignInField{Label: "The bot's token", Hint: "In Telegram, open BotFather, send /mybots, and choose your bot and then API Token. It looks like 1234567890:AAbbCC…"},
+		Form: &SignInForm{Secret: SignInField{Label: "The bot's token", Hint: "In Telegram, open BotFather, send /mybots, and choose your bot and then API Token. Paste only the token, not the whole message. It looks like 1234567890:AAbbCC…"},
 			Link: "https://t.me/BotFather", Rights: "Everything that this bot can do in Telegram"}}},
 }
 

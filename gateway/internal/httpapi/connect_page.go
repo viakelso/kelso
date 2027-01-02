@@ -278,7 +278,7 @@ type connectTarget struct {
 }
 
 // connectPrepare answers the page's script, just before it seals, with a fresh number of the broker's. 409 says that the session
-// waits for something else by now, and the page has to be read again.
+// waits for something else by now, and the page has to be read again; 503 that the broker doesn't answer, and the page can ask again.
 func (s *Server) connectPrepare(r *http.Request, t connectTry) connectShown {
 	ctx, try := r.Context(), r.PostFormValue("try")
 	c := s.cfg.Connect

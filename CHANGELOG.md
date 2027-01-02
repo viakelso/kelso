@@ -7,8 +7,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 ## Unreleased
 
 - Customers of a product can connect Telegram, Mattermost and GitLab by pasting a token on kelso's page, also for their own
-  Mattermost or GitLab server. The browser encrypts the token for the broker, so the gateway never has it in clear, and the
-  page shows whose token it was before the person goes back to the product. A wrong server or token is corrected in place.
+  Mattermost or GitLab server. The browser encrypts the token for the broker, so the gateway passes on what it can't
+  read, and the page shows whose token it was before the person goes back to the product. A wrong server or token is corrected in place.
   This needs JavaScript; signing in at the service still doesn't. The pool's host first admits servers with
   `kelso-broker pool sign-in-servers apply`.
 

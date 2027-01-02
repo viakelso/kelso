@@ -153,6 +153,10 @@ func TestConnectMailAgain(t *testing.T) {
 	if f := y.form(); !f.Ready || !f.Fixed || !f.Unverified {
 		t.Fatalf("%+v", f)
 	}
+	w.pool.verdicts["typed"], w.pool.part = "server_unreachable", "reading"
+	if p := y.paste("typed"); p.Form == nil || !p.Form.Ready || p.Form.Code != "server_unreachable" {
+		t.Errorf("while its server is away: %+v", p)
+	}
 	if f := y.fill(map[string]string{"login": "other@yahoo.com"}); f.Config["login"] != "anna@gmail.com" {
 		t.Error("the connection moved to another mailbox")
 	}
@@ -165,7 +169,7 @@ func TestConnectMailPage(t *testing.T) {
 	c := s.choose("mail", "")
 	b := s.browser()
 	const microsoft = "Mail at Microsoft 365, Outlook.com, Hotmail and Live doesn't work here"
-	b.get(link(c)).has(t, http.StatusOK, "<h1>Connect your mailbox</h1>", "Board never gets it", microsoft, "Send mail in your name", "An app password can be taken back there")
+	b.get(link(c)).has(t, http.StatusOK, "<h1>Connect your mailbox</h1>", "kelso connects accounts for Board:", "Board never gets it", microsoft, "Send mail in your name", "An app password can be taken back there")
 	b.press(link(c), "start")
 	fill := func(typed ...string) shown {
 		t.Helper()
@@ -223,6 +227,10 @@ func TestConnectMailPage(t *testing.T) {
 	c, b = s.typing("mail", "")
 	fill("login", "anna@gmail.com")
 	s.pool.verdicts["typed"], s.pool.part = "credentials_rejected", "sending"
+	// A server in the pool's own network reads like one that doesn't exist.
+	s.pool.servers["imap.corp.example"] = "endpoint_unreachable"
+	fill("login", "anna", "imap_host", "imap.corp.example").has(t, http.StatusOK, "kelso can't find imap.corp.example on the internet. Check how you spelled it.", "Don't type it here")
+	fill("login", "anna@gmail.com")
 	b.paste(c, "typed").has(t, http.StatusOK, "smtp.gmail.com doesn't accept this login and password. Reading worked.")
 	b.paste(c, "right").has(t, http.StatusOK, "Is this the right mailbox?", "anna@gmail.com", "Everything that your password allows in this mailbox")
 }

@@ -40,7 +40,8 @@ func connectYours(p managed.ConnectPage) string {
 // connectFirstMail is connectFirstSealed for a mailbox.
 func connectFirstMail(p managed.ConnectPage, out connectPage, name string) connectPage {
 	out.Text = []string{
-		"You'll type your mail address and then the password of your mailbox, or an app password. Your browser encrypts the password, so that only kelso's store for credentials can read it, and " + name + " never gets it.",
+		connectKelso(name),
+		"You'll type your mail address and then the password of your mailbox, or an app password. Your browser encrypts the password before it is sent, and " + name + " never gets it.",
 		"Only continue if you came here from " + name + " yourself.",
 		connectMicrosoft,
 	}
@@ -77,9 +78,9 @@ func connectMailFields(p managed.ConnectPage, out connectPage, view string) conn
 			break
 		}
 	}
-	out.Text = []string{"The password comes on the next page."}
+	out.Text = []string{"Don't type your password here: it comes on the next page."}
 	if all {
-		out.Text = []string{"Your provider's help pages name these servers. Your password will go only to them. " + connectOneLogin}
+		out.Text = []string{"Your provider's help pages name these servers. Your password will go only to them. Don't type it here: it comes on the next page. " + connectOneLogin}
 		out.Other, out.OtherLabel = "?address", "Type only the address"
 	} else {
 		out.Other, out.OtherLabel = "?server", "Type the servers yourself"
@@ -93,7 +94,7 @@ func connectMailFields(p managed.ConnectPage, out connectPage, view string) conn
 // connectMailPassword is the form of the password.
 func connectMailPassword(p managed.ConnectPage, out connectPage) connectPage {
 	f := p.Form
-	out.Text = []string{"Your browser encrypts the password before it leaves this page. Only kelso's store for credentials can read it, and uses it only at the servers below."}
+	out.Text = []string{"Your browser encrypts the password before it leaves this page. kelso uses it only at the servers below."}
 	out.Facts = connectMailFacts(p)
 	if f.Config["smtp_host"] != "" {
 		out.Text = append(out.Text, connectOneLogin)
@@ -176,6 +177,12 @@ func connectMailWhy(p managed.ConnectPage, name string) string {
 	if f.Part == "sending" {
 		refused = "Reading worked. " + connectOneLogin + " If yours has one, you can leave the server for sending empty and connect the mailbox only to read."
 	}
+	// What to do about the servers, or where the person can't choose them, later.
+	gone, odd := "Check the server's name and its port. It has to answer over the internet.", "Check the server's name, its port and the encryption, and try again."
+	badCert := "Check the server's name and the encryption, or ask your provider about its certificate."
+	if f.Fixed {
+		gone, odd, badCert = "Please type the password again in a few minutes.", "Please try again in a few minutes.", "Please try again later, or ask your provider about its certificate."
+	}
 	field := map[string]string{"reading": " for reading", "sending": " for sending"}[f.Part]
 	return map[string]string{
 		"address_invalid":          "That isn't a mail address. Type all of it, such as name@example.com.",
@@ -188,13 +195,13 @@ func connectMailWhy(p managed.ConnectPage, name string) string {
 		"password_rejected":        host + " doesn't accept this password. " + refused,
 		"name_rejected":            host + " doesn't know this login. Check your mail address. Some providers want a login name instead.",
 		"access_denied":            host + " knows this login but doesn't let it in. Your provider has to allow access by IMAP and SMTP first.",
-		"server_unreachable":       "kelso can't reach " + host + ". Check the server's name and its port. It has to answer over the internet.",
-		"endpoint_unreachable":     "kelso can't find " + host + ". Check the server's name. It has to answer over the internet.",
-		"certificate_invalid":      "kelso can't make a safe connection to " + host + ", so the password wasn't sent to it. Check the server's name and the encryption, or ask your provider about its certificate.",
-		"probe_failed":             host + " gave no answer that kelso understands. Check the server's name, its port and the encryption, and try again.",
+		"server_unreachable":       "kelso can't reach " + host + " right now. " + gone,
+		"endpoint_unreachable":     "kelso can't find " + host + " on the internet. Check how you spelled it. Only a server that can be reached from the internet can be connected here.",
+		"certificate_invalid":      "kelso can't make a safe connection to " + host + ", so the password wasn't sent to it. " + badCert,
+		"probe_failed":             host + " gave no answer that kelso understands. " + odd,
 		"submission_lost":          "The connection broke off while kelso asked " + host + ", so nobody knows whether the password works. Please type it again.",
 		"destination_not_admitted": name + " can't connect mailboxes on " + host + ", or not on this port. Check both, or ask " + name + "'s support to allow this server.",
-		"entry_ended":              "That took too long, or kelso was restarted meanwhile. The password wasn't sent to " + host + ". Please type it again.",
+		"entry_ended":              "That took too long, so the password wasn't sent to " + host + ". Please type it again.",
 		"seal_mismatch":            "kelso couldn't open the encrypted password, so it wasn't sent to " + host + ". Please type it again.",
 		"input_invalid":            "A password can't have a line break. Please type it again.",
 	}[f.Code]
