@@ -2,12 +2,9 @@ package managed_test
 
 import (
 	"bytes"
-	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -49,23 +46,7 @@ func TestManagedRestoreRepeatsTheProductsRemovals(t *testing.T) {
 	done()
 	fix := team.New(t, s.DB)
 	session := team.NewID("cse_")
-	var rollback func()
-	pins, savedPins := filepath.Join(dir, "gateway", "audit-pins"), filepath.Join(t.TempDir(), "pins")
-	savedPool := filepath.Join(t.TempDir(), "pool")
-	stop := func() {
-		var stops sync.WaitGroup
-		stops.Go(func() { defer measure("stopping pool")(); pool.Run.Stop(15 * time.Second) })
-		stops.Go(func() { defer measure("stopping gateway")(); s.Gateway.Stop(15 * time.Second) })
-		stops.Wait()
-	}
-
-	start := func() error {
-		defer measure("restart")()
-		if err := s.RestartGateway(); err != nil {
-			return err
-		}
-		return pool.StartRun()
-	}
+	b := newStackBackup(t, s, pool, db, dir, measure)
 
 	save := func() error {
 		fix.Exec(`INSERT INTO connect_sessions (workspace_id,id,app_id,user_id,external_user,connector,binding,state,deadline,created_at,epoch,narrowings,link_hash,private_enc,private_wdek,private_kref)
@@ -73,40 +54,17 @@ func TestManagedRestoreRepeatsTheProductsRemovals(t *testing.T) {
 		if fix.Count(`SELECT count(*) FROM connect_sessions WHERE id=$1 AND ended_at IS NULL`, session) != 1 {
 			t.Fatal("the backup has no open session")
 		}
-		stop()
-		done := measure("snapshot")
-		rollback = testkit.SnapshotDatabase(t, db, s.DB)
-		if err := copyRestoredState(savedPool, pool.Dir); err != nil {
-			return err
-		}
-		if err := copyRestoredState(savedPins, pins); err != nil {
-			return err
-		}
-		done()
-		return start()
+		return b.save()
 	}
 	restore := func() error {
-		stop()
-		done := measure("restoring snapshot")
-		rollback()
-		if err := os.RemoveAll(pool.Dir); err != nil {
+		if err := b.putBack(); err != nil {
 			return err
 		}
-		if err := copyRestoredState(pool.Dir, savedPool); err != nil {
-			return err
-		}
-		if err := os.RemoveAll(pins); err != nil {
-			return err
-		}
-		if err := copyRestoredState(pins, savedPins); err != nil {
-			return err
-		}
-		done()
 		if fix.Count(`SELECT count(*) FROM connect_sessions WHERE id=$1 AND ended_at IS NULL`, session) != 1 {
 			t.Fatal("the restore did not bring the open session back")
 		}
 		before := fix.Scalar(`SELECT kelso_history()`)
-		done = measure("interrupting the command")
+		done := measure("interrupting the command")
 		testkit.InterruptManagedRestore(t, s.DB, s.RestoreManaged)
 		done()
 		if fix.Scalar(`SELECT kelso_history()`) != before || fix.Scalar(`SELECT `+fix.Ident("kelso_history")+`()`) != before {
@@ -115,19 +73,7 @@ func TestManagedRestoreRepeatsTheProductsRemovals(t *testing.T) {
 		if fix.Count(`SELECT count(*) FROM connect_sessions WHERE id=$1 AND state='cancelled' AND ended_at IS NOT NULL`, session) != 1 {
 			t.Fatal("an interrupted reset did not commit the session ending first")
 		}
-		done = measure("completed command")
-		if err := s.RestoreManaged(t.Context()); err != nil {
-			return err
-		}
-		done()
-		// Use the persisted cutoff, rather than relying on how long the restart happened to take.
-		cutoff := fix.Scalar(`SELECT kelso_restored_at()`).(time.Time)
-		select {
-		case <-time.After(max(time.Until(cutoff.Add(6*time.Second)), 0)):
-		case <-t.Context().Done():
-			return context.Cause(t.Context())
-		}
-		return start()
+		return b.restored()
 	}
 	findings, err := managed.RestoredIntent(t.Context(), target, save, restore, report)
 	if err != nil {
@@ -139,25 +85,4 @@ func TestManagedRestoreRepeatsTheProductsRemovals(t *testing.T) {
 	if s.Gateway.Raced() || pool.Run.Raced() || s.Gateway.Leaked() || pool.Run.Leaked() {
 		t.Fatal("gateway or broker raced or leaked a canary")
 	}
-}
-
-// CopyFS uses ordinary file modes; a restored credential store must remain private to its owner.
-func copyRestoredState(to, from string) error {
-	if err := os.CopyFS(to, os.DirFS(from)); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(to)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	return fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return root.Chmod(name, 0o700)
-		}
-		return root.Chmod(name, 0o600)
-	})
 }

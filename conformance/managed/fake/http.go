@@ -64,7 +64,7 @@ func (g *Gateway) serveToken(w http.ResponseWriter, r *http.Request, f url.Value
 	if f.Get("grant_type") == grantUser {
 		e.Operation = managed.UserToken
 	}
-	if a := g.scripted(true, e, e.Operation); a != nil {
+	if a := g.answers.Take(true, e, e.Operation); a != nil {
 		g.inFront(w, e, a.Raw)
 		return
 	}
@@ -72,7 +72,7 @@ func (g *Gateway) serveToken(w http.ResponseWriter, r *http.Request, f url.Value
 	q, bad := g.admit(r, f, e)
 	var script *managed.Answer
 	if bad == nil {
-		script = g.scripted(false, e, e.Operation)
+		script = g.answers.Take(false, e, e.Operation)
 	}
 	var m map[string]any
 	if bad == nil && (script == nil || script.Lost) {
@@ -94,50 +94,6 @@ func (g *Gateway) serveToken(w http.ResponseWriter, r *http.Request, f url.Value
 		g.note(e, http.StatusOK, nil)
 		writeJSON(w, http.StatusOK, "application/json", m)
 	}
-}
-
-// scripted takes the next prepared answer for a request, which has one of the names, if it is a raw one or not, as asked.
-func (g *Gateway) scripted(raw bool, e *managed.Entry, names ...string) *managed.Answer {
-	for i := range g.answers {
-		if slices.Contains(names, g.answers[i].Operation) {
-			a := g.answers[i]
-			if !raw && a.User != "" && (a.User != e.User || a.Workspace != e.Workspace) {
-				continue
-			}
-			if (a.Raw != nil) != raw {
-				return nil // its turn comes at the other place
-			}
-			if g.answers[i].Times--; g.answers[i].Times <= 0 {
-				g.answers = slices.Delete(g.answers, i, i+1)
-			}
-			return &a
-		}
-	}
-	return nil
-}
-
-func (g *Gateway) script(a *managed.Answer) *refusal {
-	bad := &refusal{code: problem.Code(a.Code), detail: a.Detail, canPass: a.CanPass}
-	if bad.detail == "" { // these always have one
-		bad.detail = map[problem.Code]string{problem.AssertionInvalid: "exp", problem.WorkspaceSuspended: "by_operator",
-			problem.WorkspaceDeleting: "by_operator", problem.CeilingDenied: "ops:write", problem.AppLimitReached: "users"}[bad.code]
-	}
-	switch a.History {
-	case "":
-	case "current":
-		bad.history = g.s.History
-	case "previous":
-		if len(g.pasts) > 0 {
-			bad.history = g.pasts[len(g.pasts)-1]
-			break
-		}
-		fallthrough
-	case "unseen":
-		bad.history = "hst_" + managed.Random(26)
-	default:
-		bad.history = "none"
-	}
-	return g.finish(bad)
 }
 
 // inFront answers as something before the gateway does: the request doesn't reach it, so nothing is checked or spent.
@@ -162,7 +118,7 @@ func (g *Gateway) serveAPI(w http.ResponseWriter, r *http.Request, body []byte) 
 	if _, isUser := g.userRoutes()[id]; isUser {
 		names = append(names, managed.UserRequest)
 	}
-	if a := g.scripted(true, e, names...); a != nil {
+	if a := g.answers.Take(true, e, names...); a != nil {
 		g.inFront(w, e, a.Raw)
 		return
 	}
@@ -183,7 +139,7 @@ func (g *Gateway) serveAPI(w http.ResponseWriter, r *http.Request, body []byte) 
 		refuse(bad)
 		return
 	}
-	script := g.scripted(false, e, names...)
+	script := g.answers.Take(false, e, names...)
 	if script != nil && !script.Lost {
 		bad := g.script(script)
 		g.note(e, bad.writeProblem(w), bad)

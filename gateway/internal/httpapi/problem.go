@@ -207,6 +207,10 @@ func (s *Server) requestError(w http.ResponseWriter, r *http.Request, err error)
 		s.clientDecisionBodyRefused(w, r, be)
 		return
 	}
+	if r.URL.Path == oauthCallbackPath {
+		s.callbackUnreadable(w, r)
+		return
+	}
 	s.writeError(w, r, kelso.New(problem.InvalidInput, "request does not match the API schema"))
 }
 

@@ -4633,7 +4633,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The connectors the app can offer, with whose OAuth app, and what each service will ask the person for. */
+        /**
+         * The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+         * @description Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
+         *     the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
+         *     unless the ceiling or the operator's settings already leave the connector out.
+         */
         get: operations["listManagedConnectors"];
         put?: never;
         post?: never;
@@ -9361,20 +9366,21 @@ export interface components {
             connector: string;
             /** @description The service's name for people. */
             name: string;
-            offered: boolean;
+            /** @description Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later. */
+            offered?: boolean;
             /**
-             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
+             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
              * @enum {string}
              */
-            not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "unsupported";
+            not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "needs_operator" | "unsupported";
             /**
              * @description When offered: whose OAuth app the service's page will name.
              * @enum {string}
              */
             oauth_app?: "own" | "host";
-            /** @description When offered: what the service will ask the person for, in English words for people. */
+            /** @description When offered: what the service will ask the person for, in English words for people. Absent where kelso has no words for it. */
             asks_for?: string[];
-            /** @description When offered: whether that includes writing. */
+            /** @description Beside asks_for: whether that includes writing. */
             asks_to_write?: boolean;
         };
         ConnectSessionCreate: {
@@ -9465,11 +9471,13 @@ export interface components {
              *     person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
              *     the session for another user than the one it was made for. service_refused, an administrator must approve
              *     first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+             *     refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
+             *     person has to connect again and agree to lasting access.
              *     setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
              *     kelso.
              * @enum {string}
              */
-            reason: "declined" | "other_account" | "already_connected" | "account_busy" | "account_limited" | "other_person" | "service_refused" | "service_unavailable" | "setup_error" | "kelso_error";
+            reason: "declined" | "other_account" | "already_connected" | "account_busy" | "account_limited" | "other_person" | "service_refused" | "service_unavailable" | "refresh_required" | "setup_error" | "kelso_error";
         };
         /** @description A deadline passed. Nothing was connected. */
         ConnectSessionExpired: {
@@ -16824,7 +16832,10 @@ export interface operations {
     };
     listManagedConnectors: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description One of the app's workspaces. */
+                workspace?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

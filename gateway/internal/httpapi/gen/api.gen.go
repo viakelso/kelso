@@ -1744,6 +1744,12 @@ type ListConnectionsParams struct {
 	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
 }
 
+// ListManagedConnectorsParams defines parameters for ListManagedConnectors.
+type ListManagedConnectorsParams struct {
+	// Workspace One of the app's workspaces.
+	Workspace *string `form:"workspace,omitempty" json:"workspace,omitempty"`
+}
+
 // DeleteManagedConnectionParamsWait defines parameters for DeleteManagedConnection.
 type DeleteManagedConnectionParamsWait string
 
@@ -2716,6 +2722,67 @@ func (siw *ServerInterfaceWrapper) GetManagedWorkspace(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetManagedWorkspace(w, r, ws)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateConnectSession operation middleware
+func (siw *ServerInterfaceWrapper) CreateConnectSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateConnectSession(w, r, ws)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetConnectSession operation middleware
+func (siw *ServerInterfaceWrapper) GetConnectSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "session" -------------
+	var session ConnectSessionPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session", r.PathValue("session"), &session, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetConnectSession(w, r, ws, session)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5059,6 +5126,40 @@ type UpdateManagedWorkspaceRequestObject struct {
 	Body *UpdateManagedWorkspaceJSONRequestBody
 }
 
+func (response CreateConnectSessiondefaultApplicationProblemPlusJSONResponse) VisitCreateConnectSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetConnectSession200JSONResponse ConnectSession
+
+func (response GetConnectSessiondefaultApplicationProblemPlusJSONResponse) VisitGetConnectSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteConnectSessionResponseObject interface {
+	VisitCompleteConnectSessionResponse(w http.ResponseWriter) error
+}
+
+func (t *CompleteConnectSession200JSONResponse) UnmarshalJSON(b []byte) error {
+	return (*ConnectSessionFinal)(t).UnmarshalJSON(b)
+}
+
 type ListManagedConnectionsdefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
@@ -6583,6 +6684,66 @@ func (sh *strictHandler) GetManagedWorkspace(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetManagedWorkspaceResponseObject); ok {
 		if err := validResponse.VisitGetManagedWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateConnectSession operation middleware
+func (sh *strictHandler) CreateConnectSession(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath) {
+	var request CreateConnectSessionRequestObject
+
+	request.Ws = ws
+
+	var body CreateConnectSessionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateConnectSession(ctx, request.(CreateConnectSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateConnectSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateConnectSessionResponseObject); ok {
+		if err := validResponse.VisitCreateConnectSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetConnectSession operation middleware
+func (sh *strictHandler) GetConnectSession(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, session ConnectSessionPath) {
+	var request GetConnectSessionRequestObject
+
+	request.Ws = ws
+	request.Session = session
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetConnectSession(ctx, request.(GetConnectSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetConnectSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetConnectSessionResponseObject); ok {
+		if err := validResponse.VisitGetConnectSessionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

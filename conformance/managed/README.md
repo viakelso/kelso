@@ -11,8 +11,9 @@ For whoever builds a product on managed workspaces, or the gateway's side of the
 - `Product`: the suite a product has to pass. A gateway's rules are only half of the protection; the other half is what
   the product does, such as whose session it completes and when it believes that something is gone.
 
-The customer-account connection flow below works against this fake, not a real gateway: its connect-session routes
-still answer `501 not_implemented`. This is development and test tooling, not an installation of kelso.
+`Product` also runs with a small product against a real gateway with a broker pool (`conformance/e2e/managed`,
+`TestProductOnARealGateway`), where `github.issue.update` counts as an outward action too, so there the app's ceiling and the
+workspaces' policy allow those. This is development and test tooling, not an installation of kelso.
 
 `kelso-fake-managed --help` lists the commands; `serve --help` and `check --help` list their flags.
 

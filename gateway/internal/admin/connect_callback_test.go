@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 // The public callback may land on the home workspace or on a process that never saw the begin answer.
@@ -68,6 +69,30 @@ func TestOAuthCallbackDoesNotCompleteAStagedAttempt(t *testing.T) {
 	}
 	if len(w.broker.actions) != 0 {
 		t.Fatal("staged callback reached ordinary OAuth completion")
+	}
+}
+
+// Once the broker has reported the proposed connection, an ordinary completion would find all it needs, and activate the
+// account without the browser's cookie and the product's word.
+func TestOAuthCallbackRefusesAReportedStagedAttempt(t *testing.T) {
+	w := newPortWorld(t)
+	ordinary := w.create("work", gen.ShortcutReadOnly, nil).Id
+	for con, staged := range map[string]bool{string(w.binding.Connection): true, ordinary: false} {
+		if staged {
+			if err := storetest.Exec(t, w.db, `UPDATE connections SET broker_id = $3, record = (SELECT record FROM connections WHERE workspace_id = $1 AND id = $4) WHERE workspace_id = $1 AND id = $2`,
+				string(w.wsp), con, string(w.broker.brk), ordinary); err != nil {
+				t.Fatal(err)
+			}
+			w.broker.records[con] = w.broker.records[ordinary]
+		}
+		state := string(w.broker.brk) + "." + con + "." + base64.RawURLEncoding.EncodeToString([]byte(canary.New("staged-state")))
+		w.broker.states[state] = con
+		code := canary.New("staged-callback")
+		before := len(w.broker.actions)
+		_, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: &code}})
+		if reached := len(w.broker.actions) > before; reached == staged || (err == nil) == staged {
+			t.Errorf("staged %v: reached the broker %v, %v", staged, reached, err)
+		}
 	}
 }
 

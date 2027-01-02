@@ -37,8 +37,14 @@ func TestConnectSettingsAndOfferAreClosedByDefault(t *testing.T) {
 		_, err := w.engine.Create(t.Context(), w.by, w.workspace.ID, managed.ConnectCreate{User: "u1", Connector: "github", ReturnURL: settings.ReturnURLs[0], State: strings.Repeat("a", 24)})
 		return err
 	}
+	// Without a report the product gets a link, and the link gets nobody to a sign-in.
 	w.pool.known = false
-	want(t, create(), problem.CeilingDenied)
+	waiting := w.create()
+	link := waiting.URL[strings.LastIndex(waiting.URL, "/")+1:]
+	want(t, w.engine.Start(t.Context(), w.workspace.ID, waiting.ID, link, browserCookie()), problem.CheckUnavailable)
+	if got := w.get(waiting.ID); got.State != "created" {
+		t.Errorf("an unknown offering changed the session: %s", got.State)
+	}
 	w.pool.known = true
 	w.pool.offers[0].App = ""
 	w.pool.offers[0].Reason = "no_oauth_app"

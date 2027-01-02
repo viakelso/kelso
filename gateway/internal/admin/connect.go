@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +84,61 @@ func (p connectPort) Offers(ctx context.Context, wsp core.WorkspaceID) (out []ma
 	return
 }
 
+// Service leaves out what a title says in brackets, such as Google's parts: a sentence on the page reads better without.
+func (p connectPort) Service(connector string) string {
+	for _, c := range p.a.cfg.Registry.Connectors() {
+		if c.ID == connector {
+			name, _, _ := strings.Cut(c.Title, " (")
+			return name
+		}
+	}
+	return connector
+}
+
+// readOnlyAuthorization reports an authorization that asks the service for reading only, by the connectors' naming.
+func readOnlyAuthorization(id string) bool { return strings.HasSuffix(id, "_read") }
+
+// wider reports a read-only choice where the service granted rights the connector doesn't ask for in it.
+func (p connectPort) wider(b managed.StagingBinding, granted []string) bool {
+	m, ok := p.a.cfg.Registry.Manifest(b.Connector, int(b.Major))
+	if !ok || !readOnlyAuthorization(b.Authorization) {
+		return false
+	}
+	for _, v := range m.Auth.Variants {
+		if v.ID == b.Authorization && v.OAuth != nil {
+			return slices.ContainsFunc(granted, func(s string) bool { return !slices.Contains(v.OAuth.Scopes, s) })
+		}
+	}
+	return false
+}
+
+// ConnectSessionOf finds the connect session a state was made for, whoever shows it and however long ago: the session's
+// own checks decide what it is good for.
+func (a *Admin) ConnectSessionOf(ctx context.Context, state string) (wsp core.WorkspaceID, id string, err error) {
+	brk, con, ok := splitState(state)
+	if !ok {
+		return "", "", nil
+	}
+	scoped, err := a.oauthWorkspace(ctx, brk)
+	if err != nil {
+		return "", "", err
+	}
+	id, err = scoped.connectSession(ctx, brk, con)
+	return scoped.cfg.Workspace, id, err
+}
+
+// connectSession is the connect session the connection was proposed for at the broker; empty for an ordinary one.
+func (a *Admin) connectSession(ctx context.Context, brk, con string) (id string, err error) {
+	err = a.tx(ctx, func(q *store.Queries) error {
+		rows, e := q.ConnectSessionByBinding(ctx, string(a.cfg.Workspace), brk, con)
+		if len(rows) > 0 {
+			id = rows[0]
+		}
+		return e
+	})
+	return id, err
+}
+
 func connectPrincipal(wsp core.WorkspaceID, b managed.StagingBinding) core.Principal {
 	id := core.PrincipalID(b.Owner)
 	return core.Principal{Workspace: wsp, ID: id, Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{id}}, Scopes: []string{core.ScopeAdminPersonalConnections}}
@@ -91,7 +147,12 @@ func connectPrincipal(wsp core.WorkspaceID, b managed.StagingBinding) core.Princ
 func (p connectPort) spec(ctx context.Context, wsp core.WorkspaceID, b managed.StagingBinding, group string) (newSpec, error) {
 	scope := gen.ConnectionCreateScopePersonal
 	major := int(b.Major)
-	return p.a.newSpec(ctx, connectPrincipal(wsp, b), &gen.ConnectionCreate{Label: "account-" + strings.TrimPrefix(b.Session, string(ids.PrefixConnectSession)), Connector: b.Connector, Major: &major, BrokerGroup: group, Scope: &scope}, false)
+	s, err := p.a.newSpec(ctx, connectPrincipal(wsp, b), &gen.ConnectionCreate{Label: "account-" + strings.TrimPrefix(b.Session, string(ids.PrefixConnectSession)), Connector: b.Connector, Major: &major, BrokerGroup: group, Scope: &scope}, false)
+	if err == nil && readOnlyAuthorization(b.Authorization) {
+		// The service may grant more than it was asked for.
+		s.ceiling = presetCeiling("read-only", s.m)
+	}
+	return s, err
 }
 
 func (p connectPort) Prepare(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b *managed.StagingBinding) error {
@@ -350,7 +411,8 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 
 	out = managed.StagingResult{Session: res.Session, Generation: res.Generation, Status: res.Status, Code: res.Code, FailureClass: res.FailureClass, Deadline: deadline, Connection: core.ConnectionID(res.Connection), Reconnected: res.Reconnected, Limited: res.Limited, AccessEnded: res.AccessEnded, AuthorizeURL: res.GetOauth().GetAuthorizeUrl(), OAuthState: res.GetOauth().GetState()}
 	if ac := res.GetAccount(); ac != nil {
-		out.Account = &managed.StagingAccount{ID: ac.Id, Host: ac.Host, Steady: ac.Steady, Label: ac.Label, Scopes: ac.Scopes, NoScopes: ac.NoScopes}
+		out.Account = &managed.StagingAccount{ID: ac.Id, Host: ac.Host, Steady: ac.Steady, Label: view.CleanIdentity(ac.Label), Scopes: ac.Scopes, NoScopes: ac.NoScopes}
+		out.Wider = p.wider(a.Binding, ac.Scopes)
 	}
 	return out, nil
 }
@@ -414,7 +476,7 @@ func (p connectPort) Activated(ctx context.Context, q *store.Queries, wsp core.W
 	digest := sha256.Sum256(c.Record)
 	rec, e := brokerlocal.DecodeRecord(c.Record)
 	if e != nil || !bytes.Equal(digest[:], c.RecordDigest) || rec.ID != c.ID || rec.Owner != string(b.Owner) || rec.Scope != brokerlocal.ScopePersonal || rec.Connector != b.Connector || rec.Status != brokerlocal.StatusActive {
-		return kelso.New(problem.Conflict, "connect record is not active")
+		return managed.ErrUnreported
 	}
 	n, err := q.ConnectConnectionActivated(ctx, store.ConnectConnectionActivatedParams{WorkspaceID: string(wsp), ID: c.ID, Owner: string(b.Owner), Broker: string(b.Broker), AccountID: r.Account.ID, AccountLabel: view.CleanIdentity(r.Account.Label), Steady: r.Account.Steady, Now: ptr(p.a.now())})
 	if err != nil {
