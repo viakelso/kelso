@@ -285,8 +285,11 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 			s.cfg.Log.Warn("me: the end of the caller's access can't be read", "err", err)
 		} else if own != nil {
 			end, page := accessEnd(*own), s.cfg.PublicOrigin+"/devices"
-			if p.App != "" {
+			switch {
+			case p.App != "":
 				page = s.cfg.PublicOrigin + "/apps"
+			case p.Of() == core.OfWorkspace: // its owners and admins look after it
+				page = s.cfg.PublicOrigin + "/team/agents"
 			}
 			me.Access = &end
 			if p.ActingUser == nil { // a managed user signs in at the product and can open no page here
@@ -303,6 +306,16 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 				list[i] = gen.EndingAccess{Holder: a.Holder, Name: displayLine(a.Name), Access: accessEnd(a.End), OfWorkspace: trueOrNil(a.OfWorkspace)}
 			}
 			me.EndingSoon = &list
+		}
+		asked, err := s.cfg.Devices.AskedAbout(ctx, p)
+		if err != nil {
+			s.cfg.Log.Warn("me: the agents that the caller is asked about can't be read", "err", err)
+		} else if len(asked) > 0 {
+			list := make([]gen.AskedAbout, len(asked))
+			for i, a := range asked {
+				list[i] = gen.AskedAbout{Agent: string(a.Agent), Name: displayLine(a.Name), Recent: trueOrNil(a.Recent), Instead: nonEmpty(displayLine(a.Instead))}
+			}
+			me.AskedAbout = &list
 		}
 		ended, err := s.cfg.Devices.Ended(ctx, p)
 		if err != nil {

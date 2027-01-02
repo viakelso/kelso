@@ -6344,7 +6344,7 @@ paths:
       operationId: setWorkspaceAgentResponsible
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+      summary: Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
       x-kelso-stability: beta
       x-kelso-cli: kelso team agent responsible
       parameters:
@@ -8411,6 +8411,13 @@ components:
             first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the
             holder has a newer access. Absent when there is none.
           items: { $ref: "#/components/schemas/EndedAccess" }
+        asked_about:
+          type: array
+          description: >-
+            The agents of the workspace that name the caller as the person to ask about them, and for 7 days after a change those
+            that name somebody else instead. It gives the caller no right. Only for the person themselves, as ending_soon. Absent
+            when there is none.
+          items: { $ref: "#/components/schemas/AskedAbout" }
         session_idle_timeout:
           type: integer
           minimum: 1
@@ -8447,6 +8454,14 @@ components:
             The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
             right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.
         install: { $ref: "#/components/schemas/GatewayInstall" }
+    AskedAbout:
+      type: object
+      required: [agent, name]
+      properties:
+        agent: { type: string }
+        name: { type: string, description: Display-escaped. }
+        recent: { type: boolean, description: An owner or admin changed whom to ask in the last 7 days. Absent when false. }
+        instead: { type: string, description: "Who is asked now, when the caller no longer is. Display-escaped." }
     GatewayInstall:
       type: object
       required: [compose, private_ca]
@@ -8804,6 +8819,10 @@ components:
         name: { type: string, description: Display-escaped. }
         created_at: { $ref: "#/components/schemas/Time" }
         responsible: { type: string, description: "The user to ask about it, at first who made or accepted it. It gives them no right, and they may have left." }
+        responsible_name: { type: string, description: Their name. Display-escaped. }
+        responsible_inactive:
+          type: boolean
+          description: True when they left the workspace or are disabled. The agent goes on, and owners and admins can name another person. Absent when false.
         every_shared: { type: boolean }
         connections:
           type: array
@@ -9663,6 +9682,12 @@ components:
           type: array
           items: { $ref: "#/components/schemas/LeavingAgent" }
           description: The member's agents that can still work, the last used first.
+        asked_about:
+          type: array
+          items: { $ref: "#/components/schemas/LeavingAgent" }
+          description: >-
+            The agents of the workspace that name the member as the person to ask about them. They go on, and keep naming the
+            member until somebody else is named. Absent when there is none.
         apps:
           type: array
           items: { $ref: "#/components/schemas/LeavingApp" }

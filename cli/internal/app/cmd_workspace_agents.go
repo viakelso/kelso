@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strings"
@@ -28,7 +29,7 @@ func init() {
 	agentArg := []argv.Arg{{Name: "agent", Required: true}}
 	register(&command{
 		name:     "team agent list",
-		summary:  "List the agents that belong to the workspace and to no person",
+		summary:  "List the agents that belong to the workspace and to no person, and whom to ask about each",
 		examples: []string{"kelso team agent list", "kelso team agent list --json"},
 		run:      runWorkspaceAgentList,
 	})
@@ -175,9 +176,18 @@ func runWorkspaceAgentList(ctx context.Context, inv *invocation) error {
 	rows := make([]map[string]any, 0, len(list))
 	for _, a := range list {
 		rows = append(rows, map[string]any{"id": a.Id, "name": a.Name, "connections": givenLine(a), "last_used_at": a.LastUsedAt,
-			"state": agentState(a), "responsible": deref(a.Responsible)})
+			"state": agentState(a), "responsible": responsibleLine(a)})
 	}
 	return inv.print(rows, workspaceAgentColumns)
+}
+
+// responsibleLine names the person to ask about an agent, and says when that person is no longer here.
+func responsibleLine(a api.WorkspaceAgent) string {
+	who := cmp.Or(deref(a.ResponsibleName), deref(a.Responsible), "nobody")
+	if a.ResponsibleInactive != nil {
+		who += " (not active here any more)"
+	}
+	return who
 }
 
 func givenLine(a api.WorkspaceAgent) string {
@@ -272,7 +282,8 @@ func runWorkspaceAgentAdd(ctx context.Context, inv *invocation) error {
 		inv.note("When its access has ended, `kelso team agent key %s` brings it back.", l.Agent.Id)
 	}
 	inv.noteUnusable(ctx, n.s, l.Agent.Id)
-	inv.note("It goes on when people leave. Run it with KELSO_CONFIG_DIR=%s; end it with `kelso team agent end %s`.", dir, l.Agent.Id)
+	inv.note("It goes on when people leave. Run it with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; end it with `kelso team agent end %s`.", dir, l.Agent.Id)
+	inv.agentMCPClients(n.out.Dir, agentResources(inv))
 	return inv.print(map[string]any{"agent": l.Agent, "config_dir": n.out.Dir, "scope": strings.Join(l.Scopes, " "), "until_ended": l.UntilEnded,
 		"every_shared": c.EveryShared != nil, "connections": c.Connections}, nil)
 }
@@ -387,7 +398,7 @@ func runWorkspaceAgentKey(ctx context.Context, inv *invocation) error {
 	if err := check(r, err, http.StatusCreated); err != nil {
 		return err
 	}
-	inv.note("Its old key and logins no longer work. Within 10 minutes, run `kelso agent key %s --out <a new directory>` on its machine and enter the code.", id)
+	inv.note("Its old key and logins no longer work. Within 10 minutes, run `kelso agent key %s --out <its directory>` on its machine and enter the code. A directory that is new also needs --gateway and --gateway-identity.", id)
 	inv.note("Its watches wait until an owner or admin lets them go on in the web admin (Watches).")
 	return inv.print(r.JSON201, nil)
 }

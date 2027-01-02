@@ -867,6 +867,20 @@ type ApprovalReturn struct {
 // ApprovalStatus defines model for ApprovalStatus.
 type ApprovalStatus string
 
+// AskedAbout defines model for AskedAbout.
+type AskedAbout struct {
+	Agent string `json:"agent"`
+
+	// Instead Who is asked now, when the caller no longer is. Display-escaped.
+	Instead *string `json:"instead,omitempty"`
+
+	// Name Display-escaped.
+	Name string `json:"name"`
+
+	// Recent An owner or admin changed whom to ask in the last 7 days. Absent when false.
+	Recent *bool `json:"recent,omitempty"`
+}
+
 // AuthorizationConsent defines model for AuthorizationConsent.
 type AuthorizationConsent struct {
 	ClientId string `json:"client_id"`

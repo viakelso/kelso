@@ -447,9 +447,8 @@ one:
   connection. All of this is read at each use, so a token that exists already loses a connection at once.
 - It has no app, and an app that manages a workspace vouches only for the people in it: there is no such agent in a managed
   workspace.
-- No identity provider is asked about it, and it goes on when the person who made it leaves. `responsible` names the person to
-  ask about it, at first who made it or accepted it. Owners and admins can name another active member; it gives that person no right,
-  so it takes no confirmation.
+- No identity provider is asked about it, and it goes on when the person who made it leaves. `responsible` names the
+  [person to ask about it](#whom-to-ask).
 - Policy rules can name it with `principal.of`, and rules about roles treat it with care
   ([07](07-policy-model.md#no-role)).
 
@@ -478,6 +477,21 @@ may use them doesn't name it. Each of these changes reads again, in the transact
 and still has both rights, and that a CLI's login still holds, and keeps that from changing until it is stored: such an agent
 outlasts whoever made it, so a right lost a moment before must not reach it. It compares the confirmation again there too,
 while the connections that it names are held as they are.
+
+<a id="whom-to-ask"></a>**Whom to ask about it** (`responsible`) is at first who made it or accepted it. An owner or admin can name another
+active member (`PUT /v1/admin/agents/{agent}/responsible`, `kelso team agent responsible`, or the Team page). It is a name for
+colleagues and nothing else: it gives no right and takes none, so it needs no confirmation and no consent, and it works only for agents
+that the workspace owns already. Somebody's own agent moves only [with that person's consent](#handing-an-agent-over), also when it was
+made in a team's workspace.
+
+- **Who is told.** Whoever is named, and whoever was before, read it for 7 days on Home, and once on a terminal with any command
+  of the CLI (`asked_about` in `GET /v1/me`). Whoever was named before and made the change themselves isn't told. After that, Devices
+  goes on listing the agents that name the person, by name only. No message goes to their notification channels. The audit log has
+  `agent.responsible_set` with both people and who made the change.
+- **When that person leaves or is disabled,** the agent goes on and keeps naming them, so that it stays known who it was. The Team page and
+  the CLI say that they aren't active here any more (`responsible_inactive`). Nobody takes their place by themselves: owners and admins look
+  after the agent in any case, and get the notices about its access. What disabling or removing a member does
+  ([14](14-team-mode.md#members-leaving)) names these agents first, so that somebody else can be named.
 
 A person's [access bundle](#access-bundles) can't be followed by such an agent, and [the limits of a
 login](#limits-on-one-connection) aren't changed for it: its choice is what limits it.
@@ -535,8 +549,9 @@ ends it, and at every maximum. The notices of an end that is near and of one tha
 `of_workspace`. Any of them can keep the access, and a notice that one has dismissed is gone for all. The preview of a stricter limit
 counts these agents apart from the members' (`workspace_agents`).
 
-**Where a person makes an agent of their own** and somebody else is active in the workspace too (`with_others` in `GET /v1/me`), the page and
-`kelso agent token` say in one sentence that it ends with them, and where an agent is made that doesn't. It is no question and stops
+**Where a person makes an agent of their own** and somebody else is active in the workspace too (`with_others` in `GET /v1/me`), the pages
+where one is paired or gets a login file, and `kelso agent token`, say in one sentence that it ends with them, and where an agent is made
+that doesn't; the help of `kelso agent pair` says it too. It is no question and stops
 nothing. For somebody alone in a workspace the web admin shows none of this until there is such an agent; the API and the CLI always have it.
 
 Minting an agent token from a CLI session. The device first starts a work session for the agent

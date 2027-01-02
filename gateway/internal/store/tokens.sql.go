@@ -366,7 +366,7 @@ func (q *Queries) FollowUse(ctx context.Context, workspaceID string, iD string, 
 }
 
 const getAgent = `-- name: GetAgent :one
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was FROM agents WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) GetAgent(ctx context.Context, workspaceID string, iD string) (Agent, error) {
@@ -386,6 +386,8 @@ func (q *Queries) GetAgent(ctx context.Context, workspaceID string, iD string) (
 		&i.AppID,
 		&i.Responsible,
 		&i.EveryShared,
+		&i.ResponsibleSince,
+		&i.ResponsibleWas,
 	)
 	return i, err
 }
@@ -965,7 +967,7 @@ func (q *Queries) HoldAccessesOff(ctx context.Context, noticeS int32, workspaceI
 const insertAgent = `-- name: InsertAgent :one
 INSERT INTO agents (workspace_id, id, parent_id, app_id, owner_user_id, name, jkt)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared
+RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was
 `
 
 type InsertAgentParams struct {
@@ -1003,6 +1005,8 @@ func (q *Queries) InsertAgent(ctx context.Context, arg InsertAgentParams) (Agent
 		&i.AppID,
 		&i.Responsible,
 		&i.EveryShared,
+		&i.ResponsibleSince,
+		&i.ResponsibleWas,
 	)
 	return i, err
 }
@@ -1451,7 +1455,7 @@ func (q *Queries) ListAgentAccessFamilies(ctx context.Context, workspaceID strin
 }
 
 const listAgentsByApp = `-- name: ListAgentsByApp :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was FROM agents
 WHERE workspace_id = $1 AND parent_id = $2 AND app_id = $3 AND status = 'active' AND id > $4
 ORDER BY id
 LIMIT $5
@@ -1495,6 +1499,8 @@ func (q *Queries) ListAgentsByApp(ctx context.Context, arg ListAgentsByAppParams
 			&i.AppID,
 			&i.Responsible,
 			&i.EveryShared,
+			&i.ResponsibleSince,
+			&i.ResponsibleWas,
 		); err != nil {
 			return nil, err
 		}
@@ -1507,7 +1513,7 @@ func (q *Queries) ListAgentsByApp(ctx context.Context, arg ListAgentsByAppParams
 }
 
 const listAgentsByOwner = `-- name: ListAgentsByOwner :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was FROM agents
 WHERE workspace_id = $1 AND owner_user_id = $2::text AND status = 'active' AND id > $3
 ORDER BY id
 LIMIT $4
@@ -1541,6 +1547,8 @@ func (q *Queries) ListAgentsByOwner(ctx context.Context, workspaceID string, own
 			&i.AppID,
 			&i.Responsible,
 			&i.EveryShared,
+			&i.ResponsibleSince,
+			&i.ResponsibleWas,
 		); err != nil {
 			return nil, err
 		}
@@ -1553,7 +1561,7 @@ func (q *Queries) ListAgentsByOwner(ctx context.Context, workspaceID string, own
 }
 
 const listAgentsByParent = `-- name: ListAgentsByParent :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was FROM agents
 WHERE workspace_id = $1 AND parent_id = $2 AND status = 'active' AND id > $3
 ORDER BY id
 LIMIT $4
@@ -1587,6 +1595,8 @@ func (q *Queries) ListAgentsByParent(ctx context.Context, workspaceID string, pa
 			&i.AppID,
 			&i.Responsible,
 			&i.EveryShared,
+			&i.ResponsibleSince,
+			&i.ResponsibleWas,
 		); err != nil {
 			return nil, err
 		}
@@ -1599,7 +1609,7 @@ func (q *Queries) ListAgentsByParent(ctx context.Context, workspaceID string, pa
 }
 
 const listAgentsForDevice = `-- name: ListAgentsForDevice :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was FROM agents
 WHERE workspace_id = $1 AND (parent_id = $2 OR parent_id = owner_user_id AND app_id IS NULL)
   AND owner_user_id = $3::text AND status = 'active' AND id > $4
 ORDER BY id
@@ -1644,6 +1654,8 @@ func (q *Queries) ListAgentsForDevice(ctx context.Context, arg ListAgentsForDevi
 			&i.AppID,
 			&i.Responsible,
 			&i.EveryShared,
+			&i.ResponsibleSince,
+			&i.ResponsibleWas,
 		); err != nil {
 			return nil, err
 		}
@@ -2244,7 +2256,7 @@ func (q *Queries) ListUsableConnections(ctx context.Context, workspaceID string,
 }
 
 const listUserAgents = `-- name: ListUserAgents :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was FROM agents
 WHERE workspace_id = $1 AND owner_user_id = $2::text AND status = 'active'
 ORDER BY created_at DESC
 LIMIT 500
@@ -2274,6 +2286,8 @@ func (q *Queries) ListUserAgents(ctx context.Context, workspaceID string, ownerU
 			&i.AppID,
 			&i.Responsible,
 			&i.EveryShared,
+			&i.ResponsibleSince,
+			&i.ResponsibleWas,
 		); err != nil {
 			return nil, err
 		}
@@ -2389,7 +2403,7 @@ func (q *Queries) LockActiveDevice(ctx context.Context, workspaceID string, iD s
 }
 
 const lockAgent = `-- name: LockAgent :one
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents WHERE workspace_id = $1 AND id = $2 FOR NO KEY UPDATE
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was FROM agents WHERE workspace_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 // An agent, locked: a reset, the binding of its new key and a new login of it wait for each other.
@@ -2410,6 +2424,8 @@ func (q *Queries) LockAgent(ctx context.Context, workspaceID string, iD string) 
 		&i.AppID,
 		&i.Responsible,
 		&i.EveryShared,
+		&i.ResponsibleSince,
+		&i.ResponsibleWas,
 	)
 	return i, err
 }

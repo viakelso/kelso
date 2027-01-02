@@ -1168,6 +1168,9 @@ type MemberLeaving struct {
 	// Apps The apps that the member let in and that still have access.
 	Apps []LeavingApp `json:"apps"`
 
+	// AskedAbout The agents of the workspace that name the member as the person to ask about them. They go on, and keep naming the member until somebody else is named. Absent when there is none.
+	AskedAbout *[]LeavingAgent `json:"asked_about,omitempty"`
+
 	// Drafts The drafts kelso keeps at services with their personal connections; a removal deletes them.
 	Drafts int `json:"drafts"`
 
@@ -1832,7 +1835,7 @@ type ServerInterface interface {
 	// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
 	// (POST /v1/admin/agents/{agent}/reset)
 	ResetWorkspaceAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetWorkspaceAgentKeyParams)
-	// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+	// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 	// (PUT /v1/admin/agents/{agent}/responsible)
 	SetWorkspaceAgentResponsible(w http.ResponseWriter, r *http.Request, agent string)
 	// ListApps Registered apps (scope admin:apps).

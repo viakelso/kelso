@@ -25,6 +25,7 @@ type keeper struct {
 	ends  map[string]core.AccessEnd
 	ended []core.EndedAccess
 	seen  []string
+	about []core.AskedAbout
 	own   *core.AccessEnd
 	fail  error
 }
@@ -44,6 +45,10 @@ func (k *keeper) OwnAccess(context.Context, core.Principal) (*core.AccessEnd, er
 
 func (k *keeper) Ended(context.Context, core.Principal) ([]core.EndedAccess, error) {
 	return k.ended, k.fail
+}
+
+func (k *keeper) AskedAbout(context.Context, core.Principal) ([]core.AskedAbout, error) {
+	return k.about, k.fail
 }
 
 func (k *keeper) EndSeen(_ context.Context, _ core.Principal, holder string) error {
@@ -120,6 +125,13 @@ func TestWhatAnAppLearnsAboutItself(t *testing.T) {
 	if a := me("", ids.KindAgent); !strings.HasSuffix(fmt.Sprint(a["access_page"]), "/devices") {
 		t.Errorf("an agent's page: %v", a["access_page"])
 	}
+	own := w.principal(core.ScopeOpsRead)
+	own.Kind, own.ID = ids.KindAgent, core.PrincipalID(ids.New(ids.PrefixAgent))
+	own.Chain = core.Chain{IDs: []core.PrincipalID{own.ID}} // nobody is behind it
+	var ofWorkspace map[string]any
+	if r := w.send(own, http.MethodGet, "/v1/me", nil); json.Unmarshal(r.body, &ofWorkspace) != nil || !strings.HasSuffix(fmt.Sprint(ofWorkspace["access_page"]), "/team/agents") {
+		t.Errorf("the page of an agent of the workspace: %d %s", r.code, r.body)
+	}
 	p := w.principal(core.ScopeOpsRead)
 	p.App, p.ActingUser = "app_x", &core.ActingUser{ID: core.UserID(p.ID), ExternalID: "customer", StatedBy: "app_x"}
 	var user map[string]any
@@ -129,6 +141,34 @@ func TestWhatAnAppLearnsAboutItself(t *testing.T) {
 	k.own = nil
 	if lent := me("app_x", ids.KindUser); lent["access"] != nil || lent["access_page"] != nil {
 		t.Errorf("without an access of its own: %v", lent)
+	}
+}
+
+// The caller's own description names the agents they are asked about, and who is asked instead, with names made safe to show; it still
+// answers when they can't be read.
+func TestMeNamesTheAgentsOneIsAskedAbout(t *testing.T) {
+	k := &keeper{about: []core.AskedAbout{{Agent: "agt_w", Name: "night\x1b[31mly", Recent: true}, {Agent: "agt_v", Name: "digest", Recent: true, Instead: "Ada\x1b[31m"}, {Agent: "agt_u", Name: "old"}}}
+	w, _ := appsWorld(t, func(c *httpapi.Config) { c.Devices = k })
+	get := func() (me struct {
+		Principal string `json:"principal"`
+		Asked     []struct {
+			Agent, Name, Instead string
+			Recent               bool
+		} `json:"asked_about"`
+	}) {
+		t.Helper()
+		if r := w.send(w.principal(core.ScopeOpsRead), http.MethodGet, "/v1/me", nil); r.code != http.StatusOK || json.Unmarshal(r.body, &me) != nil {
+			t.Fatalf("%d %s", r.code, r.body)
+		}
+		return me
+	}
+	a := get().Asked
+	if len(a) != 3 || a[0].Agent != "agt_w" || !a[0].Recent || a[0].Instead != "" || a[2].Recent || !strings.HasPrefix(a[1].Instead, "Ada") || strings.Contains(a[0].Name+a[1].Instead, "\x1b") {
+		t.Fatalf("asked about %+v", a)
+	}
+	k.fail = errors.New("no database")
+	if me := get(); me.Asked != nil || me.Principal == "" {
+		t.Fatalf("without an answer: %+v", me)
 	}
 }
 

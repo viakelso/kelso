@@ -80,9 +80,13 @@ type Gateway struct {
 	SignedIn []gen.SignedInDevice
 	// Ended is what GetMe names as ended.
 	Ended *[]gen.EndedAccess
+	// AskedAbout is what GetMe names as the agents whose person to ask is or was the caller.
+	AskedAbout *[]gen.AskedAbout
 	// AgentAccess makes GetMe answer as an agent with this access, and Looks counts how often.
 	AgentAccess *gen.AccessEnd
-	Looks       int
+	// AgentChain is the chain of that agent: it starts at the agent itself when it is the workspace's.
+	AgentChain *[]string
+	Looks      int
 
 	// Notify is the caller's notification settings (notify.go); NotifyStaged are the staged destinations not yet
 	// used, NotifyPuts the PUT bodies received, and NotifyTests counts test notifications.
@@ -920,11 +924,11 @@ func (g *Gateway) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetM
 	if g.AgentAccess != nil {
 		g.Looks++
 		return gen.GetMe200JSONResponse{Workspace: Workspace, Principal: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindAgent,
-			Level: gen.Standard, Scopes: []string{"ops:read"}, Roles: []string{"owner"}, Access: g.AgentAccess}, nil
+			Level: gen.Standard, Scopes: []string{"ops:read"}, Roles: []string{"owner"}, Access: g.AgentAccess, Chain: g.AgentChain}, nil
 	}
 	return gen.GetMe200JSONResponse{
 		Workspace: Workspace, Principal: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindDevice,
-		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"}, EndingSoon: g.endingSoon(), Ended: g.Ended, WithOthers: g.Team.WithOthers,
+		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"}, EndingSoon: g.endingSoon(), Ended: g.Ended, AskedAbout: g.AskedAbout, WithOthers: g.Team.WithOthers,
 	}, nil
 }
 

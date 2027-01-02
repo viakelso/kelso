@@ -37,6 +37,7 @@ func genWorkspaceAgent(a core.WorkspaceAgent) gen.WorkspaceAgent {
 		}
 		g.LeftOut = &out
 	}
+	g.ResponsibleName, g.ResponsibleInactive = nonEmpty(displayLine(a.ResponsibleName)), trueOrNil(a.ResponsibleInactive)
 	if a.AwaitsKey {
 		g.AwaitsKey = &a.AwaitsKey
 	}

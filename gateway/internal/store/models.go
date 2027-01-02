@@ -82,19 +82,21 @@ type AccountSession struct {
 }
 
 type Agent struct {
-	WorkspaceID     string
-	ID              string
-	ParentID        string
-	OwnerUserID     *string
-	Name            string
-	Jkt             string
-	Status          string
-	CreatedAt       time.Time
-	LastSeenAt      *time.Time
-	LastSeenAddress string
-	AppID           *string
-	Responsible     *string
-	EveryShared     bool
+	WorkspaceID      string
+	ID               string
+	ParentID         string
+	OwnerUserID      *string
+	Name             string
+	Jkt              string
+	Status           string
+	CreatedAt        time.Time
+	LastSeenAt       *time.Time
+	LastSeenAddress  string
+	AppID            *string
+	Responsible      *string
+	EveryShared      bool
+	ResponsibleSince *time.Time
+	ResponsibleWas   *string
 }
 
 type AgentActorJti struct {

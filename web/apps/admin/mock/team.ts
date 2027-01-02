@@ -104,6 +104,15 @@ export class TeamWorld {
   pinned = false;
   /** What a removal does to others can't be read. */
   leavingFails = false;
+  /** asked has who was asked before about each agent whose person to ask changed. */
+  asked = new Map<string, string | undefined>();
+  askedAbout(user: string): S["AskedAbout"][] {
+    return [...this.agents.values()].flatMap((a) => {
+      const recent = this.asked.has(a.id) ? { recent: true } : {};
+      if (a.responsible === user) return [{ agent: a.id, name: a.name, ...recent }];
+      return this.asked.get(a.id) === user ? [{ agent: a.id, name: a.name, ...recent, instead: this.users.get(a.responsible!)!.display_name }] : [];
+    });
+  }
   /** Registrations and provider round trips begun from an invite, by challenge id or state. */
   registering = new Map<string, { token: string; name: string }>();
   linking = new Map<string, { token: string; name: string; jkt: string; returnTo: string }>();
@@ -253,10 +262,12 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     const of = (x: S["Connection"]): S["LeavingConnection"] => ({ id: x.id, label: x.label, connector: x.connector, ...(x.account_label ? { account_label: x.account_label } : {}) });
     const all = [...d.connections.values()].filter((x) => x.status === "active" || x.status === "pending");
     const known = t.id === bobID && d.connections.has(bobMailID);
+    const asked = [...tw.agents.values()].filter((a) => a.responsible === t.id);
     const shared = (connector: string) => (known ? all.filter((x) => x.scope === "shared" && x.connector === connector).map(of) : []);
     return {
       shared_theirs: [...shared("github").map((x) => ({ ...x, reason: "signed_in" as const })), ...shared("linear").map((x) => ({ ...x, reason: "same_account" as const }))],
       shared_unknown: shared("slack"),
+      ...(asked.length ? { asked_about: asked.map((a) => ({ id: a.id, name: a.name })) } : {}),
       agents: known ? [{ id: bobsAgent, name: "deploy-bot", ...(tw.agentOffers.has(bobsAgent) ? { offered: true } : {}), last_used_at: iso(Date.now() - 2 * 3600e3) }, { id: "agt_bobsunusedbobsunusedbobsun", name: "draft-bot" }] : [],
       apps: known ? [{ id: "app_boardboardboardboardboardb", name: "Board" }] : [],
       personal: all.filter((x) => x.scope === "personal" && x.owner === t.id).map(of),
@@ -517,7 +528,9 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
       const list = tw.members.get(x.id);
       return x.scope === "shared" && x.status !== "removed" && list && !list.everyone && !list.agents?.includes(a.id);
     });
-    return a.every_shared && out.length ? { ...a, left_out: out.map((x) => ({ id: x.id, label: x.label, connector: x.connector, usable: false })) } : a;
+    const who = tw.users.get(a.responsible ?? "");
+    const named = { ...a, ...(who ? { responsible_name: who.display_name } : {}), ...(a.responsible && who?.status !== "active" ? { responsible_inactive: true } : {}) };
+    return a.every_shared && out.length ? { ...named, left_out: out.map((x) => ({ id: x.id, label: x.label, connector: x.connector, usable: false })) } : named;
   };
   route("GET", "/v1/admin/agents", {}, (c) => {
     manager(c);
@@ -616,8 +629,9 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     const a = agent(c);
     const { user } = B<{ user: string }>(c);
     if (tw.users.get(user)?.status !== "active") throw invalid("user: no active member of this workspace");
+    if (a.responsible !== user) tw.asked.set(a.id, a.responsible === viewer(c).id ? undefined : a.responsible);
     a.responsible = user;
-    return a;
+    return seen(a);
   });
   // A draft has the rule when its text speaks of roles; otherwise the rules are those that the test set.
   route("POST", "/v1/admin/agents/rules", {}, (c) => {
@@ -710,14 +724,15 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; offer?: boolean; agent?: string; agentEnded?: boolean; keyIn?: boolean; handoverWarning?: string; roleRule?: string; roleOutcome?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; offer?: boolean; agent?: string; agentEnded?: boolean; responsibleGone?: boolean; asksBob?: boolean; keyIn?: boolean; handoverWarning?: string; roleRule?: string; roleOutcome?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
   if (b.agent) {
     const x = [...d.connections.values()].find((c) => c.scope === "shared" && c.status === "active")!;
     const id = "agt_" + "nightly".repeat(4).slice(0, 26);
-    tw.agents.set(id, { id, name: b.agent, created_at: iso(now - 86400e3), responsible: adaID, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, usable: true }], scopes: ["ops:read", "catalog:read", "events:read", "events:watch"], drafts: 2, access: { ends_at: iso(now + 30 * 86400e3), unless_used: true, soon: false, until_ended: false } });
+    tw.agents.set(id, { id, name: b.agent, created_at: iso(now - 86400e3), responsible: b.asksBob ? bobID : adaID, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, usable: true }], scopes: ["ops:read", "catalog:read", "events:read", "events:watch"], drafts: 2, access: { ends_at: iso(now + 30 * 86400e3), unless_used: true, soon: false, until_ended: false } });
+    if (b.responsibleGone) tw.users.get(adaID)!.status = "left";
     if (b.agentEnded) delete tw.agents.get(id)!.access;
   }
   if (b.handoverWarning) tw.handoverWarnings = [b.handoverWarning];

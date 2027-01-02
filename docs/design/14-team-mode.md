@@ -257,8 +257,8 @@ removing, and `kelso team leaving` name:
 **Their agents end with them,** whatever colleagues rely on. Only the member can [hand one
 over](05-identity-and-tokens.md#handing-an-agent-over) before; the page and the CLI say so with the agents' names. Nobody does it in their
 place, and a removal doesn't wait for it: an open offer ends with the membership, so an owner or admin accepts it first if the agent is to
-go on. An agent of the workspace that names the member as the person to ask about it goes on, and the Team page says that they aren't active
-any more.
+go on. An agent of the workspace that names the member as [the person to ask](05-identity-and-tokens.md#whom-to-ask) goes on. It is named
+before the change too (`asked_about`), so that an owner or admin can name somebody else.
 
 While a member is disabled, their agents, apps and personal connections rest, and go on when they are enabled. Their watches
 are paused until somebody resumes them. Their requests wait on, but one that is approved meanwhile ends without running. Their

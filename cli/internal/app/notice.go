@@ -64,11 +64,19 @@ func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 	for i, a := range ended {
 		ends[i] = endKey(a)
 	}
+	var asked []api.AskedAbout
+	if r.JSON200.AskedAbout != nil {
+		asked = slices.DeleteFunc(*r.JSON200.AskedAbout, func(a api.AskedAbout) bool { return a.Recent == nil })
+	}
+	for _, a := range asked {
+		ends = append(ends, askedKey(a))
+	}
 	due, err := s.store.NoticesToShow(inv.env.Now(), holders, ends)
 	if err != nil {
 		return
 	}
 	inv.noticeEnded(slices.DeleteFunc(ended, func(a api.EndedAccess) bool { return !due[endKey(a)] }))
+	inv.noticeAskedAbout(slices.DeleteFunc(asked, func(a api.AskedAbout) bool { return !due[askedKey(a)] }))
 	soon = slices.DeleteFunc(soon, func(a api.EndingAccess) bool { return !due[a.Holder] })
 	fixed := map[api.AccessEndLimitedBy]bool{}
 	for _, a := range soon[:min(noticeNames, len(soon))] {
@@ -88,7 +96,7 @@ func (inv *invocation) noticeEndingAccesses(ctx context.Context) {
 		if a.Access.LimitedBy != nil {
 			fixed[*a.Access.LimitedBy] = true
 		}
-		inv.note("  To go on after that: %s", wayOn(a.Holder, s.cfg.Gateway))
+		inv.note("  To go on after that: %s", wayOn(a.Holder, a.OfWorkspace != nil, s.cfg.Gateway))
 	}
 	if more := len(soon) - noticeNames; more > 0 {
 		inv.note("Notice: others of your accesses that end soon: %d. The pages Devices and Apps show them: %s/devices", more, strings.TrimSuffix(s.cfg.Gateway, "/"))
@@ -111,7 +119,7 @@ func (inv *invocation) noticeOwnEnd(me *api.Me) {
 		return
 	}
 	inv.note("Notice: this access to kelso ends at %s, used or not. Tell the person you work for. To go on after that: %s",
-		me.Access.EndsAt.Local().Format(time.RFC3339), wayOn(me.Principal, s.cfg.Gateway))
+		me.Access.EndsAt.Local().Format(time.RFC3339), wayOn(me.Principal, me.Chain != nil && len(*me.Chain) > 0 && strings.HasPrefix((*me.Chain)[0], "agt_"), s.cfg.Gateway))
 }
 
 // endKey names one end of an access: a holder that gets a new access can end again.
@@ -127,16 +135,39 @@ func (inv *invocation) noticeEnded(ended []api.EndedAccess) {
 			why = "it reached a chosen end or the longest time that this kelso or your workspace allows"
 		}
 		inv.note("Notice: the access of %s ended at %s: %s.", output.Clean(cmp.Or(a.Name, a.Holder)), a.EndedAt.Local().Format(time.RFC3339), why)
-		inv.note("  To go on: %s", wayOn(a.Holder, gateway))
+		inv.note("  To go on: %s", wayOn(a.Holder, a.OfWorkspace != nil, gateway))
 	}
 	if more := len(ended) - noticeNames; more > 0 {
 		inv.note("Notice: others of your accesses that ended: %d. The home page names them: %s/", more, strings.TrimSuffix(gateway, "/"))
 	}
 }
 
+// askedKey names one change of whom to ask about an agent.
+func askedKey(a api.AskedAbout) string {
+	return "asked " + a.Agent + " " + deref(a.Instead)
+}
+
+// noticeAskedAbout tells a person once that somebody named them as the one to ask about an agent of the workspace, or another person
+// in their place.
+func (inv *invocation) noticeAskedAbout(asked []api.AskedAbout) {
+	for _, a := range asked[:min(noticeNames, len(asked))] {
+		name := output.Clean(cmp.Or(a.Name, a.Agent))
+		if a.Instead != nil {
+			inv.note("Notice: people ask %s about the agent %s of the workspace now, no longer you.", output.Clean(*a.Instead), name)
+			continue
+		}
+		inv.note("Notice: you are the person to ask about the agent %s of the workspace now. It gives you no right; owners and admins look after it.", name)
+	}
+	if more := len(asked) - noticeNames; more > 0 {
+		inv.note("Notice: other agents of the workspace with a new person to ask: %d. The home page names them: %s/", more, strings.TrimSuffix(inv.sess.cfg.Gateway, "/"))
+	}
+}
+
 // wayOn is what a person does about an access that ended, or will used or not: give it again.
-func wayOn(holder, gateway string) string {
+func wayOn(holder string, ofWorkspace bool, gateway string) string {
 	switch {
+	case ofWorkspace:
+		return "an owner or admin gives the agent a new key, after kelso login --admin: kelso team agent key " + output.Clean(holder)
 	case strings.HasPrefix(holder, "agt_"):
 		return "make a new login for the agent at " + strings.TrimSuffix(gateway, "/") + "/connect, and take it over with kelso agent import."
 	case strings.HasPrefix(holder, "app_"):

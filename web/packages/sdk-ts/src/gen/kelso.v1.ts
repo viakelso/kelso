@@ -4264,7 +4264,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too. */
+        /** Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too. */
         put: operations["setWorkspaceAgentResponsible"];
         post?: never;
         delete?: never;
@@ -5514,6 +5514,8 @@ export interface components {
             ending_soon?: components["schemas"]["EndingAccess"][];
             /** @description The caller's accesses that ended by themselves and that they haven't seen as ended (seeEndedAccess), the latest first. Only for the person themselves, as ending_soon. Not for an end chosen for less than a day, nor when the holder has a newer access. Absent when there is none. */
             ended?: components["schemas"]["EndedAccess"][];
+            /** @description The agents of the workspace that name the caller as the person to ask about them, and for 7 days after a change those that name somebody else instead. It gives the caller no right. Only for the person themselves, as ending_soon. Absent when there is none. */
+            asked_about?: components["schemas"]["AskedAbout"][];
             /**
              * @description A web session's idle timeout in seconds: it ends that long after the last call that was not a background
              *     poll (22 Authentication to the API). Absent for tokens.
@@ -5545,6 +5547,15 @@ export interface components {
              */
             passkey_needed?: boolean;
             install?: components["schemas"]["GatewayInstall"];
+        };
+        AskedAbout: {
+            agent: string;
+            /** @description Display-escaped. */
+            name: string;
+            /** @description An owner or admin changed whom to ask in the last 7 days. Absent when false. */
+            recent?: boolean;
+            /** @description Who is asked now, when the caller no longer is. Display-escaped. */
+            instead?: string;
         };
         /** @description How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session learns it. */
         GatewayInstall: {
@@ -5786,6 +5797,10 @@ export interface components {
             created_at: components["schemas"]["Time"];
             /** @description The user to ask about it, at first who made or accepted it. It gives them no right, and they may have left. */
             responsible?: string;
+            /** @description Their name. Display-escaped. */
+            responsible_name?: string;
+            /** @description True when they left the workspace or are disabled. The agent goes on, and owners and admins can name another person. Absent when false. */
+            responsible_inactive?: boolean;
             every_shared: boolean;
             /** @description What it was given by name; empty with every_shared. */
             connections: components["schemas"]["GivenConnection"][];
@@ -6441,6 +6456,8 @@ export interface components {
             shared_unknown: components["schemas"]["LeavingConnection"][];
             /** @description The member's agents that can still work, the last used first. */
             agents: components["schemas"]["LeavingAgent"][];
+            /** @description The agents of the workspace that name the member as the person to ask about them. They go on, and keep naming the member until somebody else is named. Absent when there is none. */
+            asked_about?: components["schemas"]["LeavingAgent"][];
             /** @description The apps that the member let in and that still have access. */
             apps: components["schemas"]["LeavingApp"][];
             /** @description The member's personal connections that are in use. */

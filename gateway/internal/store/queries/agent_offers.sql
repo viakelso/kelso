@@ -39,11 +39,23 @@ WHERE workspace_id = @workspace_id AND id = @id AND owner_user_id = @was::text A
 RETURNING *;
 
 -- name: SetAgentResponsible :one
--- Only an active member can be asked about it.
-UPDATE agents a SET responsible = @responsible::text
+-- Only an active member can be asked about it. Who made the change isn't told of it as the one who was asked before.
+UPDATE agents a SET responsible = @responsible::text,
+  responsible_was = CASE a.responsible WHEN @responsible::text THEN a.responsible_was WHEN @by::text THEN NULL ELSE a.responsible END,
+  responsible_since = CASE a.responsible WHEN @responsible::text THEN a.responsible_since ELSE clock_timestamp() END
 WHERE a.workspace_id = @workspace_id AND a.id = @id AND a.owner_user_id IS NULL AND a.status = 'active'
   AND EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = a.workspace_id AND u.id = @responsible::text AND u.status = 'active')
 RETURNING *;
+
+-- name: AgentsAskedAbout :many
+-- The agents of the workspace about which somebody is asked, and for 7 days after a change those about which they no longer are, with
+-- who is asked instead.
+SELECT a.id, a.name, (a.responsible = @user_id::text)::boolean AS asked, coalesce(nullif(u.display_name, ''), a.responsible, '')::text AS now_named,
+  (a.responsible_since IS NOT NULL AND a.responsible_since > clock_timestamp() - interval '7 days')::boolean AS recent
+FROM agents a LEFT JOIN users u ON u.workspace_id = a.workspace_id AND u.id = a.responsible
+WHERE a.workspace_id = @workspace_id AND a.owner_user_id IS NULL AND a.status = 'active'
+  AND (a.responsible = @user_id::text OR a.responsible_was = @user_id::text AND a.responsible_since > clock_timestamp() - interval '7 days')
+ORDER BY a.name, a.id;
 
 -- name: RevokeHelpersOf :many
 -- The agents that an agent registered, and theirs: they belong to its person, so none goes over with it.
