@@ -164,6 +164,14 @@ func (inv *invocation) noteShared(l *api.MemberLeaving) {
 		inv.note("Removing this member ends their agents (%s). One that others rely on goes on only if they hand it over before, with "+
 			"`kelso agent offer`; nobody else can.", strings.Join(ends, ", "))
 	}
+	if l.AskedAbout != nil {
+		names := []string{}
+		for _, a := range *l.AskedAbout {
+			names = append(names, output.Clean(a.Name))
+		}
+		inv.note("They are the person to ask about these agents of the workspace, which go on: %s. To name somebody else: "+
+			"kelso team agent responsible <agent> <person>", strings.Join(names, ", "))
+	}
 	for _, c := range l.SharedTheirs {
 		account := ""
 		if c.AccountLabel != nil {

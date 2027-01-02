@@ -18,6 +18,7 @@ import { Empty, ErrorAlert, Loading, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { AccessEnd } from "./access-end";
 import { AgentLimits } from "./agent-limits";
+import { AskedAbout } from "./asked-about";
 import { Bundles } from "./bundles";
 import { normaliseCode } from "./device";
 import { HandOver, OpenOffer } from "./agent-offers";
@@ -188,6 +189,7 @@ export function Devices() {
         </div>
       </Dialog>
       {handing ? <HandOver key={handing.id} d={handing} onClose={() => setHanding(null)} onDone={list.reload} /> : null}
+      <AskedAbout />
       <Bundles />
       <ThisBrowser />
     </Page>

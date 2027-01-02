@@ -75,5 +75,6 @@ func cmdIdentityRotate(ctx context.Context, args []string, stdout, stderr io.Wri
 		return err
 	}
 	fmt.Fprintln(stdout, "new gateway identity", gatewayid.Fingerprint(gatewayid.GID(pub)), "- restart the gateway to serve it")
+	fmt.Fprintln(stdout, "make a new keyring export now (keys export --to-recovery-key): older exports would bring back the old identity")
 	return nil
 }

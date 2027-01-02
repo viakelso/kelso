@@ -105,6 +105,9 @@ func TestLeavingNamesWhatEnds(t *testing.T) {
 	deploy := agent("deploy", used, false)
 	agent("old", used, true)
 	e.offer(deploy, bob)
+	nightly := ids.New(ids.PrefixAgent) // the workspace's own: it goes on, and somebody else has to be asked
+	e.exec(`INSERT INTO agents (workspace_id, id, parent_id, name, jkt, responsible) VALUES ($1, $2, $1, 'nightly', 'nightly', $3)`, w, nightly, b)
+	e.exec(`INSERT INTO agents (workspace_id, id, parent_id, name, jkt, responsible, status) VALUES ($1, $2, $1, 'former', 'former', $3, 'revoked')`, w, ids.New(ids.PrefixAgent), b)
 	app := ids.New(ids.PrefixApp)
 	e.exec(`INSERT INTO apps (workspace_id, id, name, client_id, client_auth_method) VALUES ($1, $2, 'Board', 'board', 'none')`, w, app)
 	e.exec(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, app_id)
@@ -127,6 +130,9 @@ func TestLeavingNamesWhatEnds(t *testing.T) {
 	e.exec(`UPDATE agent_offers SET expires_at = now() - interval '1 minute'`)
 	if over, err := e.svc.Leaving(t.Context(), e.as(e.owner), bob); err != nil || over.Agents[0].Offered {
 		t.Errorf("an offer that ran out counts: %+v, %v", over.Agents, err)
+	}
+	if !slices.Equal(l.AskedAbout, []team.LeavingAgent{{ID: nightly, Name: "nightly"}}) {
+		t.Errorf("asked about %+v", l.AskedAbout)
 	}
 	if len(l.Agents) != 1 || l.Agents[0].ID != deploy || !l.Agents[0].Offered || !l.Agents[0].LastUsed.Equal(used) || !slices.Equal(l.Apps, []team.LeavingApp{{ID: app, Name: "Board"}}) ||
 		l.Requests != 1 || l.Invites != 1 || l.Watches != 2 || l.WatchesActive != 1 || l.Drafts != 0 {

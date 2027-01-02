@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -99,7 +100,13 @@ func conversions() []store.Conversion {
 }
 
 // checkUpgrade is init --check.
-func checkUpgrade(ctx context.Context, stdout io.Writer) error {
+func checkUpgrade(ctx context.Context, st state, stdout io.Writer) error {
+	// A gateway in service doesn't notice that the KMS key of its keyring is gone. Once it is stopped it couldn't start again.
+	if _, err := os.Stat(st.path("keyring.json")); err == nil {
+		if _, err := st.keyring(ctx, false, ""); err != nil {
+			return fmt.Errorf("the keyring doesn't open, so the gateway would not start again once it is stopped: %w", err)
+		}
+	}
 	dsn, err := secretEnv("KELSO_MIGRATE_DATABASE_URL")
 	if err != nil {
 		return err
@@ -141,7 +148,7 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		return err
 	}
 	if *check {
-		return checkUpgrade(ctx, stdout)
+		return checkUpgrade(ctx, state{dir: *dir}, stdout)
 	}
 	upf.set = flagsGiven(fs)
 	withUpstream := *upf.issuer != ""
@@ -182,7 +189,7 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	}
 	if *kmsKey != "" {
 		fmt.Fprintf(stderr, "the keyring is sealed by %s.\n%s\n", *kmsKey, sealProtects)
-		if err := sayRecoveryCopy(ctx, st, kr, stderr); err != nil {
+		if _, err := sayRecoveryCopy(ctx, st, kr, stderr); err != nil {
 			return err
 		}
 	}

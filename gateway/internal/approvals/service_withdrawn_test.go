@@ -32,6 +32,8 @@ func TestAServiceQuestionEndsWithWhatItWasAskedFor(t *testing.T) {
 		{name: "the user was removed from a managed workspace", standing: &kelso.Error{Code: problem.UserUnknown, History: "h"}, code: approvals.CodeAccessEnded, says: "the user the call was made for was removed"},
 		{name: "the managed workspace was deleted", standing: &kelso.Error{Code: problem.WorkspaceDeleted, History: "h"}, code: approvals.CodeAccessEnded, says: "the access of the one who made the call was removed or has ended"},
 		{name: "the managed workspace is suspended", standing: kelso.New(problem.WorkspaceSuspended, "")},
+		{name: "the managed workspace is being deleted, and can be restored", standing: kelso.New(problem.WorkspaceDeleting, "")},
+		{name: "the live check is unavailable", standing: kelso.New(problem.CheckUnavailable, "")},
 		{name: "its app is stopped", standing: kelso.New(problem.AppStopped, "")},
 		{name: "the consent was withdrawn", consent: true, code: approvals.CodeConsentGone, says: "the agreement to this use of the connection's account was withdrawn"},
 		{name: "nothing changed"},

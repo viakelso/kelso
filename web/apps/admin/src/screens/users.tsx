@@ -107,6 +107,7 @@ export function leaveConsequences(o: { who: string; personal: { label: string; c
   const offered = (l?.agents ?? []).filter((a) => a.offered).map((a) => a.name);
   if (offered.length) out.push(`${you ? "You offer" : "They offer"} ${named(offered)} to the workspace, and nobody has accepted yet. ${you ? "Leaving" : "Removing them"} ends the offer. If the agent is to go on, ${you ? "have it accepted" : "accept it"} first, under Agents of the workspace.`);
   if (l?.agents.length || (you && o.devices)) out.push(`An agent that others rely on can go on only if ${you ? "you hand it over to the workspace before, on your" : "they hand it over to the workspace before, on their"} Devices page. Nobody else can do that.`);
+  if (l?.asked_about) out.push(askedAbout(l.asked_about, you));
   if (l?.apps.length) out.push(`Apps ${you ? "you" : "they"} let in lose their access: ${named(l.apps.map((a) => a.name))}.`);
   if (!o.personal) {
     // The list isn't known (still loading, or it failed): say what happens without claiming there is none.
@@ -131,6 +132,11 @@ export function leaveConsequences(o: { who: string; personal: { label: string; c
 /** named lists the first ten names and counts the rest. */
 function named(names: string[]): string {
   return names.length > 10 ? `${names.slice(0, 10).join(", ")} and ${names.length - 10} more` : names.join(", ");
+}
+
+/** askedAbout names the agents of the workspace whose person to ask goes, or is disabled. */
+function askedAbout(agents: Schemas["LeavingAgent"][], you: boolean): string {
+  return `${you ? "You are" : "They are"} the person to ask about ${named(agents.map((a) => a.name))}, which ${agents.length === 1 ? "belongs to the workspace and goes" : "belong to the workspace and go"} on. ${you ? "An owner or admin can name somebody else" : "Name somebody else"} under Agents of the workspace.`;
 }
 
 /** SharedAccounts names the shared connections that go on after a removal, or while the member is disabled, and may use their account. */
@@ -464,6 +470,7 @@ export function restWhileDisabled(l: Schemas["MemberLeaving"]): string {
   const parts = [...n(l.agents.length, "agent", "agents"), ...n(l.apps.length, "app", "apps"), ...n(l.personal.length, "personal connection", "personal connections"), ...n(l.watches_active, "watch", "watches")];
   const offered = l.agents.filter((a) => a.offered).map((a) => a.name);
   const more = [
+    l.asked_about ? askedAbout(l.asked_about, false) : "",
     offered.length ? `Their offer of ${named(offered)} to the workspace ends for good.` : "",
     l.watches_active ? "Watches stay paused until somebody resumes them." : "",
     l.requests ? `Requests of theirs (${l.requests}) wait on, but one that is approved meanwhile ends without running.` : "",

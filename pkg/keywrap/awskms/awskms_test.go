@@ -124,6 +124,11 @@ func TestPatience(t *testing.T) {
 	if _, err := c.Encrypt(ctx, []byte("x"), nil); err != nil || waits != 1 || len(f.Calls()) != 3 {
 		t.Fatalf("%v, %d notices, %d calls", err, waits, len(f.Calls()))
 	}
+	f.NoRole() // as on a machine that has just started
+	late := client(t, awskmstest.GatewayKey, awskms.Options{Patience: time.Minute, Waiting: func(error) { f.Role() }})
+	if _, err := late.Encrypt(ctx, []byte("x"), nil); err != nil {
+		t.Fatalf("credentials that come late: %v", err)
+	}
 	f.Disable(awskmstest.GatewayKey, true)
 	before := len(f.Calls())
 	var refused *awskms.Error
@@ -161,6 +166,65 @@ func TestErrorsHoldNoSecret(t *testing.T) {
 	f.NoRole()
 	_, err := c.Encrypt(context.Background(), []byte("canary-data-key"), nil)
 	check(err)
+	// Whoever knows a container's credentials address gets them from inside it.
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	secrets = append(secrets, "canary-address")
+	t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", gone.URL+"/canary-address")
+	_, err = client(t, awskmstest.GatewayKey, awskms.Options{}).Encrypt(context.Background(), []byte("x"), nil)
+	check(err)
+}
+
+// Only the real KMS gets a data key: not a server with another certificate, and not one that an answer points to. And only an
+// answer for the key that was asked counts.
+func TestOnlyKMSIsAsked(t *testing.T) {
+	ctx := context.Background()
+	f := awskmstest.Start(t)
+	elsewhere := 0
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		elsewhere++
+		_, _ = w.Write([]byte(`{"KeyId":"` + awskmstest.GatewayKey + `","CiphertextBlob":"eA=="}`))
+	}))
+	defer other.Close()
+	redirect := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect) //nolint:gosec // G710: to this test's own server
+	})
+	t.Run("another certificate", func(t *testing.T) {
+		srv := httptest.NewTLSServer(other.Config.Handler)
+		defer srv.Close()
+		t.Setenv(awskms.Endpoint, srv.URL)
+		if _, err := client(t, awskmstest.GatewayKey, awskms.Options{}).Encrypt(ctx, []byte("x"), nil); err == nil || !strings.Contains(err.Error(), "certificate") {
+			t.Fatal(err)
+		}
+	})
+	t.Run("a redirect of KMS", func(t *testing.T) {
+		srv := httptest.NewServer(redirect)
+		defer srv.Close()
+		t.Setenv(awskms.Endpoint, srv.URL)
+		if _, err := client(t, awskmstest.GatewayKey, awskms.Options{}).Encrypt(ctx, []byte("x"), nil); err == nil {
+			t.Fatal("followed")
+		}
+	})
+	t.Run("a redirect of the metadata service", func(t *testing.T) {
+		srv := httptest.NewServer(redirect)
+		defer srv.Close()
+		t.Setenv(awskms.MetadataEndpoint, srv.URL)
+		if _, err := client(t, awskmstest.GatewayKey, awskms.Options{}).Encrypt(ctx, []byte("x"), nil); err == nil {
+			t.Fatal("followed")
+		}
+	})
+	if elsewhere != 0 {
+		t.Errorf("%d requests went elsewhere", elsewhere)
+	}
+	t.Run("another key", func(t *testing.T) {
+		t.Setenv(awskms.Endpoint, other.URL)
+		if _, err := client(t, awskmstest.BrokerKey, awskms.Options{}).Encrypt(ctx, []byte("x"), nil); err == nil || !strings.Contains(err.Error(), "another key") {
+			t.Fatal(err)
+		}
+	})
+	if len(f.Calls()) != 0 {
+		t.Error("the fake KMS was asked")
+	}
 }
 
 // A container's credentials come before the instance's, with the token from the file as it is now.

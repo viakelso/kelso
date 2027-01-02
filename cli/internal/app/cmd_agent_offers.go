@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
@@ -58,8 +59,8 @@ func init() {
 	})
 	register(&command{
 		name:     "team agent responsible",
-		summary:  "Name another person to ask about an agent of the workspace. It gives them no right",
-		examples: []string{"kelso team agent responsible nightly usr_…", "kelso team agent responsible agt_… usr_…"},
+		summary:  "Name another person to ask about an agent of the workspace. It gives them no right; they and the one before are told",
+		examples: []string{"kelso team agent responsible nightly \"Ada Lovelace\"", "kelso team agent responsible agt_… usr_…"},
 		spec:     argv.Spec{Args: append(agentArg[:1:1], argv.Arg{Name: "user", Required: true})},
 		run:      runAgentResponsible,
 	})
@@ -255,11 +256,25 @@ func runAgentResponsible(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	r, err := s.admin().SetWorkspaceAgentResponsibleWithResponse(ctx, id, api.SetWorkspaceAgentResponsibleJSONRequestBody{User: inv.str("user")})
+	user, err := idByName(ctx, inv.str("user"), named[api.TeamUser]{what: "active member", prefix: "usr_", list: "kelso team list",
+		page: func(ctx context.Context, cursor *string) ([]api.TeamUser, *string, bool, error) {
+			r, err := s.admin().ListUsersWithResponse(ctx, &api.ListUsersParams{Cursor: cursor})
+			if err := check(r, err, http.StatusOK); err != nil {
+				return nil, nil, false, err
+			}
+			active := slices.DeleteFunc(r.JSON200.Items, func(u api.TeamUser) bool { return u.Status != api.TeamUserStatusActive })
+			return active, r.JSON200.Next, r.JSON200.Complete, nil
+		},
+		ref: func(u api.TeamUser) (string, string) { return u.Id, u.DisplayName }})
+	if err != nil {
+		return err
+	}
+	r, err := s.admin().SetWorkspaceAgentResponsibleWithResponse(ctx, id, api.SetWorkspaceAgentResponsibleJSONRequestBody{User: user})
 	if err := check(r, err, http.StatusOK); err != nil {
 		return err
 	}
-	inv.note("Ask %s about %s from now on. They got no right by this.", inv.str("user"), output.Clean(r.JSON200.Name))
+	inv.note("%s is the person to ask about %s from now on, and gets no right by it.", output.Clean(responsibleLine(*r.JSON200)), output.Clean(r.JSON200.Name))
+	inv.note("If that is a change, they and the person before see it on kelso's home page and in their next kelso command.")
 	return inv.print(r.JSON200, nil)
 }
 

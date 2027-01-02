@@ -63,7 +63,7 @@ document: a design change that touches a boundary updates this file in the same 
 | Threat | Example | Mitigation |
 |---|---|---|
 | I, S | whoever has a copy of the gateway's state directory, from a lost disk, a snapshot or a backup, has its root and identity keys: with a copy of the database they open every secret in it, and they can pose as the gateway | by default only the file's mode and the operator's care for copies. An operator on AWS can [seal the file with a KMS key](../setup/aws-kms.md): a copy then opens only for whoever may use that key. It doesn't help on a machine that is broken into while the gateway runs, nor against plain copies made before |
-| T | a sealed file of another program, or a changed one, is put in place | the program and the file's id are bound into the seal, and the gateway refuses it. Somebody who can write the state directory can still put a plain keyring of their own there, as without sealing: the gateway then has another identity, which brokers and CLIs refuse, and opens nothing in the database |
+| T | a sealed file of another program, or a changed one, is put in place | the program is bound into the seal, and a changed file doesn't open; the gateway refuses both. An **older** file of the same gateway, sealed or plain, opens, and so does one of another gateway under the same KMS key. Somebody who can write the state directory can still put a plain keyring of their own there, as without sealing: the gateway then has another identity, which brokers and CLIs refuse, and opens nothing in the database |
 | D | KMS is away, or the AWS account's administrator disables the key | a running gateway goes on; none starts. The keyring export restores the gateway without KMS |
 
 ### TB2 → TB3: gateway to broker

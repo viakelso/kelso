@@ -101,6 +101,13 @@ func (f *Fake) NoRole() {
 	f.noRole = true
 }
 
+// Role gives the machine its role back.
+func (f *Fake) Role() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.noRole = false
+}
+
 // Calls returns what KMS was asked so far.
 func (f *Fake) Calls() []Call {
 	f.mu.Lock()

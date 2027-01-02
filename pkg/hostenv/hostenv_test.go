@@ -1,6 +1,7 @@
 package hostenv
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -172,5 +173,31 @@ func TestLoadPassesOverASharedInstallItCantRead(t *testing.T) {
 	f, err := Load("broker.env", getenv, setenv)
 	if err != nil || f.Path != "" || !strings.Contains(f.Note, "can't read") || m["KELSO_BROKER_HOME"] != "" {
 		t.Fatalf("%+v %v %v", f, err, m)
+	}
+}
+
+// A host command opens a sealed keyring with what the service has, and never with half of one access key and half of another.
+func TestLoadTakesWhatOpensASealedKeyring(t *testing.T) {
+	dir := private(t)
+	file := "AWS_ENDPOINT_URL_KMS=https://kms.example\nAWS_ACCESS_KEY_ID=file\nAWS_SECRET_ACCESS_KEY=file\nAWS_SESSION_TOKEN=file\nPATH=/evil\nAWS_PROFILE=file\n"
+	if err := os.WriteFile(filepath.Join(dir, "gateway.env"), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, own := range []string{"", "shell"} {
+		has := map[string]string{DirVar: dir}
+		want := map[string]string{DirVar: dir, "AWS_ENDPOINT_URL_KMS": "https://kms.example"}
+		if own == "" {
+			want["AWS_ACCESS_KEY_ID"], want["AWS_SECRET_ACCESS_KEY"], want["AWS_SESSION_TOKEN"] = "file", "file", "file"
+		} else {
+			has["AWS_ACCESS_KEY_ID"], has["AWS_SECRET_ACCESS_KEY"] = own, own
+			want["AWS_ACCESS_KEY_ID"], want["AWS_SECRET_ACCESS_KEY"] = own, own
+		}
+		get, set := env(has)
+		if _, err := Load("gateway.env", get, set); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(has, want) {
+			t.Errorf("with %q set: %v, want %v", own, has, want)
+		}
 	}
 }

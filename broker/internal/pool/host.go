@@ -88,6 +88,52 @@ func (p *Pool) Reconnect() {
 	}
 }
 
+// wish is what the gateway asked for: a store of a workspace of app, "" for an ordinary one, after an earlier enrolment.
+type wish struct{ app, after string }
+
+// noteWish keeps a wish until it is known that the host's list doesn't refuse it. It is noted before the list is read, so that a
+// permission given meanwhile finds it.
+func (p *Pool) noteWish(l *link, workspace string, w wish) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.refusedWishes[workspace]; p.link != l {
+		return
+	} else if !ok && len(p.refusedWishes) >= MaxWaiting {
+		p.refusedMore = true
+		return
+	}
+	p.refusedWishes[workspace] = w
+}
+
+func (p *Pool) forgetWish(workspace string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.refusedWishes, workspace)
+}
+
+// Allowed takes up the wishes for stores of app's workspaces, "" for ordinary ones, that were refused before the host allowed them: the
+// gateway asks again only when the pool connects anew. It reports whether there were any.
+func (p *Pool) Allowed(app string) bool {
+	p.mu.Lock()
+	if p.refusedMore { // not every wish was kept
+		p.mu.Unlock()
+		p.Reconnect()
+		return true
+	}
+	defer p.mu.Unlock()
+	l, any := p.link, false
+	for workspace, w := range p.refusedWishes {
+		if w.app != app {
+			continue
+		}
+		any = true
+		delete(p.refusedWishes, workspace)
+		t := p.memberLocked(workspace)
+		p.postLocked(t, job{link: l, do: func() { p.enrol(l, t, w.app, w.after) }})
+	}
+	return any
+}
+
 // Connected reports whether the pool's own connection is up.
 func (p *Pool) Connected() bool {
 	p.mu.Lock()

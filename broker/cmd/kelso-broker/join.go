@@ -318,6 +318,14 @@ func pendingStatus(dir string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if p.Pool {
+		_, _ = fmt.Fprintf(out, "Setup pending: to approve this pool, run on the gateway's host:\n"+
+			"kelso-gateway admin broker-pools approve --pool %s --sas %s\n"+
+			"Gateway:    %s (%s)\nJoin token: %s\n"+
+			"If the setup command no longer runs, run kelso-broker pool setup again with the same flags: it resumes with that token.\n",
+			id.BrokerID(), code, p.Gateway, p.GatewayIdentity, p.TokenID)
+		return errors.New("not set up yet: the pool waits for its approval")
+	}
 	_, _ = fmt.Fprintf(out, "Join pending: to approve it, an admin opens Brokers in the admin and types the SAS below.\n"+
 		"Broker:     %s\nGateway:    %s (%s)\nJoin token: %s\nSAS:        %s\n"+
 		"If the join command no longer runs, run kelso-broker join again: it resumes with that token.\n",

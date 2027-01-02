@@ -113,7 +113,7 @@ func applyPoolHostList(ctx context.Context, h *poolHost, l brokerlocal.HostList,
 			more = fmt.Sprintf(" and %d more", len(in)-most)
 			in = in[:most]
 		}
-		out += "\nThis is in the stores of " + strings.Join(in, ", ") + more + ". Commands for one store need --state-dir <pool folder>/" + storesDir + "/WORKSPACE."
+		out += "\nThis is in the stores of " + strings.Join(in, ", ") + more + ". Commands for one store begin with kelso-broker --state-dir <pool folder>/" + storesDir + "/WORKSPACE."
 	}
 	if silent > 0 && len(was.Products) > 0 {
 		out += fmt.Sprintf("\nWARNING: %d store(s) couldn't be asked which sign-ins this concerns, because they aren't in use or don't answer", silent)
