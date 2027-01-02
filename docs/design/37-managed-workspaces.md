@@ -1,6 +1,6 @@
 # 37. Managed workspaces
 
-> **State:** largely built; people connect accounts at GitHub, GitLab.com, Google, Linear, Notion and Slack, by signing in there
+> **State:** largely built; people connect accounts at GitHub, GitLab.com, Google, Linear, Microsoft, Notion and Slack, by signing in there
 > ([ADR-0061](../adr/0061-managed-workspaces.md)). [How to begin](../setup/product.md) is a page of its own. Everything below is a requirement for building it, except where a
 > sentence says what holds today. The broker can already number sign-ins, [destroy a
 > credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
@@ -761,6 +761,9 @@ POST /v1/managed-workspaces/{ws}/connect-sessions
   back. On the host, `ceiling show` prints the ceiling without that and says it beside.
 - **`method`** is `oauth2` where the person signs in at the service, and `sealed` where they [paste a token](#pasting-a-token) on kelso's
   page. A product treats both alike: the same session, return and code.
+- **`before`** has what the person should know first, in sentences, and `admin_may_have_to_approve` says that a company's administrator
+  may have to approve the app. Only Microsoft has them now ([32](32-mail.md#what-people-learn-before-they-sign-in)). kelso's page shows
+  `before` whether or not the product chose a way.
 - **Slack has one bot for each of its workspaces.** If another user has it connected, the session fails with `bot_already_connected`, and
   the product can offer a way with `signs_in_as: person`.
 
@@ -800,8 +803,9 @@ IMAP and, if the person wants it, sending by SMTP with the same login and passwo
 - **The address is enough where kelso knows the provider:** Gmail, Fastmail, iCloud, Yahoo, GMX and WEB.DE. The page fills in the
   servers and links to the provider's help on app passwords, or on turning IMAP on. For every other address, or when the person
   wants it, the page asks for the servers, ports and encryption.
-- **Microsoft's mail doesn't work:** Outlook.com, Hotmail, Live and Microsoft 365 take no passwords over IMAP any more, not even app passwords. The page
-  says so from the start, and again for such an address or server before anybody can type a password.
+- **Microsoft's mail doesn't work this way:** Outlook.com, Hotmail, Live and Microsoft 365 take no passwords over IMAP any more, not even app passwords. The page
+  says so from the start, and again for such an address or server before anybody can type a password. To read it there is
+  [a connector of its own](32-mail.md#microsoft-graph).
 - **Without a server for sending** the connection can read, sort and delete mail; a send is refused.
 - **A login that isn't an address** can send only with an address to send from, which the page then asks for.
 - **The product learns the address,** as `account_label`. The first page says so.
@@ -1352,6 +1356,7 @@ It compares ids for equality only, and names a connection it uses by the connect
 | google | the account's `sub` | the connector | the same |
 | slack | team and user id | the connector | the same for a person; a bot is the app's own user, so another one |
 | linear | organization and user id | the connector | the same for a person |
+| microsoft | the account's id at Microsoft | the connector | the same |
 | notion | the workspace id and the person's id, joined with `:`; for an internal integration the bot's id | the connector | the same; internal integrations are tokens only |
 | atlassian | the user's address in the API: it holds the site, and the user name on Data Center | the connector | tokens only |
 | mattermost | the server's user id | also `account_host` | tokens only |

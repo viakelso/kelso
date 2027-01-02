@@ -392,6 +392,8 @@ that is cleared. A new connector doesn't start switched off because another one 
 | Google | the rest, sending mail and Calendar included | on |
 | others | all | on |
 
+- Microsoft's terms ask for the person's express and specific permission. The page before the sign-in asks for it
+  ([32](32-mail.md#what-people-learn-before-they-sign-in)); no use is switched off.
 - The host's list holds these switches. Turning one on names what the clearance rests on. It needs no release.
 - On a credential that also holds a restricted scope, a request is let through only if its route proves that it needs
   none.

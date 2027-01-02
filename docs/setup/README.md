@@ -13,6 +13,7 @@ kelso oauth-app setup github
 kelso oauth-app setup gitlab
 kelso oauth-app setup notion
 kelso oauth-app setup linear
+kelso oauth-app setup microsoft
 ```
 
 Without a kelso login these guides use a placeholder callback address. After signing in, give `--connection` followed by the
@@ -25,6 +26,7 @@ live sign-in and agent use.
 More about particular services:
 
 - [Google: Gmail, Calendar and Drive](google.md)
+- [Microsoft: Outlook.com and Microsoft 365 mail](microsoft.md)
 - [Slack as you and as a bot](slack.md)
 - [Mattermost](mattermost.md)
 - [Approval notifications](notifications.md)

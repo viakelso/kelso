@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.id: does not match the pattern ^[A-Za-z0-9_=-]+$"
+  },
+  "input": {
+    "id": "msg_invoice/../.."
+  },
+  "op": "microsoft.message.get@1",
+  "requests": []
+}

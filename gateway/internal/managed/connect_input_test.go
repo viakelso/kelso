@@ -662,7 +662,7 @@ func TestConnectTypedTokenOffers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range list {
-		if c.Connector == "github" || c.Connector == "slack" {
+		if c.Connector == "github" || c.Connector == "slack" || c.Connector == "microsoft" {
 			continue
 		}
 		if len(c.Ways) != 1 || !c.Ways[0].Sealed() || c.App != "" || c.NotOffered != "" || (c.Default == "") != (c.Connector == "gitlab") {

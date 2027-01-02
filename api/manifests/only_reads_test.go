@@ -32,7 +32,7 @@ func TestSignInsOnlyToReadAreNamedSo(t *testing.T) {
 		}
 	}
 	slices.Sort(named)
-	if !slices.Equal(named, []string{"gitlab", "linear", "slack"}) {
+	if !slices.Equal(named, []string{"gitlab", "linear", "microsoft", "slack"}) {
 		t.Errorf("sign-ins only to read: %v", named)
 	}
 }

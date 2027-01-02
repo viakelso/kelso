@@ -1,0 +1,263 @@
+# Microsoft connector manifest, major 1 (09 Manifest, 32 Microsoft Graph): reading mail of Outlook.com and Microsoft 365.
+# The Go side is connectors/microsoft. Schema: api/manifests/manifest.schema.json; `make generate` writes v1.json.
+#
+# Every route is below /v1.0/me, so a credential reaches its own mailbox only, never a shared one (/users/…).
+#
+# Changelog
+#   1.0.0  List, search and read mail, conversations and folders, and download attachments.
+id: microsoft
+version: 1.0.0
+contract: 1
+title: "Microsoft (Outlook mail)"
+end_access:
+  page: https://myapps.microsoft.com
+  instructions: "With a work or school account, open My Apps, choose the app, then Manage your application, and revoke its permissions; an administrator can have to do it. With a private account, open account.live.com/consent/Manage and remove the app there. This ends everything you allowed the app, including in other products using the same one."
+
+auth:
+  variants:
+    # Later ways (sending only; reading, changing and sending) get ids of their own, so this one never asks for more.
+    - id: oauth_read
+      kind: oauth2
+      oauth:
+        # common takes accounts of every organisation and private ones. An app registered for one organisation only is
+        # refused there (AADSTS50194).
+        authorize_url: https://login.microsoftonline.com/common/oauth2/v2.0/authorize
+        token_url: https://login.microsoftonline.com/common/oauth2/v2.0/token
+        client_auth: post
+        pkce: S256
+        refresh: true # with offline_access; each renewal brings a new one, good for 90 days
+        # Without it Microsoft takes the account the browser is signed in with, and nobody could connect a second one.
+        authorize_params: { prompt: select_account }
+        scopes: [Mail.Read, User.Read, offline_access]
+        scope_prefix: https://graph.microsoft.com/
+      header: { name: Authorization, scheme: Bearer }
+
+# The id is Microsoft's own for the account. An address can change, and a company can give it to somebody else.
+account:
+  probe: { method: GET, url: https://graph.microsoft.com/v1.0/me }
+  id: /id
+  steady: always
+  label: /userPrincipalName
+
+fence:
+  default: ["https://graph.microsoft.com/v1.0/me/", "https://graph.microsoft.com/v1.0/me"]
+  oauth: ["https://login.microsoftonline.com/common/oauth2/v2.0/token"]
+
+# Message ids that stay when a message moves to another folder. Without the header an id an approval or an agent holds
+# would stop working.
+headers:
+  fixed: { Prefer: 'IdType="ImmutableId"' }
+
+config:
+  - name: max_items
+    description: "The most messages or folders one page returns, the message ids a message's references lists and the categories it lists, from 1 up. Microsoft serves at most 1000 messages a page."
+    pattern: "^[1-9][0-9]*$"
+    default: "100"
+  - name: max_body_chars
+    description: "The longest body one read returns, in characters, from 1 up. A read asks for less (20000 by default), never more."
+    pattern: "^[1-9][0-9]*$"
+    default: "200000"
+  - name: max_recipients
+    description: "The most addresses a read lists per header, from 1 up."
+    pattern: "^[1-9][0-9]*$"
+    default: "100"
+
+limits:
+  max_request_bytes: 65536
+  max_response_bytes: 5242880
+
+# Defaults for a new connection, as Google's: sign-in codes, sign-in links and sign-in mail never pass. An ordinary lock in
+# the workspace's policy, which its owner sees and may remove.
+defaults:
+  locks:
+    - { scope: { mailbox: "*" }, never_pass: [otp, auth_link, auth_mail] }
+
+# Attachments come from the API host as base64 in JSON. The cap is the decoded size.
+files:
+  max_hops: 0
+  max_bytes: 26214400
+
+rate_groups:
+  graph:
+    rps: 10
+    assumption: "Microsoft's limit for Outlook of 10,000 requests in 10 minutes for each app and mailbox (throttling limits, 2026-12), which is 16 a second; kelso assumes less, since other installations can share the app. Microsoft also allows 4 requests at a time; beyond that it answers 429 with Retry-After, which kelso follows"
+    poll_share: 0.5
+
+ops:
+  # Field maps (10 Field maps). Every text the sender wrote is free text; addresses are structured and come from a strict
+  # parse. headers_missing tells the filter that it can't rule out a sign-in mail by its headers.
+  - id: microsoft.message.list
+    version: 1
+    rate_group: graph
+    kind: read
+    scopes: [Mail.Read]
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    covers: [microsoft.message.get]
+    routes:
+      - { method: GET, path: "/mailFolders/{folder}/messages" }
+    identity: { type: microsoft.mail.message, list: /items, id: /id }
+    content: &list_content
+      free_text:
+        - "items[*].subject"
+        - "items[*].snippet"
+        - "items[*].from.name"
+        - "items[*].to[*].name"
+        - "items[*].cc[*].name"
+        - "items[*].reply_to[*].name"
+        - "items[*].headers[*].value"
+        - "items[*].message_id"
+        - "items[*].in_reply_to"
+        - "items[*].references[*]"
+        - "items[*].categories[*]"
+      authors:
+        "items[*].subject": "items[*].from.address"
+        "items[*].snippet": "items[*].from.address"
+        "items[*].from.name": "items[*].from.address"
+        "items[*].to[*].name": "items[*].from.address"
+        "items[*].cc[*].name": "items[*].from.address"
+        "items[*].reply_to[*].name": "items[*].from.address"
+        "items[*].headers[*].value": "items[*].from.address"
+        "items[*].message_id": "items[*].from.address"
+        "items[*].in_reply_to": "items[*].from.address"
+        "items[*].references[*]": "items[*].from.address"
+      pii:
+        "items[*].from.address": email
+        "items[*].to[*].address": email
+        "items[*].cc[*].address": email
+        "items[*].reply_to[*].address": email
+      item:
+        path: "items[*]"
+        sender: from.address
+        subject: subject
+        headers: headers
+        no_headers: headers_missing
+        keep: [from.address, date, folder_id]
+        fields: { snippet: snippet, from_name: from.name }
+  - id: microsoft.message.search
+    version: 1
+    rate_group: graph
+    kind: read
+    scopes: [Mail.Read]
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    covers: [microsoft.message.get]
+    routes:
+      - { method: GET, path: /messages }
+      - { method: GET, path: "/mailFolders/{folder}/messages" }
+    identity: { type: microsoft.mail.message, list: /items, id: /id }
+    content: *list_content
+  - id: microsoft.message.get
+    version: 1
+    rate_group: graph
+    kind: read
+    scopes: [Mail.Read]
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: multi # the attachments are a second request
+    routes:
+      - { method: GET, path: "/messages/{id}" }
+      - { method: GET, path: "/messages/{id}/attachments" }
+    identity: { type: microsoft.mail.message, id: /id }
+    content:
+      free_text:
+        - subject
+        - snippet
+        - body
+        - hidden_text
+        - "links[*]"
+        - from.name
+        - "to[*].name"
+        - "cc[*].name"
+        - "reply_to[*].name"
+        - "headers[*].value"
+        - message_id
+        - in_reply_to
+        - "references[*]"
+        - "categories[*]"
+        - "attachments[*].name"
+      authors:
+        subject: from.address
+        snippet: from.address
+        body: from.address
+        hidden_text: from.address
+        "links[*]": from.address
+        from.name: from.address
+        "to[*].name": from.address
+        "cc[*].name": from.address
+        "reply_to[*].name": from.address
+        "headers[*].value": from.address
+        message_id: from.address
+        in_reply_to: from.address
+        "references[*]": from.address
+        "attachments[*].name": from.address
+      pii:
+        from.address: email
+        "to[*].address": email
+        "cc[*].address": email
+        "reply_to[*].address": email
+      item:
+        path: ""
+        sender: from.address
+        subject: subject
+        headers: headers
+        no_headers: headers_missing
+        keep: [from.address, date, folder_id]
+        fields: { snippet: snippet, body: body, hidden_text: hidden_text, links: links, from_name: from.name }
+  - id: microsoft.thread.get
+    version: 1
+    rate_group: graph
+    kind: read
+    scopes: [Mail.Read]
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    wire: single
+    covers: [microsoft.message.get]
+    routes:
+      - { method: GET, path: /messages }
+    identity: { type: microsoft.mail.message, list: /items, id: /id }
+    content: *list_content
+  - id: microsoft.folder.list
+    version: 1
+    rate_group: graph
+    kind: read
+    scopes: [Mail.Read]
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data] # other apps can name folders
+    wire: single
+    routes:
+      - { method: GET, path: /mailFolders }
+      - { method: GET, path: "/mailFolders/{parent}/childFolders" }
+    identity: { type: microsoft.mail.folder, list: /items, id: /id }
+    content:
+      free_text: ["items[*].name"]
+  # The metadata step is microsoft.message.get, a declared read that the gateway screens as that op's output, so an
+  # attachment of a sign-in mail is withheld before any byte is fetched. Graph answers the attachment of that message in the
+  # connection's own mailbox only (binding route). Its size isn't the file's, so the download has none to check against.
+  - id: microsoft.mail.attachment.download
+    version: 1
+    rate_group: graph
+    kind: read
+    scopes: [Mail.Read]
+    risk: 1
+    effects: []
+    flow: [untrusted_content, private_data]
+    transfer: { download: json_base64, pointer: /contentBytes }
+    reads: [microsoft.message.get]
+    routes:
+      - { method: GET, path: "/messages/{message}/attachments/{attachment_id}", file: true }
+    bind: [message, attachment_id]
+    file:
+      binding: route
+    identity: { type: microsoft.mail.message, id: /file/item/id }
+    content:
+      free_text: [file.name, file.author, content.text]
+      authors: { file.name: file.author, content.text: file.author }
+      pii: { file.author: email }

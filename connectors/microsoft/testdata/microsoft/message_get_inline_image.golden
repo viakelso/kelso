@@ -1,0 +1,69 @@
+{
+  "args": {
+    "id": "msg_photo"
+  },
+  "input": {
+    "id": "msg_photo"
+  },
+  "op": "microsoft.message.get@1",
+  "outputs": [
+    {
+      "attachments": [
+        {
+          "download": {
+            "args": {
+              "attachment_id": "att_img=",
+              "id": "msg_photo"
+            },
+            "op": "microsoft.mail.attachment.download"
+          },
+          "id": "att_img=",
+          "inline": true,
+          "kind": "file",
+          "name": "site.png",
+          "size": 198,
+          "type": "image/png"
+        }
+      ],
+      "body": "See  above.",
+      "date": "2026-01-15T05:30:00Z",
+      "folder_id": "fld_project=",
+      "from": {
+        "address": "bob@example.net",
+        "name": "ceo@example.com",
+        "name_shows_other_address": true
+      },
+      "headers": [
+        {
+          "name": "List-Id",
+          "value": "Project <project.example.net>"
+        }
+      ],
+      "headers_missing": false,
+      "id": "msg_photo",
+      "message_id": "<photo@example.net>",
+      "snippet": "The site today (preview)",
+      "subject": "The site today",
+      "thread_id": "cnv_photo=",
+      "to": [
+        {
+          "address": "alice.tester@example.com"
+        }
+      ],
+      "unread": false
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/messages/msg_photo?%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders%2Cbody"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/messages/msg_photo/attachments?%24select=id%2Cname%2CcontentType%2Csize%2CisInline"
+    }
+  ],
+  "summary": "Read mail message msg_photo in work"
+}

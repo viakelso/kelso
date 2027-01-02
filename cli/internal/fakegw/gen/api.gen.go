@@ -1191,6 +1191,9 @@ type ConnectorList struct {
 		// Ops The ops of the newest major the gateway knows among those versions, so a client can explain what the permission settings do with this connector. Empty when the gateway doesn't know the connector.
 		Ops []ConnectorOp `json:"ops"`
 
+		// SignIns The ways to sign in with the service's OAuth app, with what each asks for and what to know beforehand. Absent for a connector without one.
+		SignIns *[]ManagedSignIn `json:"sign_ins,omitempty"`
+
 		// Versions Versions the group's active brokers have.
 		Versions []string `json:"versions"`
 	} `json:"items"`
@@ -1354,11 +1357,17 @@ type ManagedPolicy struct {
 
 // ManagedSignIn One way to sign in at a service. The texts are English words for people and may change; the id doesn't.
 type ManagedSignIn struct {
+	// AdminMayHaveToApprove In a company the service can let nobody sign in to this app before an administrator approved it (Microsoft). Tell the person beforehand, so that they can ask. Absent when false.
+	AdminMayHaveToApprove *bool `json:"admin_may_have_to_approve,omitempty"`
+
 	// AsksFor What the service will ask the person to allow, in kelso's words. The service words its own page. With sealed, what a token or password lets kelso do: it keeps its rights at the service, and kelso can't make them smaller there.
 	AsksFor []string `json:"asks_for"`
 
 	// AsksToWrite Whether that includes writing. With false kelso only reads, whatever the service grants. An account that is first connected so stays read only in its workspace, also when it signs in again in another way, until the pool's host opens it.
 	AsksToWrite bool `json:"asks_to_write"`
+
+	// Before What the person has to know before they sign in, in sentences. kelso's own page shows them; a product that leads there itself should too. Absent where there is nothing beyond asks_for.
+	Before *[]string `json:"before,omitempty"`
 
 	// Default The way a session without a choice takes.
 	Default bool `json:"default"`

@@ -38,6 +38,7 @@ func TestOpsASignInCannotRun(t *testing.T) {
 			"google.calendar.event.list", "google.calendar.event.respond", "google.calendar.event.update", "google.calendar.list"},
 		"github oauth_app":      nil,
 		"linear oauth_app":      nil,
+		"microsoft oauth_read":  nil,
 		"linear oauth_app_read": linearWrites,
 		"gitlab oauth_app":      nil,
 		"gitlab oauth_app_read": gitlabWrites,

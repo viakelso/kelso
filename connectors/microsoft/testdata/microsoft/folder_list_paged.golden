@@ -1,0 +1,57 @@
+{
+  "args": {
+    "limit": 2
+  },
+  "input": {
+    "limit": 2
+  },
+  "op": "microsoft.folder.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "id": "fld_archive=",
+          "messages": 1,
+          "name": "Archive",
+          "parent_id": "fld_root=",
+          "unread": 0
+        },
+        {
+          "id": "fld_drafts=",
+          "messages": 1,
+          "name": "Drafts",
+          "parent_id": "fld_root=",
+          "unread": 0
+        }
+      ],
+      "next": "kc1.ATI_JTI0c2VsZWN0PWlkJTJDZGlzcGxheU5hbWUlMkNwYXJlbnRGb2xkZXJJZCUyQ2NoaWxkRm9sZGVyQ291bnQlMkN0b3RhbEl0ZW1Db3VudCUyQ3VucmVhZEl0ZW1Db3VudCYlMjRza2lwPTImJTI0dG9wPTLKa7vLFGcZruPM8-Bv6x2w8TCh6P5sJ-1FW4X5LhNoqA"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "children": 1,
+          "id": "fld_inbox=",
+          "messages": 3,
+          "name": "Inbox",
+          "parent_id": "fld_root=",
+          "unread": 2
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/mailFolders?%24select=id%2CdisplayName%2CparentFolderId%2CchildFolderCount%2CtotalItemCount%2CunreadItemCount&%24top=2"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/mailFolders?%24select=id%2CdisplayName%2CparentFolderId%2CchildFolderCount%2CtotalItemCount%2CunreadItemCount&%24skip=2&%24top=2"
+    }
+  ],
+  "summary": "List mail folders in work"
+}

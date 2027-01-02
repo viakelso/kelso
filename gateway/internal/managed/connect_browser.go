@@ -25,6 +25,7 @@ type ConnectPage struct {
 	Reason    string
 	Chosen    *SignInWay // before Start: the way to sign in, if one was chosen or the person types a secret in it
 	Sealed    bool       // after Start: the person types a secret here, and doesn't sign in at the service
+	Before    []string   // before Start: what to know beforehand, also where no way was chosen
 	ReadsOnly bool       // before Start: the pool's host lets a new account only be read
 	// Notice is what the person has to read before going back: NoticeWiderRights, NoticeRefreshRequired or NoticeBotTaken.
 	Notice       string
@@ -71,8 +72,10 @@ func (s *ConnectSessions) Page(ctx context.Context, wsp core.WorkspaceID, id, li
 		if e != nil {
 			return e
 		}
-		if way, ok := ConnectWay(r.Connector, b.Authorization); ok && (b.Authorization != "" || way.Sealed()) {
-			out.Chosen = &way
+		if way, ok := ConnectWay(r.Connector, b.Authorization); ok {
+			if out.Before = way.Before; b.Authorization != "" || way.Sealed() {
+				out.Chosen = &way
+			}
 		}
 		app, again = core.AppID(r.AppID), b.Reconnect != ""
 		out.Connector, out.State = r.Connector, r.State

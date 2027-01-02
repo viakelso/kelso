@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/connectors/linear"
 	"viakelso.com/kelso/connectors/mail"
 	"viakelso.com/kelso/connectors/mattermost"
+	"viakelso.com/kelso/connectors/microsoft"
 	"viakelso.com/kelso/connectors/notion"
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/connectors/telegram"
@@ -271,6 +272,14 @@ var coverTable = map[string][]coverRow{
 		{"file.info", "", "a file's name and size"},
 		{"file.download", "", "a file's bytes"},
 	},
+	"microsoft": {
+		{"message.list", "message.get", ""},
+		{"message.search", "message.get", ""},
+		{"message.get", "", ""},
+		{"thread.get", "message.get", ""},
+		{"folder.list", "", namesOnly},
+		{"mail.attachment.download", "", "a file's bytes"},
+	},
 	"notion": {
 		{"page.search", "page.get", ""},
 		{"database.search", "database.get", ""},
@@ -343,7 +352,7 @@ var coverTable = map[string][]coverRow{
 func shippedConnectors() []kit.Connector {
 	return []kit.Connector{
 		atlassian.Connector(), github.Connector(), gitlab.Connector(), google.Connector(), linear.Connector(),
-		mail.Connector(), mattermost.Connector(), notion.Connector(), slack.Connector(), telegram.Connector(),
+		mail.Connector(), mattermost.Connector(), microsoft.Connector(), notion.Connector(), slack.Connector(), telegram.Connector(),
 	}
 }
 

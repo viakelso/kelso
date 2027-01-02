@@ -43,13 +43,14 @@ They sign in at the service, or paste a token or type a password where the last 
 | Linear | `linear` | full, or read only |
 | a mailbox (IMAP and SMTP), but not at Microsoft | `mail` | its password or an app password |
 | Mattermost | `mattermost` | a pasted token |
+| Outlook.com and Microsoft 365 mail | `microsoft` | read only; a company's administrator may have to approve your app first ([setup](microsoft.md)) |
 | Notion | `notion` | one |
 | Slack | `slack` | as a bot, or as the person: full, without search, or read only |
 | Telegram | `telegram` | the pasted token of the customer's own bot |
 
 **Not there yet:**
 
-- mail at Microsoft 365 and Outlook.com, which take no passwords any more, and Atlassian;
+- changing and sending mail at Microsoft 365 and Outlook.com, and Atlassian;
 - one account shared by several people of a customer;
 - handing a workspace over to a customer who gets a kelso account.
 

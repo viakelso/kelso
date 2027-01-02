@@ -1,7 +1,8 @@
-# 32. Mail beyond Google: IMAP and SMTP, Proton Mail Bridge, forwarding-only intake
+# 32. Mail beyond Google: IMAP and SMTP, Microsoft, Proton Mail Bridge, forwarding-only intake
 
-> **State:** the mail connector over IMAP and SMTP and forwarding-only intake are built. Sign-in with OAuth and the
-> [later connectors](#later-connectors) are not ([Build state](#build-state)). The broker's mail transport is
+> **State:** the mail connector over IMAP and SMTP, forwarding-only intake and reading mail at Microsoft are built.
+> Changing and sending mail at Microsoft, sign-in with OAuth over IMAP and [JMAP](#later-connectors) are not
+> ([Build state](#build-state)). The broker's mail transport is
 > [ADR-0060](../adr/0060-mail-transport-in-the-broker.md).
 
 The Google connector reads and sends mail through Gmail's REST API. This document covers mail for everyone else:
@@ -9,7 +10,8 @@ The Google connector reads and sends mail through Gmail's REST API. This documen
 1. a **generic mail connector** (`mail`) over IMAP and SMTP, for any provider that offers them;
 2. **Proton Mail** through Proton Mail Bridge, with the broker on the machine where Bridge runs;
 3. **forwarding-only intake**: the user forwards only the mail they choose, and kelso sees nothing else;
-4. the order of later connectors (Microsoft Graph, JMAP).
+4. **Outlook.com and Microsoft 365** through Microsoft Graph, with a connector of its own (`microsoft`);
+5. a later connector (JMAP).
 
 The rules of the rest of the design hold unchanged: the gateway never holds a credential
 ([02](02-architecture.md#design-rules-that-hold-everywhere)), the broker runs only signed grants against its own
@@ -914,23 +916,94 @@ Checked against the vendors' help pages in 2026-12.
 | Proton Mail | forwarding rules with conditions in Auto-reply and forward ([forwarding](https://proton.me/support/email-forwarding)); Sieve filters sort and label ([Sieve](https://proton.me/support/sieve-advanced-custom-filters)) | sender and subject conditions on the forwarding rule; full Sieve for sorting | the target accepts an invitation | paid plans; external targets lose end-to-end encryption; a Bridge connection is the alternative |
 | Fastmail | rule action "send a copy to", or Sieve `redirect :copy` in custom Sieve code ([rules](https://fastmail.com/help/receive/rules.html), [Sieve](https://www.fastmail.help/hc/en-us/articles/360060591373)) | any rule condition, or anything Sieve (RFC 5228) can test | to check live | Sieve runs on incoming mail only |
 
+## Microsoft Graph
+
+One connector, `microsoft`, reads mail of Outlook.com and of Microsoft 365 over Microsoft's HTTP API. It is not the
+`mail` connector with another sign-in: at Microsoft the only IMAP permission reads and writes, `Mail.Read` of Graph only
+reads. Graph's message ids can also stay when a message moves, where an IMAP UID changes.
+
+### Ways to sign in
+
+The owner of the installation registers an app at Microsoft. One app serves every way, and both kinds of account.
+
+| Way | Permissions | State |
+|---|---|---|
+| `oauth_read`, only to read | `Mail.Read` | built |
+| only to send | `Mail.Send` | planned, with the operation |
+| read, change and send | `Mail.ReadWrite`, `Mail.Send` | planned, with the operations |
+
+Each also asks for `User.Read` (whose account it is) and `offline_access` (the refresh token).
+
+- **Each later way gets an id of its own.** So a person who signed in only to read never finds that the same way asks for
+  more.
+- **Delegated permissions only.** Application permissions reach every mailbox of an organization, so kelso asks for none.
+- **Only the account's own mailbox.** Every route and the fence are below `/v1.0/me`. Mailboxes that others shared with
+  the account would need permissions of their own (`Mail.Read.Shared`).
+- **The sign-in page is Microsoft's common one** (`/common`), which takes private accounts and those of any organization.
+  An app registered for one organization only is refused there.
+- **Scopes have two names.** Microsoft answers `https://graph.microsoft.com/mail.read` for `Mail.Read`. The manifest names
+  the prefix (`scope_prefix`, [09](09-connectors.md#manifest)). `offline_access` can be missing from the answer, which says
+  nothing.
+
+### What people learn before they sign in
+
+- **AI agents will read the mail.** [Microsoft's terms](https://learn.microsoft.com/en-us/legal/microsoft-apis/terms-of-use)
+  (3c) ask for a person's express and specific permission for what an app does with their data. Microsoft's own page only
+  says that the app reads mail. So kelso's page says the rest first, whether or not a product let the person choose a way.
+- **An administrator may have to approve.** With [Microsoft's default for new
+  organizations](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies) people can't
+  approve an app that reads mail. They see "Need admin approval" and may never come back to kelso. A private account needs
+  no approval. kelso can't tell beforehand how an organization has set this, so it says that it can happen.
+
+Both stand on kelso's page before the sign-in and in the setup guide. Programs read them too: `before` and
+`admin_may_have_to_approve` of each way to sign in, in the list of connectors (`GET /v1/catalog/connectors`, which an
+agent's login may read) and in a product's list ([37](37-managed-workspaces.md#choosing-how-a-person-signs-in)).
+
+### Operations
+
+| Op | What it reads |
+|---|---|
+| `microsoft.message.list` | messages of a folder, newest first; `unread` for those not read yet |
+| `microsoft.message.search` | messages that match Outlook's search words, in one folder or all |
+| `microsoft.message.get` | one message with its text, hidden text, links and the list of its attachments |
+| `microsoft.thread.get` | the messages of a conversation, in every folder |
+| `microsoft.folder.list` | folders, one level at a time |
+| `microsoft.mail.attachment.download` | one attached file |
+
+- **Ids stay.** The manifest fixes the header `Prefer: IdType="ImmutableId"`, so an id lives as long as the message is in
+  the mailbox, also after a move. The broker sends the header with every request.
+- **Field maps** and message summaries are those of Google and `mail`: text that the sender wrote is free text, addresses
+  come from a strict parse, and sign-in mail is withheld by default. Mail without headers, such as a draft, says so
+  (`headers_missing`), and the filter then goes by sender and subject.
+- **An address that isn't one.** Exchange can give an internal name (`/O=…`) in place of a mail address. `address` is then
+  empty and `name` has it.
+- **The next page is Microsoft's.** Its address comes whole from Graph. kelso keeps only the query, in the sealed cursor,
+  and sends it to the same route again. An answer can't lead a call elsewhere.
+- **A search ends at 1,000 results**, which is Microsoft's limit. The answer then says `service_cap`.
+- **A conversation is sorted within a page.** Graph refuses to sort by date while it filters by conversation.
+- **Attachments** are files, attached Outlook items or links to files in the cloud; only files can be downloaded.
+  Microsoft counts more than the file in `size`, so a download isn't checked against it.
+- **A folder isn't a boundary.** A rule can't name one: a folder has an id and for some also a well-known name, and moving
+  a message takes it out. Whoever may read the mailbox may read all its folders. For a limit that holds, forward the
+  chosen mail to a mailbox of its own ([Forwarding-only intake](#forwarding-only-intake)).
+- **Raw tier**: none at first, as for `mail`.
+- **Settings**: `max_items`, `max_body_chars`, `max_recipients`, with the defaults of `mail`.
+- **Rate.** Microsoft allows [10,000 requests in 10 minutes and 4 at a time](https://learn.microsoft.com/en-us/graph/throttling-limits)
+  for an app and a mailbox. kelso sends up to 10 a second and waits as long as Microsoft says after a refusal. It doesn't
+  count requests under way.
+
+### Next
+
+Changing, drafts and sending come with their two ways to sign in, attachments to send through an upload session, and new
+mail by polling `delta` for each folder.
+
 ## Later connectors
 
-Two more connectors are planned, in this order. Neither is built.
-
-1. **Microsoft Graph** (Outlook.com and Microsoft 365, OAuth with the owner's own app registration): messages,
-   folders, drafts and send (`createReply`, `send` of a draft by id with its `changeKey` as the version), attachments
-   (upload sessions above a few MB through the upload seam), and `delta` queries as the watch's token cursor
-   (change notifications need webhook ingress, so they come later as pokes). It is plain HTTP and fits the existing
-   broker. It comes first because Microsoft 365 is where IMAP needs OAuth that organizations often disable and where
-   forwarding is blocked by default.
-2. **JMAP** (RFC 8620, RFC 8621; Fastmail with an API token, and any JMAP server): one generic connector with the
-   session URL as a setting. `Email/query`, `Email/get`, `Email/set`, `EmailSubmission/set` with
-   `onSuccessUpdateEmail` (draft send with `ifInState` as the version check), blob upload for attachments,
-   `Email/changes` with `state` as the token cursor, and the event-source push as a stream. Plain HTTP too.
-
-Both keep the `mail.*`-style op names of their own connectors (`graph.message.get`, `jmap.message.get`) with the
-same categories, so a policy written for one reads the same for the others.
+**JMAP** (RFC 8620, RFC 8621; Fastmail with an API token, and any JMAP server): one generic connector with the
+session URL as a setting. `Email/query`, `Email/get`, `Email/set`, `EmailSubmission/set` with
+`onSuccessUpdateEmail` (draft send with `ifInState` as the version check), blob upload for attachments,
+`Email/changes` with `state` as the token cursor, and the event-source push as a stream. Plain HTTP. Its ops get names of
+their own (`jmap.message.get`) with the same categories, so a policy written for one reads the same for the others.
 
 ## Threats
 
@@ -958,7 +1031,8 @@ same categories, so a policy written for one reads the same for the others.
 | Intake: folder limit, forwarder check, sender authenticity, held mail | built |
 | `oauth2` sign-in (`OAUTHBEARER`, `XOAUTH2`) | planned |
 | Proton Mail Bridge | no code of its own; the setup above is not yet checked against a real account |
-| Microsoft Graph, JMAP | planned |
+| Microsoft Graph: reading | built against a fake Graph server; not yet tried with a real account |
+| Microsoft Graph: changing, sending, new mail; JMAP | planned |
 | A count of dropped mail (`drop` withholds exactly as `hold` does); a setup step that proposes the forwarding mailbox | planned |
 
 CI runs unit tests, fuzzing, fake IMAP and SMTP servers and a Dovecot container.

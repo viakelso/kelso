@@ -114,6 +114,7 @@ func connectFirst(p managed.ConnectPage, note string) connectPage {
 		"You'll sign in at " + p.Service + " and allow access there. Then you come back to " + name + ".",
 		"Only continue if you came here from " + name + " yourself.",
 	}
+	out.Text = append(out.Text, p.Before...)
 	switch way := p.Chosen; {
 	case way != nil && !way.Writes:
 		out.Text = append(out.Text, "kelso lets "+name+" only read this account, not change anything in it.")
@@ -362,7 +363,11 @@ func connectStatus(p managed.ConnectPage, view string, again bool) connectShown 
 func connectWhy(p managed.ConnectPage, name, again string) []string {
 	switch p.Reason {
 	case "declined":
-		return []string{"Access wasn't allowed at " + p.Service + ".", again}
+		why := []string{"Access wasn't allowed at " + p.Service + ".", again}
+		if way, ok := managed.ConnectWay(p.Connector, ""); ok && way.AdminApproves {
+			why = slices.Insert(why, 1, "If "+p.Service+" asked for an administrator's approval, ask your administrator first.")
+		}
+		return why
 	case "tries_exhausted":
 		return []string{"There were too many tries.", again}
 	case "other_account":

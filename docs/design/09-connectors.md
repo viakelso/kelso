@@ -189,6 +189,11 @@ or the connector's only one. If that names none, the broker refuses (`request_mi
 scopes that the present kind doesn't have, and a first sign-in, take the first variant whose scopes hold every requested
 scope.
 
+**Scopes under another name.** Microsoft takes `Mail.Read` and answers `https://graph.microsoft.com/mail.read`. An oauth2
+variant names that prefix in `scope_prefix` (an https address with a slash at its end, lint `oauth_scope_prefix`). The
+broker then stores a granted scope under the manifest's name, whatever its case. A scope under another prefix keeps its
+own name: it belongs to another API and counts for none of the connector's ops.
+
 Complete refuses a token that holds more than its kind asks for. A user token may hold only its variant's scopes: a
 service whose grants accumulate (Slack) would otherwise hand a "read only" variant a token that can write. Any other token
 may not hold a scope that only another variant for the same token asks for. A scope that no variant lists is let through.
@@ -691,10 +696,11 @@ The typed catalog the connectors started from, with its operation counts:
 | slack | 20 | 7 | user → DM channel canonicalisation; Socket Mode stream at broker |
 | google (Gmail, Calendar) | 32 | 18 | recipients as computed rule fields; auth-mail item classification; calendar attendees as PII fields; mail history and calendar sync tokens as watch cursors |
 | linear | 31 | 18 | GraphQL; refresh-token rotation |
+| microsoft (Outlook mail) | 6 | 0 | reads only; immutable message ids by a fixed header ([32](32-mail.md#microsoft-graph)) |
 | notion | 23 | 11 | page/database targets; webhook verification-token flow (for later webhook ingress); `Notion-Version` as a fixed header |
 | telegram (Bot API) | 19 | 9 | update consumer semantics; long-poll `getUpdates` as its watch |
 | mattermost | 23 | 10 | WebSocket stream at broker as its watch |
-| **Total** | **259** | **127** | |
+| **Total** | **265** | **127** | |
 
 Plus the generic connectors: `http` (own APIs from OpenAPI), `mcp` (tier 2 servers) and `mcp-remote` (vendor MCP).
 
@@ -1649,6 +1655,7 @@ Every connector says in `account.steady` when its ids are steady, and the lint r
 | linear | `sign_in` | `true` after a sign-in with OAuth, absent for a pasted token | organization and user; a pasted token can be of an app's own user, and kelso doesn't tell it from a person |
 | mail | `never` | `false` | the id is the login and the server |
 | mattermost | `always` | `true` | the server's id for the user; a bot account is an account of its own, whatever token it has |
+| microsoft | `always` | `true` | Microsoft's id for the account; its address can change and be given to somebody else |
 | notion | `stable_id` | `true` for the workspace and the person, `false` for a bot | an integration's bot is another one for every integration |
 | slack | `person` | `true` for a person, `false` for a bot, absent while the kind isn't known | the bot belongs to the app that was installed |
 | telegram | `always` | `true` | the bot is the account; its number stays when its name or its token changes |
@@ -1716,7 +1723,7 @@ account, and still break what names the id. Refreshing changes the one thing tha
 
 ### Raw tiers per connector
 
-Every first-party connector has a raw tier. The credential is injected exactly as for its ops (the broker's
+Every first-party connector has a raw tier, except `mail` and `microsoft`. The credential is injected exactly as for its ops (the broker's
 `inject`: a header, basic auth, or Telegram's token in the path); the request header allow-list, the size limits
 and the rate groups are the manifest's. Responses are screened like every raw response.
 

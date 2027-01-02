@@ -82,7 +82,9 @@ type Env struct {
 
 	Calendar *Calendar // Google Calendar on HostCalendar
 	Drive    *Drive    // Google Drive on the same host
-	Files    *FileHost // HostFiles and HostFilesStorage (filehost.go)
+	// Microsoft is Microsoft Graph's mail on HostMicrosoftGraph, with the sign-in on HostMicrosoftLogin (microsoft.go).
+	Microsoft *Microsoft
+	Files     *FileHost // HostFiles and HostFilesStorage (filehost.go)
 
 	srv *http.Server
 
@@ -174,6 +176,7 @@ func start() (*Env, error) {
 	env.SlackMCP = newSlackMCP(env.Tokens) // Slack drafts
 	env.Mattermost = newMattermost(env.Tokens, env.Clock)
 	env.Telegram = newTelegram(env.Tokens, env.Clock)
+	env.Microsoft = newMicrosoft(env.Tokens, env.OAuth)
 	env.Files = newFileHost(env.Clock, env.Addr)
 	env.GitLab.SetObjectStore(env.Files) // gitlab_files.go
 
@@ -194,6 +197,9 @@ func start() (*Env, error) {
 
 		HostMattermost: env.Mattermost.handler(),
 		HostTelegram:   env.Telegram.handler(),
+
+		HostMicrosoftGraph: env.Microsoft.handler(),
+		HostMicrosoftLogin: microsoftLogin(env.OAuth),
 	}
 	hosts[HostSlackSocket] = env.Slack.socketHandler()
 	hosts[HostSlackMCP] = env.SlackMCP.handler()   // Slack drafts (slack_mcp.go)

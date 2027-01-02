@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"viakelso.com/kelso/connectors/kit"
 )
 
 // Hidden and tiny text is kept apart from the visible text, and link targets are listed.
@@ -45,19 +47,19 @@ func TestHTMLTextSignals(t *testing.T) {
 
 func TestHTMLTextCaps(t *testing.T) {
 	var b strings.Builder
-	for i := range 3 * maxLinks {
+	for i := range 3 * kit.MailLinks {
 		b.WriteString(`<a href="https://x.example/` + strings.Repeat("a", i%7) + string(rune('a'+i%26)) + `/` +
 			strings.Repeat("b", i) + `">x</a>`)
 	}
-	b.WriteString(`<a href="https://x.example/` + strings.Repeat("l", maxLinkLen) + `">long</a>`)
-	if got := htmlText(b.String()).Links; len(got) != maxLinks {
-		t.Fatalf("%d links, want the cap %d", len(got), maxLinks)
+	b.WriteString(`<a href="https://x.example/` + strings.Repeat("l", kit.MailLinkLen) + `">long</a>`)
+	if got := htmlText(b.String()).Links; len(got) != kit.MailLinks {
+		t.Fatalf("%d links, want the cap %d", len(got), kit.MailLinks)
 	}
-	if got := htmlText(`<a href="https://x.example/` + strings.Repeat("l", maxLinkLen) + `">x</a>`).Links; got != nil {
+	if got := htmlText(`<a href="https://x.example/` + strings.Repeat("l", kit.MailLinkLen) + `">x</a>`).Links; got != nil {
 		t.Fatalf("an over-long link is dropped, got %d", len(got))
 	}
 	// Deeper than the tracked stack: a hidden element still hides its text (and, untracked, what follows it).
-	deep := strings.Repeat("<div>", maxOpen+10) + `<span style="display:none">secret</span>` + "visible"
+	deep := strings.Repeat("<div>", kit.MailHTMLDepth+10) + `<span style="display:none">secret</span>` + "visible"
 	if got := htmlText(deep); strings.Contains(got.Text, "secret") || !strings.HasPrefix(got.Hidden, "secret") {
 		t.Fatalf("deep: text %q hidden %q", got.Text, got.Hidden)
 	}

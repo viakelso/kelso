@@ -445,6 +445,7 @@ const (
 // providerErrors maps the error codes services put on the redirect to a reason.
 var providerErrors = map[string]string{
 	"access_denied":             ReasonAccessDenied,
+	"consent_required":          ReasonAccessDenied, // Microsoft: nobody has agreed yet, often since an administrator has to
 	"redirect_uri_mismatch":     ReasonRedirectMismatch,
 	"invalid_redirect_uri":      ReasonRedirectMismatch,
 	"bad_redirect_uri":          ReasonRedirectMismatch,

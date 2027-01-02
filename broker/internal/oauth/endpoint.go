@@ -285,7 +285,7 @@ func (m *Manager) postToken(ctx context.Context, t netguard.Target, o *manifest.
 		out.expires = m.c.Now().Add(time.Duration(secs) * time.Second).Truncate(time.Second)
 	}
 	if ans.Scope != nil {
-		out.scopes = splitScopes(*ans.Scope)
+		out.scopes = o.Granted(splitScopes(*ans.Scope))
 	}
 	if len(who.pointers) > 0 {
 		if id, ok := verify.AccountID(raw, who.pointers, who.lower); ok && !strings.Contains(id, ans.AccessToken) &&

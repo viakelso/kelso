@@ -1,0 +1,51 @@
+# Setup guide for the Microsoft connector: what the admin's connection page (Credential) shows for each auth variant of
+# v<major>.yaml. Display only: it is not part of the manifest the broker enforces. See api/manifests/setup.go.
+connector: microsoft
+variants:
+  - variant: oauth_read
+    title: Sign in with your own Microsoft app, read only
+    secret:
+      asks: "the client secret of your Microsoft app: the secret's Value, not its Secret ID (the app's Application (client) ID goes in --client-id)"
+      where: "Microsoft Entra admin center > App registrations > your app > Certificates & secrets"
+      link: { label: "entra.microsoft.com: App registrations", url: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" }
+    steps:
+      - text: "Before you begin: with this sign-in, AI agents that you allow will read the mail of the account through kelso. In a company or school an administrator may have to approve the app before anybody can sign in with it; ask them first. A private Outlook.com account needs no approval. The sign-in reads only: Microsoft itself refuses changes and sending."
+      - text: "In the Microsoft Entra admin center, open App registrations and choose New registration. This needs a directory in which you may register apps; a private account alone has none. Give the app a name, which people see when they sign in. Under Supported account types choose accounts in any organizational directory and personal Microsoft accounts. An app for one organization only is refused here, since kelso signs in at Microsoft's common address."
+        link: { label: "entra.microsoft.com: App registrations", url: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" }
+      - text: "Under Redirect URI choose Web and paste this gateway's callback URL exactly, then register. Microsoft takes https addresses, and http for localhost only."
+        show: callback
+      - text: "Under API permissions choose Add a permission > Microsoft Graph > Delegated permissions and add each of these. Don't choose Application permissions: those reach every mailbox of the organization."
+        show: scopes
+      - text: "Under Certificates & secrets choose New client secret and copy its Value, which Microsoft shows once. It lasts 24 months at most: note the day, and set a new one before it. Copy the Application (client) ID from the Overview page."
+      - text: Enter the client ID and the client secret in the form below, which seals them in this browser to the broker. Or set them on the broker host with this command, putting the client ID in place of CLIENT_ID and pasting the secret when it asks; that is stricter, because the secret never passes through this page.
+        show: app_secret_command
+      - text: Choose Test the sign-in below, pick the account and accept the permissions.
+      - text: "Mail attachments: microsoft.mail.attachment.download needs no further permission and is off until the broker host's operator turns downloads on for this connection (kelso-broker ceiling apply with files: read). Attachments of sign-in and security mail are withheld by the gateway's mail filter before any byte is fetched."
+    after: "Microsoft may say that the app is unverified; it is yours. It lists the permissions (read your mail, sign you in and read your profile, keep access to data you gave it access to) and returns here. The connection then shows the account's sign-in name and its health turns ok. Microsoft ends a sign-in that isn't used for 90 days."
+    troubleshooting:
+      - when: no_return
+        text: "Microsoft showed its own page and never came back here. Need admin approval (AADSTS90094 or AADSTS90095) means that the company's administrator has to approve the app first. AADSTS50011 means that the app's redirect URIs don't hold this gateway's callback URL exactly. AADSTS50194 means that the app is registered for one organization only: change Supported account types. AADSTS700016 means that the client ID is wrong."
+        link: { label: "entra.microsoft.com: App registrations", url: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" }
+      - when: redirect_uri_mismatch
+        text: "Microsoft says the redirect URI is not one of the app's. Add this gateway's callback URL under Authentication, platform Web, exactly as shown above, save, and start the sign-in again."
+        link: { label: "entra.microsoft.com: App registrations", url: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" }
+      - when: oauth_redirect_mismatch
+        text: "Microsoft refused the code because it was issued for another redirect URI. The app must hold this gateway's callback URL exactly as shown above; use the address shown there to open the admin."
+        link: { label: "entra.microsoft.com: App registrations", url: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" }
+      - when: oauth_client_rejected
+        text: "Microsoft refused the app's credentials. The client secret expired (24 months at most), its Secret ID was entered instead of its Value, or it belongs to another app. Make a new secret under Certificates & secrets and enter it with the client ID again."
+        link: { label: "entra.microsoft.com: App registrations", url: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" }
+      - when: oauth_code_rejected
+        text: "The service did not accept the authorization code: it expired (sign-in answers are good for a few minutes), it was used already, or it was issued to another sign-in. Start the sign-in again and finish it in one go."
+      - when: access_denied
+        text: "Access was not allowed at Microsoft. Either you chose Cancel, or the company lets nobody use the app before an administrator approves it. Ask the administrator, then start the sign-in again."
+      - when: app_blocked
+        text: "The company's administrator doesn't allow this app. They can approve it in the Microsoft Entra admin center under Enterprise applications, for you or for everybody."
+      - when: invalid_scope
+        text: "Microsoft refused a permission the sign-in asked for. Check that the app has the delegated permissions shown above under API permissions."
+      - when: scopes_missing
+        text: "Microsoft granted less than the sign-in asked for, so reading mail will fail. Check the app's API permissions, then start the sign-in again and accept them."
+      - when: oauth_refresh_rejected
+        text: "Microsoft no longer renews the sign-in: it went unused for 90 days, the password changed, somebody removed the app's access, or the company's rules ask for a new sign-in. Sign in again."
+      - when: account_probe_failed
+        text: "The broker could not read the account with the new token. Check that the app has the delegated permission User.Read, then sign in again."

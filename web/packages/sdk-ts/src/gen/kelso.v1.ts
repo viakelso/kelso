@@ -6231,6 +6231,8 @@ export interface components {
                 config?: components["schemas"]["ConnectorConfigField"][];
                 /** @description The manifest's fence templates (https URLs with {config.<name>} placeholders): filled with the config, they are where the credential is sent. */
                 fence?: string[];
+                /** @description The ways to sign in with the service's OAuth app, with what each asks for and what to know beforehand. Absent for a connector without one. */
+                sign_ins?: components["schemas"]["ManagedSignIn"][];
             }[];
         };
         ConnectorConfigField: {
@@ -9454,6 +9456,10 @@ export interface components {
             asks_to_write: boolean;
             /** @description The way a session without a choice takes. */
             default: boolean;
+            /** @description What the person has to know before they sign in, in sentences. kelso's own page shows them; a product that leads there itself should too. Absent where there is nothing beyond asks_for. */
+            before?: string[];
+            /** @description In a company the service can let nobody sign in to this app before an administrator approved it (Microsoft). Tell the person beforehand, so that they can ask. Absent when false. */
+            admin_may_have_to_approve?: boolean;
         };
         /**
          * @description What the host of the workspace's broker pool lets an account do that is connected from now on. read_only, it can only be read, whatever the service asks the person for. changes_allowed, the host allows changes too; the sign-in, the ceiling, the policy and a limit of the account can still allow less. It is information for the person, and can change until the account is connected: the connection's own limited says what came of it. Absent: not known, which is no permission.

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"viakelso.com/kelso/connectors/kit"
 )
 
 func b64url(s string) string { return base64.URLEncoding.EncodeToString([]byte(s)) }
@@ -390,7 +392,7 @@ func FuzzBodyText(f *testing.F) {
 		p := &gmailPart{MimeType: "multipart/mixed", Parts: []gmailPart{{MimeType: mimeType, Body: gmailBody{Data: data},
 			Headers: []gmailHeader{{Name: "Content-Type", Value: contentType}}}}}
 		b := bodyText(p)
-		if !utf8.ValidString(b.Text) || !utf8.ValidString(b.Hidden) || len(b.Links) > maxLinks {
+		if !utf8.ValidString(b.Text) || !utf8.ValidString(b.Hidden) || len(b.Links) > kit.MailLinks {
 			t.Fatalf("invalid UTF-8 out of %q", data)
 		}
 	})

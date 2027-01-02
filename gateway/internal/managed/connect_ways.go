@@ -4,12 +4,14 @@ import "slices"
 
 // SignInWay is one way in which a person can sign in at a service, in English words for people.
 type SignInWay struct {
-	ID          string // the connector's authorization variant, which never changes its meaning
-	Description string
-	Bot         bool     // it connects the OAuth app's bot, of which a service's own workspace has one, and not the person
-	AsksFor     []string // what the service asks the person to allow, or what a typed secret lets kelso do there
-	Writes      bool     // that includes writing; otherwise the connection is made to read only, whatever the service grants
-	Form        *SignInForm
+	ID            string // the connector's authorization variant, which never changes its meaning
+	Description   string
+	Bot           bool     // it connects the OAuth app's bot, of which a service's own workspace has one, and not the person
+	AsksFor       []string // what the service asks the person to allow, or what a typed secret lets kelso do there
+	Writes        bool     // that includes writing; otherwise the connection is made to read only, whatever the service grants
+	Form          *SignInForm
+	Before        []string // what the person has to know before they sign in, beyond AsksFor
+	AdminApproves bool     // in a company the service can refuse everybody until an administrator approved the app
 }
 
 // SignInForm is for a way in which the person types a secret on kelso's own page instead of signing in at the service. Their
@@ -102,6 +104,10 @@ var connectWays = map[string][]SignInWay{
 		Form: &SignInForm{Fields: []SignInField{{Key: "host", Label: "Your Mattermost server", Hint: "Its address, such as chat.example.com"}},
 			Secret: SignInField{Label: "Access token", Hint: "In Mattermost, open your profile, then Security and Personal Access Tokens, and create one. If that isn't there, your server's administrator has to allow it. The token of a bot account works too."},
 			Rights: "Everything that this account can do in Mattermost"}}},
+	// Microsoft's terms ask for the person's express and specific permission for what an app does with their mail.
+	"microsoft": {{ID: "oauth_read", Description: "Only to read mail", AdminApproves: true,
+		AsksFor: []string{"Read all your mail", "See your name, your email address and your profile", "Keep this access until you or your administrator end it"},
+		Before:  []string{"AI agents will read the mail of this account, through kelso.", "In a company or school, an administrator may have to approve this app at Microsoft first."}}},
 	// Notion is asked for no scopes: what its app may do is set at Notion, so this is the most that it can be.
 	"notion": {{ID: "oauth_app", Description: "The pages you choose", AsksFor: []string{
 		"Read, change and create content in the Notion pages and databases that you choose, and in all pages below them",
@@ -128,6 +134,12 @@ func ConnectWay(connector, id string) (SignInWay, bool) {
 		return SignInWay{}, false
 	}
 	return ways[i], true
+}
+
+// OAuthWays are the ways to sign in at a connector's service with an OAuth app, its default first. Sealed ways aren't among
+// them: only a product's connect page has those.
+func OAuthWays(connector string) []SignInWay {
+	return slices.DeleteFunc(slices.Clone(connectWays[connector]), SignInWay.Sealed)
 }
 
 // offeredWays are the ways in which an account can be connected at a connector now. first says that its default is among them.

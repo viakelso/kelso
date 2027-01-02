@@ -1,0 +1,23 @@
+{
+  "args": {
+    "id": "msg_none"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "The specified object was not found in the store.",
+    "status": 404
+  },
+  "input": {
+    "id": "msg_none"
+  },
+  "op": "microsoft.message.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://graph.microsoft.com/v1.0/me/messages/msg_none?%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders%2Cbody"
+    }
+  ],
+  "summary": "Read mail message msg_none in work"
+}

@@ -58,6 +58,9 @@ type Client struct {
 	RefreshRedirect bool
 	// RefreshReplay permits recovery of a lost rotating-token answer for this fixed window.
 	RefreshReplay time.Duration
+	// ScopePrefix, when set, is put before the scopes of a token answer, which are then in lower case, without
+	// offline_access; and only a sign-in that asked for offline_access gets a refresh token (Microsoft).
+	ScopePrefix string
 }
 
 // Fixture clients. Confidential ones have canary secrets.
@@ -454,6 +457,18 @@ func (s *OAuthServer) respond(w http.ResponseWriter, c Client, access, refresh, 
 	body := map[string]any{"access_token": access, "token_type": "Bearer", "scope": strings.Join(scopes, " ")}
 	if c.NoScopes {
 		delete(body, "scope")
+	}
+	if c.ScopePrefix != "" {
+		var named []string
+		for _, s := range scopes {
+			if s != scopeOffline {
+				named = append(named, c.ScopePrefix+strings.ToLower(s))
+			}
+		}
+		body["scope"] = strings.Join(named, " ")
+		if !slices.Contains(scopes, scopeOffline) {
+			refresh = ""
+		}
 	}
 	if s.answer != nil {
 		s.answer(account, body)

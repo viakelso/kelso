@@ -1,0 +1,47 @@
+{
+  "args": {
+    "folder": "archive",
+    "q": "subject:invoice"
+  },
+  "input": {
+    "folder": "archive",
+    "q": "subject:invoice"
+  },
+  "op": "microsoft.message.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "date": "2026-01-14T03:30:00Z",
+          "folder_id": "fld_archive=",
+          "from": {
+            "address": "ann@example.com",
+            "name": "Ann Example"
+          },
+          "headers": [],
+          "headers_missing": false,
+          "id": "msg_first",
+          "message_id": "<inv-1041@example.com>",
+          "snippet": "The last one.",
+          "subject": "Invoice 1041",
+          "thread_id": "cnv_invoice=",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ],
+          "unread": false
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/mailFolders/archive/messages?%24search=%22subject%3Ainvoice%22&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24top=20"
+    }
+  ],
+  "summary": "Search mail in work for \"subject:invoice\""
+}

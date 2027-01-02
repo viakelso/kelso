@@ -21,6 +21,7 @@ func addAtlassian(g *fakegw.Gateway, group string) {
 		Connector   string                      `json:"connector"`
 		Fence       *[]string                   `json:"fence,omitempty"`
 		Ops         []gen.ConnectorOp           `json:"ops"`
+		SignIns     *[]gen.ManagedSignIn        `json:"sign_ins,omitempty"`
 		Versions    []string                    `json:"versions"`
 	}{BrokerGroup: group, Connector: "atlassian", Versions: []string{"1.5.0"}, Ops: []gen.ConnectorOp{},
 		Config: &[]gen.ConnectorConfigField{{Name: "host", Pattern: &pattern, WellKnown: &[]string{"*.atlassian.net"}}},
