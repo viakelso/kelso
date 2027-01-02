@@ -40,7 +40,7 @@ func (w *mcpWorld) answerQuestion(con, tool, kind string, pin []byte, args strin
 // deliver is the tunnel sending r.
 func (w *mcpWorld) deliver(r verify.Result) verify.Result {
 	if r.Sent != nil && !w.undelivered {
-		r.Sent(true)
+		r.Sent(verify.Sent)
 	}
 	return r
 }

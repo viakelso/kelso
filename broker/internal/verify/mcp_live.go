@@ -53,7 +53,7 @@ type liveSession struct {
 	stream       io.Closer
 	secrets      [][]byte        // what earlier requests carried: the rest of the original response is scanned for it
 	ending       context.Context // done once the service no longer waits
-	sent         func(bool)      // Result.Sent of the question now held
+	sent         func(Delivery)  // Result.Sent of the question now held
 	handout      *handout
 	stopWatching context.CancelFunc
 }
@@ -130,7 +130,7 @@ func (e *Executor) holdLive(id string, entry *liveSession, deadline time.Time) e
 	entry.stopWatching, entry.retained = stop, true
 	e.live.entries[id] = entry
 	h := &handout{}
-	entry.handout, entry.sent = h, func(left bool) { e.questionSent(id, entry, h, left) }
+	entry.handout, entry.sent = h, func(d Delivery) { e.questionSent(id, entry, h, d) }
 	ending, wait := entry.ending, max(deadline.Sub(e.c.Now()), 0)
 	e.live.watching.Go(func() {
 		expired := time.NewTimer(wait)
@@ -163,14 +163,19 @@ func (e *Executor) dropLive(id string, expected *liveSession) bool {
 }
 
 // questionSent tells of a question's way to the gateway. One that didn't get there asks nobody and keeps no place.
-func (e *Executor) questionSent(id string, entry *liveSession, h *handout, left bool) {
+// Where nobody knows, the gateway is told that it is over, which changes nothing for one it never saw.
+func (e *Executor) questionSent(id string, entry *liveSession, h *handout, d Delivery) {
 	e.live.mu.Lock()
 	h.sent = true
 	owed := h.owed
 	e.live.mu.Unlock()
-	if !left {
+	if d != Sent {
 		e.forgetLive(id, entry)
-	} else if owed != nil {
+	}
+	if d == SentUnknown && owed == nil {
+		owed = &brokerv1.ServiceQuestionEnd{Continuation: id, Reason: brokerv1.ServiceQuestionEnd_SESSION_GONE}
+	}
+	if d != NotSent && owed != nil {
 		e.reportEnd(owed)
 	}
 }

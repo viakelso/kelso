@@ -150,7 +150,7 @@ func TestADeadlineIsNotReported(t *testing.T) {
 	if err := e.holdLive("question", entry, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	entry.sent(true)
+	entry.sent(Sent)
 	select {
 	case <-entry.life.ctx.Done():
 	case <-time.After(5 * time.Second):

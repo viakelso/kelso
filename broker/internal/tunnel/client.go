@@ -124,6 +124,8 @@ type Client struct {
 	c       Config
 	notify  chan struct{}
 	running atomic.Int64 // dispatched executions, across sessions: a drop doesn't free their slots
+	// questionEnd is a notice taken from Config.ServiceQuestionEnds and not sent yet. Only the running session uses it.
+	questionEnd *brokerv1.ServiceQuestionEnd
 
 	mu        sync.Mutex
 	connected bool
@@ -380,6 +382,7 @@ func (cl *Client) session(ctx context.Context) (bool, error) {
 	cl.c.Keys.attach(s.keysetRequest)
 	defer cl.c.Keys.attach(nil)
 	s.report()
+	s.sendQuestionEnd(sctx)
 	if w := cl.c.Watch; w != nil {
 		w.Connected(sessionSender{s})
 		defer w.Disconnected()
@@ -420,8 +423,8 @@ func (cl *Client) session(ctx context.Context) (bool, error) {
 				return true, errDrained
 			}
 		case ended := <-cl.c.ServiceQuestionEnds:
-			if ended != nil {
-				s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Health{Health: &brokerv1.Health{TimeUnixMs: time.Now().UnixMilli(), ServiceQuestionEnd: ended}}})
+			if cl.questionEnd = ended; !s.sendQuestionEnd(sctx) {
+				return true, context.Cause(sctx)
 			}
 		case <-health.C:
 			// A renewal changes a slot's expiry without a change from anyone: the next report carries it.
@@ -569,6 +572,20 @@ func (s *session) send(frames ...*brokerv1.BrokerFrame) bool {
 	case <-s.done:
 		return false
 	}
+}
+
+// sendQuestionEnd sends the notice the client holds. An ended session leaves it to the next one: the end of a session is
+// itself what ends a question, so the two often come together.
+func (s *session) sendQuestionEnd(ctx context.Context) bool {
+	end := s.cl.questionEnd
+	if end == nil {
+		return true
+	}
+	if ctx.Err() != nil || !s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Health{Health: &brokerv1.Health{TimeUnixMs: time.Now().UnixMilli(), ServiceQuestionEnd: end}}}) {
+		return false
+	}
+	s.cl.questionEnd = nil
+	return true
 }
 
 // closeRequest sends everything queued before it, then ends the request stream; it returns when that is done or
@@ -1000,7 +1017,10 @@ func (s *session) dispatch(ctx context.Context, req *brokerv1.ExecRequest, body 
 			frames := resultFrames(req.GetExecId(), res, s.mcpBody.Load(), s.maxResponse.Load())
 			sent := s.sendResult(req.GetExecId(), frames)
 			if res.Sent != nil {
-				res.Sent(sent && frames[0].GetResult().GetStatus() == brokerv1.ExecResult_OK) // one too large left without the question
+				if frames[0].GetResult().GetStatus() != brokerv1.ExecResult_OK {
+					sent = verify.NotSent // one too large left without the question
+				}
+				res.Sent(sent)
 			}
 		}
 		if req.GetCredential() != nil {

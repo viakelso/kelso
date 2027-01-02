@@ -178,12 +178,21 @@ func New(c Config) (*Executor, error) {
 	return e, nil
 }
 
+// Delivery is what became of a result on its way to the gateway.
+type Delivery uint8
+
+const (
+	NotSent     Delivery = iota // the gateway gave it up, or got another one in its place
+	Sent                        // its last frame was sent
+	SentUnknown                 // the session ended first: the gateway may have all of it or nothing
+)
+
 // Result is the answer to one ExecRequest: the ExecResult frame and the response body to stream in ExecBody frames.
 type Result struct {
 	Frame *brokerv1.ExecResult
 	Body  []byte
-	// Sent is set for a question on a live session: who sends Frame calls it once, with whether the gateway was sent it.
-	Sent func(bool)
+	// Sent is set for a question on a live session: who sends Frame calls it once, with what became of it.
+	Sent func(Delivery)
 	// Stream is set for a file step whose Frame has stream set: the body follows from it, and it must be finished
 	// (files.go).
 	Stream StreamBody

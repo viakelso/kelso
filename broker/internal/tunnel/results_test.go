@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -324,6 +325,7 @@ func TestBrokerRequestCeiling(t *testing.T) {
 type questionExec struct {
 	hold map[string]chan struct{} // the executions that end when told
 	sent chan string
+	ends chan *brokerv1.ServiceQuestionEnd // gets a notice for each result whose way is unknown
 	body []byte
 }
 
@@ -333,10 +335,15 @@ func (e *questionExec) Exec(_ context.Context, req *brokerv1.ExecRequest, _ []by
 		<-gate
 	}
 	r := verify.Result{Frame: &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK}}
-	if id == "large" {
+	if id == "large" || strings.HasPrefix(id, "slow") {
 		r.Body = e.body
 	}
-	r.Sent = func(left bool) { e.sent <- fmt.Sprint(id, " ", left) }
+	r.Sent = func(d verify.Delivery) {
+		if e.ends != nil && d == verify.SentUnknown {
+			e.ends <- &brokerv1.ServiceQuestionEnd{Continuation: id, Reason: brokerv1.ServiceQuestionEnd_SESSION_GONE}
+		}
+		e.sent <- id + map[verify.Delivery]string{verify.NotSent: " not sent", verify.Sent: " sent", verify.SentUnknown: " unknown"}[d]
+	}
 	return r
 }
 
@@ -360,20 +367,70 @@ func TestAnExecutorLearnsWhetherItsResultWasSent(t *testing.T) {
 		}
 	}
 	get(t, s, "plain")
-	expect("plain true")
+	expect("plain sent")
 	get(t, s, "large")
-	expect("large false")
+	expect("large not sent")
 	get(t, s, "cancelled")
 	cancel(t, s, "cancelled")
 	get(t, s, "after") // the broker reads its frames in order: it has seen the Cancel
-	expect("after true")
+	expect("after sent")
 	close(ex.hold["cancelled"])
-	expect("cancelled false")
+	expect("cancelled not sent")
 	get(t, s, "late")
 	get(t, s, "last")
-	expect("last true")
+	expect("last sent")
 	s.Drop()
 	gw.Session(t) // the broker is on its next session
 	close(ex.hold["late"])
-	expect("late false")
+	expect("late unknown")
+}
+
+// A question cancelled while its result is on its way or waits for room was not sent, and one a session's end caught
+// halfway may have been: its notice waits for the next session.
+func TestAResultCutOffOnItsWayIsNotCalledSent(t *testing.T) {
+	const maxr = 4 << 20
+	gw := tunneltest.Start(t)
+	gw.MaxResponseBody = maxr
+	ex := &questionExec{sent: make(chan string, 4), ends: make(chan *brokerv1.ServiceQuestionEnd, 4), body: make([]byte, maxr)}
+	b := newBroker(t, gw, func(c *tunnel.Config) { c.Exec, c.ServiceQuestionEnds = ex, ex.ends })
+	next := func() string {
+		t.Helper()
+		select {
+		case got := <-ex.sent:
+			return got
+		case <-time.After(10 * time.Second):
+			t.Fatal("no report")
+			return ""
+		}
+	}
+	s := gw.Session(t)
+	s.Pause() // no large result can end
+	for i, id := range []string{"slow 1", "slow 2", "slow 3"} {
+		get(t, s, id)
+		waitQueued(t, b, i+1)
+	}
+	for _, id := range []string{"slow 3", "slow 1"} { // waiting, and in transit
+		cancel(t, s, id)
+		if got := next(); got != id+" not sent" {
+			t.Fatal("a cancelled result was called sent: ", got)
+		}
+	}
+	for i := range 8 { // the end of the session and the notice come together, in either order
+		id := "slow 2"
+		if i > 0 {
+			id = fmt.Sprint("slow again ", i)
+			s.Pause()
+			get(t, s, id)
+			waitQueued(t, b, 1)
+		}
+		s.Drop()
+		if got := next(); got != id+" unknown" {
+			t.Fatal("a result cut off was called known: ", got)
+		}
+		s = gw.Session(t)
+		end := s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetHealth().GetServiceQuestionEnd() != nil }).GetHealth().GetServiceQuestionEnd()
+		if end.GetContinuation() != id {
+			t.Fatal("wrong notice", end)
+		}
+	}
 }

@@ -185,6 +185,9 @@ func TestALiveServiceQuestionKeepsTheOriginalCall(t *testing.T) {
 				if result.Frame.GetStatus() != brokerv1.ExecResult_REFUSED || replies.Load() != 0 || calls.Load() != 1 {
 					t.Fatal("changed or expired question dispatched")
 				}
+				if ending == "queued expiry" && result.Frame.GetRefusal() != grant.RefusalServiceQuestionExpired {
+					t.Fatal("the deadline is not named", result.Frame.GetRefusal())
+				}
 				return
 			}
 			if ending == "expired" || ending == "session gone" {
@@ -562,7 +565,7 @@ func TestAQuestionTakenBackAtOnceIsNotLeftToAPerson(t *testing.T) {
 		})
 		result := w.exec(con, tool, manifest.KindWrite, pin, args)
 		waitClosed(t, out)
-		w.harness.exec.CloseServiceQuestions() // the watcher is done
+		w.harness.exec.WaitServiceQuestions()
 		w.noNotice()
 		if result.Sent == nil {
 			if result.Frame.GetStatus() != brokerv1.ExecResult_UNKNOWN_OUTCOME || result.Frame.GetRefusal() != grant.RefusalServiceQuestionClosed || w.keptQuestions(con) != 0 {
@@ -570,7 +573,7 @@ func TestAQuestionTakenBackAtOnceIsNotLeftToAPerson(t *testing.T) {
 			}
 			return
 		}
-		result.Sent(true)
+		result.Sent(verify.Sent)
 		if end := <-w.harness.exec.ServiceQuestionEnds(); end.GetReason() != brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED {
 			t.Fatal("wrong notice", end.GetReason())
 		}
@@ -589,10 +592,9 @@ func TestAQuestionTakenBackAtOnceIsNotLeftToAPerson(t *testing.T) {
 			t.Fatal("no question", err)
 		}
 		_, _ = io.WriteString(out, cancelled)
-		waitClosed(t, out)
-		w.harness.exec.CloseServiceQuestions()
+		w.harness.exec.WaitServiceQuestions()
 		w.noNotice()
-		result.Sent(true)
+		result.Sent(verify.Sent)
 		select {
 		case end := <-w.harness.exec.ServiceQuestionEnds():
 			if end.GetContinuation() != pending.Continuation || end.GetReason() != brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED {
@@ -602,6 +604,36 @@ func TestAQuestionTakenBackAtOnceIsNotLeftToAPerson(t *testing.T) {
 			t.Fatal("the question's end was forgotten")
 		}
 	})
+}
+
+// The session to the gateway ended with the question on its way: the gateway may hold it, so it hears that it is over.
+func TestAQuestionLostWithTheTunnelIsReported(t *testing.T) {
+	w, con, tool, args, pin := liveWorld(t)
+	w.undelivered = true
+	var out *io.PipeWriter
+	streamLive(t, w, func(writer *io.PipeWriter, _ string) {
+		out = writer
+		go func() { _, _ = io.WriteString(writer, liveAsk) }()
+	})
+	result := w.exec(con, tool, manifest.KindWrite, pin, args)
+	pending, err := mcpwire.ReadPending(result.Frame.GetMcp().GetResult())
+	if err != nil || result.Sent == nil {
+		t.Fatal("no question", err)
+	}
+	result.Sent(verify.SentUnknown)
+	waitClosed(t, out)
+	if n := w.keptQuestions(con); n != 0 {
+		t.Fatal("the record stayed", n)
+	}
+	select {
+	case end := <-w.harness.exec.ServiceQuestionEnds():
+		if end.GetContinuation() != pending.Continuation || end.GetReason() != brokerv1.ServiceQuestionEnd_SESSION_GONE {
+			t.Fatal("wrong notice", end)
+		}
+	default:
+		t.Fatal("the gateway is not told")
+	}
+	w.noNotice()
 }
 
 // Given up or never delivered, a question frees its place, its stream and its record at once, and nothing is reported.
@@ -623,14 +655,14 @@ func TestAQuestionNobodyWillAnswerFreesItsPlace(t *testing.T) {
 					t.Fatal("no place for another question", result.Frame.GetStatus(), err)
 				}
 				if way == "dropped" {
-					result.Sent(true)
+					result.Sent(verify.Sent)
 					w.harness.exec.DropServiceQuestion("00000000000000000000000000000000")
 					if w.keptQuestions(con) != 1 {
 						t.Fatal("an unknown id dropped a question")
 					}
 					w.harness.exec.DropServiceQuestion(pending.Continuation)
 				} else {
-					result.Sent(false)
+					result.Sent(verify.NotSent)
 				}
 				if n := w.keptQuestions(con); n != 0 {
 					t.Fatal("the record stayed", n)

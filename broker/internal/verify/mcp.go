@@ -319,7 +319,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	if err == nil {
 		out, err = e.runRemoteMCP(ctx, transport, c, ck, srv, func() string { return slot }, clean, q, func() ([32]byte, uint64) { return usedLineage, usedGeneration }, func() [][]byte { return injected }, live)
 	}
-	var handedOut func(bool)
+	var handedOut func(Delivery)
 	if live.retained {
 		handedOut = live.sent
 	}
@@ -383,7 +383,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		e.sign(ctx, frame, ck, t0, status, nil, 0, acct)
 		e.keepQuestionResult(ctx, q, frame)
 		if handedOut != nil {
-			handedOut(false)
+			handedOut(NotSent)
 		}
 		return Result{Frame: frame}
 	}
