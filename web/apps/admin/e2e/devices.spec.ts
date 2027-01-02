@@ -115,7 +115,7 @@ test("an agent login for picked connections asks, says and lists them by name", 
   await expect(page.getByTestId("agent-login")).toContainText("Connections: work-github.");
   const clients = page.getByTestId("agent-mcp-clients");
   await expect(clients.locator("[data-command]")).toHaveText([
-    'claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent-picky-bot" --transport stdio -- kelso mcp',
+    'claude mcp add --scope user kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent-picky-bot" --transport stdio -- kelso mcp',
     'codex mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent-picky-bot" -- kelso mcp',
   ]);
   await expect(clients.getByRole("button", { name: "Copy the Claude Code command", exact: true })).toBeVisible();
@@ -268,6 +268,26 @@ test("connect says where the CLI is when the gateway offers no builds", async ({
   await go(page, "/connect");
   await expect(page.getByText("This gateway offers no builds for other computers.")).toBeVisible();
   await expect(page.getByText("the installer put it beside the installation and printed its path")).toBeVisible();
+});
+
+test("with the CLI's path from the gateway every command starts with it", async ({ page, violations, authenticator }) => {
+  void violations;
+  void authenticator;
+  await page.route("**/v1/me", async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, json: { ...((await r.json()) as object), install: { compose: true, private_ca: true, cli: "/home/me/kelso/kelso" } } });
+  });
+  await page.goto("/connect");
+  await enrol(page);
+  await go(page, "/connect");
+  const commands = page.locator("[data-command]");
+  await expect(commands.nth(0)).toHaveText(/^\/home\/me\/kelso\/kelso agent pair /);
+  await expect(commands.nth(1)).toHaveText(/^\/home\/me\/kelso\/kelso login /);
+  await expect(page.getByText(/Run it in kelso's install folder/)).toHaveCount(0);
+  await go(page, "/connections/con_bbbbbbbbbbbbbbbbbbbbbbbbbb?for_agent=1");
+  await expect(page.getByTestId("first-agent-command")).toHaveText(/^\/home\/me\/kelso\/kelso agent pair /);
+  await expect(page.getByTestId("first-agent")).not.toContainText("isn't found");
+  for (const command of await page.getByTestId("agent-mcp-clients").locator("[data-command]").allTextContents()) expect(command).toMatch(/ -- \/home\/me\/kelso\/kelso mcp$/);
 });
 
 test("with Compose a fresh enrolment and sign-in give working host commands without a reload", async ({ page, violations, authenticator }) => {

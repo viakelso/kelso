@@ -13,6 +13,14 @@ export function hostCommand(command: string, install: Install | undefined): stri
   return install?.compose && /^kelso-(gateway|broker) /.test(command) && !command.startsWith("kelso-broker join ") ? `./${command}` : command;
 }
 
+/**
+ * withCLI is a kelso command as it works where the page is open: with the CLI's path when the gateway gives one, since a bare
+ * kelso would be another program there or none.
+ */
+export function withCLI(command: string, install: Install | undefined): string {
+  return install?.cli ? command.replace(/^(KELSO_CONFIG_DIR=\S+ )?kelso(?= )/, (_, env: string | undefined) => `${env ?? ""}${install.cli}`) : command;
+}
+
 /** shellArgument keeps a displayed argument intact in a POSIX shell, including bracketed IPv6 hosts. */
 export function shellArgument(value: string): string {
   return /^[a-zA-Z0-9._:/-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;

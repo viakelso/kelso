@@ -17,6 +17,48 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - Connecting GitLab with OAuth in a managed workspace works. Before, every such sign-in ended with an error of kelso.
 
+- With Docker Compose the broker connects again by itself after the gateway, its container or the computer was restarted.
+  Before, an installation on `localhost` lost its broker then: searches worked, calls didn't, until the broker's
+  container was made anew. Run the installer again once to get this; data, connections and logins stay. The broker's
+  container no longer shares the gateway's network, and can't reach Postgres now. `KELSO_BROKER_NETWORK` in `.env` is
+  gone. If you put a broker pool of your own beside an installation on `localhost`, make its container anew after that,
+  since it shared the gateway's network too: the installer names it and prints the command. Its volume stays.
+
+- The installer checks the gateway's port before it writes anything. If another program uses it, the installer names an
+  address with a free port. Before, it stopped half-way with Docker's message and left a folder, containers and volumes
+  behind. An installation keeps its address; for one that was never finished the installer now prints how to remove it,
+  once its database says that nobody enrolled and no broker joined. If the database doesn't answer, the installer says
+  to look first.
+
+- `kelso agent pair` adds kelso to Claude Code for every folder of yours (`--scope user`), as it did for codex, and
+  replaces an entry from an earlier pairing. Before, Claude Code knew kelso only in the folder where the pairing ran.
+  The output says how to limit it to one project. If you paired in other folders before, their own entries still count
+  there: remove each with `claude mcp remove --scope local kelso`, run in that folder.
+
+- At a localhost address the commands on the pages start with the path of the CLI that the installer put there, not with
+  a bare `kelso`. Changed contract: `Me.install` in the API has an optional `cli`. The gateway reads it from
+  `KELSO_CLI`.
+
+- After you stored a connection's token, the page goes to "Pair your agent". The second confirmation of a first
+  connection comes into view too, says "1 of 2 saved", and your choice of access stays marked. A connection without a
+  credential shows the place for it near the top.
+
+- `/enrol` asks for the enrol code alone. Signing in and the identity provider are a link away.
+
+- Home says which permission settings are in force once the setup is over. While the installer starts its broker, Home
+  shows the card for your first account at once and says what it waits for; before, another list stood there for some
+  seconds.
+
+- `--untrust-ca` removes the right certificate when two installations on one computer have a CA of the same name;
+  before, it stopped for the older one. New CAs have names of their own.
+
+- The installer ends with the address and the next step; what is for later comes before. Run again with the same version
+  it says "Already on", not "Upgraded to". Its folder has a `.gitignore`, so that a repository around it doesn't take
+  its keys.
+
+- The passkey dialog for a token says in words what "sealed" and "number" are. The sign-in hint for a second gateway
+  repeats the identity and `--tls-binding-only` that you gave.
+
 - [Build a product on kelso](docs/setup/product.md) is a guide from nothing to the first customer's call. Its small product starts with
   `pnpm sample-product FOLDER` in `web/packages/sdk-ts`. The buttons of the fake gateway's pages now work in a real browser.
 

@@ -28,9 +28,9 @@ func TestAgentTokenPrintsMCPClientsWithTheAgentsOwnLogin(t *testing.T) {
 				if len(words) < 3 || (words[0] != "claude" && words[0] != "codex") || words[1] != "mcp" || words[2] != "add" {
 					continue
 				}
-				want := []string{words[0], "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + out}
+				want := []string{"codex", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + out}
 				if words[0] == "claude" {
-					want = append(want, "--transport", "stdio")
+					want = []string{"claude", "mcp", "add", "--scope", "user", "kelso", "--env", "KELSO_CONFIG_DIR=" + out, "--transport", "stdio"}
 				}
 				want = append(want, "--", "kelso", "mcp")
 				if !slices.Equal(words, want) {
@@ -66,7 +66,7 @@ func TestMCPHelpNamesTheAgentsDirectoryForBothClients(t *testing.T) {
 	for _, client := range []string{"claude", "codex"} {
 		found := false
 		for _, line := range strings.Split(r.out, "\n") {
-			if strings.Contains(line, client+" mcp add kelso") && strings.Contains(line, "KELSO_CONFIG_DIR=") {
+			if strings.Contains(line, map[string]string{"claude": "claude mcp add --scope user kelso", "codex": "codex mcp add kelso"}[client]) && strings.Contains(line, "KELSO_CONFIG_DIR=") {
 				found = true
 			}
 		}

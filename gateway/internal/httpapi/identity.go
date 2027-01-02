@@ -226,6 +226,9 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 	if p.WebSession != "" && p.App == "" {
 		private := s.cfg.PrivateCA != nil && s.cfg.PrivateCA()
 		me.Install = &gen.GatewayInstall{Compose: s.cfg.Compose, PrivateCa: private}
+		if s.cfg.CLI != "" {
+			me.Install.Cli = &s.cfg.CLI
+		}
 	}
 	if s.cfg.Team != nil {
 		// The person's own name, as the team list shows it (a name that can't be read leaves it out, like the

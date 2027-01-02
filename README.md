@@ -4,7 +4,9 @@ kelso is an open-source gateway that lets agents and apps use GitHub, GitLab, At
 Google, Linear, Notion, Telegram, Mattermost and mail (IMAP and SMTP) while a separate broker keeps the service
 credentials. Besides kelso's own calls, an agent can send other requests to these services' APIs (HTTP or GraphQL, not
 for mail) and use the tools of the MCP servers that Atlassian, GitHub, Google, Linear, Notion and Slack run. Other
-services and MCP servers of your own can't be connected yet.
+services and MCP servers of your own can't be connected yet. For a website without an API there is an early way, a
+browser that kelso runs on a Linux machine with Docker; its images have to be built from a checkout
+([Website accounts](docs/setup/browser.md)).
 
 Run kelso, connect an account, and give your agent a login of its own.
 
@@ -13,8 +15,9 @@ Run kelso, connect an account, and give your agent a login of its own.
 **No release is published yet.** Expect breaking changes. Don't put credentials you can't afford to rotate behind it yet.
 Build from source using one of the two blocks below. You need Git, Go (any version
 from 1.21; the toolchain fetches Go 1.27.5), GNU make 4+, Node 22+ and pnpm. Node brings pnpm along with corepack:
-`sudo corepack enable`, or without root `corepack enable --install-directory "$HOME/.local/bin"` (a folder on your
-`PATH`). These local releases are unsigned, so the installer needs `--insecure-skip-verify`.
+`sudo corepack enable`, or without root
+`mkdir -p "$HOME/.local/bin" && corepack enable --install-directory "$HOME/.local/bin"` (a folder on your `PATH`). These
+local releases are unsigned, so the installer needs `--insecure-skip-verify`.
 [Contributing](CONTRIBUTING.md) explains the development setup.
 
 ### Docker Compose
@@ -42,7 +45,8 @@ make local-release
 sh deploy/install.sh --mode binary --release-url "file://$PWD/dist/release" --insecure-skip-verify
 ```
 
-A plain install stays on this computer at `https://localhost:8443`. `--origin` gives an address for others;
+A plain install stays on this computer at `https://localhost:8443`. If another program uses that port, the installer
+says so before it writes anything and names an address that is free. `--origin` gives an address for others;
 `--interactive` asks the configuration questions. The chosen address is kept: changing it today takes a fresh
 installation, and passkeys belong to that address.
 
@@ -54,12 +58,12 @@ prints the manual commands without changing trust; `--trust-ca` supplies consent
 work through a certificate error.
 
 Open the printed address and enrol with its code. The installer starts and approves the broker on this host. For a
-default local passkey install, the broker checks your confirmation of each new connection's exact record; you choose
-its access on that connection's first page. Existing installations keep their limits. The final lines give the
-address, the next step and the CLI login command. The CLI is beside the installation, `~/kelso/kelso` with Docker
-Compose; the installer prints its path. Account always offers the recovery key; Home reminds you once a connection
-works, until you save the key or put the reminder away. [Deployment](deploy/README.md) covers the install folder, host
-commands and [how to remove an installation](deploy/README.md#removing-an-installation).
+default local passkey install, the broker checks your confirmation of each new connection's exact record; you choose its
+access on that connection's first page. Existing installations keep their limits. The CLI login command and other lines
+for later come first; the last lines give the address and the next step. The CLI is beside the installation,
+`~/kelso/kelso` with Docker Compose; the installer prints its path. Account always offers the recovery key; Home reminds
+you once a connection works, until you save the key or put the reminder away. [Deployment](deploy/README.md) covers the
+install folder, host commands and [how to remove an installation](deploy/README.md#removing-an-installation).
 
 ## Connect one account
 
@@ -68,11 +72,17 @@ paste a token instead of setting up an OAuth app. Give the connection a label, s
 that label, rather than the service's name. [Setup guides](docs/setup/README.md) list the service-specific
 instructions.
 
-That page also asks what your agent may do, and you can change it at any time under **What agents may do**. If nobody
-chooses, **Balanced** holds: agents read and make everyday changes, and ask before they reach people or do something
-risky. Home says what is in force. **Full access** allows calls within the connected accounts' access and the broker's
-limits. **Ask for changes** asks before changes and messages; with these settings the owner decides. Approvers decide
-only where a policy rule names them. [Permission settings](docs/design/30-agent-permissions.md) explains the choices.
+That page also asks what your agent may do. **On your first connection Full access is already chosen**, and continuing
+confirms it with your passkey. Full access means that agents read, change, send, delete and share with your account's
+rights, without asking you; kelso can't undo that. Only the rights of the account or token you connect and the broker's
+limits hold it back. It becomes the workspace's default, for later connections too.
+
+For more caution choose **Ask for changes** on the same page: agents read, and every change or message waits for your
+approval. **Choose stricter or custom settings** there leads to **Read only**, to **Balanced** (everyday changes run,
+and agents ask before they reach people or do something risky) and to settings per service. Balanced also holds as long
+as nobody has chosen, for example when you add connections without that page. Home says what is in force, and you can
+change it at any time under **What agents may do**. With these settings the owner decides; approvers decide only where a
+policy rule names them. [Permission settings](docs/design/30-agent-permissions.md) explains the choices.
 
 An agent doesn't need your own CLI sign-in; go on with [Connect an agent](#connect-an-agent) if you only want that. For
 your CLI, copy the complete login line from the installer's end or **Connect a CLI or agent**. The default local-CA
@@ -107,16 +117,19 @@ Use the gateway address and identity printed by the installer. For the default l
   --gateway https://localhost:8443 --gateway-identity kelso-gw:… --tls-binding-only
 
 # Claude Code
-claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transport stdio -- "$HOME/kelso/kelso" mcp
+claude mcp add --scope user kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transport stdio -- "$HOME/kelso/kelso" mcp
 
 # codex
 codex mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" -- "$HOME/kelso/kelso" mcp
 ```
 
-The command offers to add itself to installed Claude Code and codex clients after showing the exact commands.
-It asks before replacing an entry named `kelso`; `--no-prompts` only prints the commands. Rerun an interrupted pairing
-with the same arguments to keep its key and pending request. If you already have a personal CLI sign-in,
-`kelso agent token` remains available for a login with named connections.
+The command offers to add itself to installed Claude Code and codex clients after showing the exact commands. It asks
+before replacing an entry named `kelso`; `--no-prompts` only prints the commands. Both clients then have kelso in every
+folder of yours. For one project only, answer no and run the Claude Code command in the project's folder with `--scope
+local` in place of `--scope user`, or put codex's entry into the project's `.codex/config.toml`. An entry that Claude
+Code has for one folder alone counts there before yours: `claude mcp remove --scope local kelso`, run in that folder,
+removes it. Rerun an interrupted pairing with the same arguments to keep its key and pending request. If you already
+have a personal CLI sign-in, `kelso agent token` remains available for a login with named connections.
 
 The login stays in that directory. **Connect a CLI or agent** can also make a login file: import it where the agent
 runs, delete the file, and use the same imported directory in `KELSO_CONFIG_DIR`. An API-only login uses `kelso call`.

@@ -693,8 +693,8 @@ func (inv *invocation) agentMCPClients(dir string, resources []string) {
 	if !slices.Contains(resources, kelso.ResourceMCP) {
 		return
 	}
-	inv.note("With kelso on PATH, add this agent's MCP server to your client:")
-	inv.note("%s", shellJoin([]string{"claude", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--transport", "stdio", "--", "kelso", "mcp"}))
+	inv.note("With kelso on PATH, add this agent's MCP server to your client, for every folder (for one project only: --scope local in its folder; for codex its .codex/config.toml):")
+	inv.note("%s", shellJoin([]string{"claude", "mcp", "add", "--scope", "user", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--transport", "stdio", "--", "kelso", "mcp"}))
 	inv.note("%s", shellJoin([]string{"codex", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--", "kelso", "mcp"}))
 }
 

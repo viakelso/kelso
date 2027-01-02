@@ -25,12 +25,22 @@ func TestMeSaysHowTheGatewayIsInstalled(t *testing.T) {
 		}
 		return me
 	}
-	if in := me().Install; !in.Compose || !in.PrivateCa {
+	if in := me().Install; !in.Compose || !in.PrivateCa || in.Cli != nil {
 		t.Errorf("install: %+v", in)
 	}
 	private = false // a new certificate was loaded
 	if in := me().Install; in.PrivateCa {
 		t.Errorf("with another certificate: %+v", in)
+	}
+	cli := "/home/me/kelso/kelso"
+	withCLI := newWorld(t, func(c *httpapi.Config) { c.CLI = cli })
+	p := withCLI.principal()
+	p.WebSession = "wss_1"
+	var shown gen.Me
+	if r := withCLI.send(p, http.MethodGet, "/v1/me", nil); r.code != http.StatusOK {
+		t.Fatalf("me: %d %s", r.code, r.body)
+	} else if r.json(&shown); shown.Install == nil || shown.Install.Cli == nil || *shown.Install.Cli != cli {
+		t.Errorf("install: %+v", shown.Install)
 	}
 	app := web
 	app.App = "app_1"
