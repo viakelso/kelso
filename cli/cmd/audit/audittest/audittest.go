@@ -438,19 +438,35 @@ func (p Passkey) Assert(t testing.TB, st []byte, who string) []byte {
 // Decide appends an approval.decided entry for approval by user, with the evidence ev over st (from Assert, or
 // forged) and the credential of p.
 func (p Passkey) Decide(l *Log, approval, user string, st, ev []byte) tlog.Record {
+	return p.DecideAs(l, evidence.DecisionApprove, approval, user, st, ev)
+}
+
+// DecideAs is Decide with the decision the entry records.
+func (p Passkey) DecideAs(l *Log, decision, approval, user string, st, ev []byte) tlog.Record {
 	return l.Append(map[string]any{"kind": tlog.KindApproval, "event": tlog.EventApprovalDecided, "approval": approval,
-		"decider": user, "decision": "approve", "statement": st, "evidence": ev, "credential_id": p.CredID()})
+		"decider": user, "decision": decision, "statement": st, "evidence": ev, "credential_id": p.CredID()})
 }
 
 // Statement is an approval statement of the log's workspace for approval, live for the first ten minutes of the
 // log's clock (New starts it at 2026-12-05T10:00:00Z).
 func Statement(t testing.TB, workspace, approval string) []byte {
 	t.Helper()
+	return statement(t, workspace, approval, evidence.DecisionApprove, map[string]string{})
+}
+
+// Answer is Statement for the answer to a service's question, choice as evidence.AnswerChoice names it.
+func Answer(t testing.TB, workspace, approval, choice string) []byte {
+	t.Helper()
+	return statement(t, workspace, approval, evidence.DecisionAnswer, map[string]string{evidence.AnswerBind + "1": choice})
+}
+
+func statement(t testing.TB, workspace, approval, decision string, bind map[string]string) []byte {
+	t.Helper()
 	h := sha256.Sum256([]byte("h"))
 	st, err := evidence.Statement{
 		V: evidence.Version, Wsp: workspace, Aid: approval, Nonce: bytes.Repeat([]byte{1}, 16), Iat: 1_796_464_740,
 		Exp: 1_796_465_340, Brk: "brk_x", Con: "con_x", Op: "github.issue.comment.create@1", Eff: []string{"outward"},
-		Root: "usr_alice", Ch: h[:], DH: h[:], Bind: map[string]string{}, N: 1, Dec: evidence.DecisionApprove,
+		Root: "usr_alice", Ch: h[:], DH: h[:], Bind: bind, N: 1, Dec: decision,
 	}.Encode()
 	if err != nil {
 		t.Fatal(err)

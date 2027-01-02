@@ -375,8 +375,14 @@ func (s *Service) clientDecide(ctx context.Context, p core.Principal, id core.Ap
 	if err != nil {
 		return core.Approval{}, err
 	}
-	approve := cd.Decision == VerdictApprove
+	approve, verdict := true, cd.Decision
+	if verdict != VerdictApprove && verdict != VerdictAnswer {
+		approve, verdict = false, VerdictDeny
+	}
 	if err := clientMayDecide(dec, rec.subject(), approve, g.all); err != nil {
+		return core.Approval{}, err
+	}
+	if err := rec.fits(verdict); err != nil {
 		return core.Approval{}, err
 	}
 	if err := s.resolvedNow(ctx, nil, dec, rec); err != nil {
@@ -389,10 +395,6 @@ func (s *Service) clientDecide(ctx context.Context, p core.Principal, id core.Ap
 	}
 	if err := clientPolicy(rec.spec, rec.ctx.Floor, amr); err != nil {
 		return core.Approval{}, err
-	}
-	verdict := VerdictDeny
-	if approve {
-		verdict = VerdictApprove
 	}
 	if cd.Spend != nil {
 		if err := cd.Spend(ctx); err != nil {
@@ -419,7 +421,7 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 	cd core.ClientDecision, verdict string) error {
 	wsp := dec.Principal.Workspace
 	now := s.now()
-	rec, err := lockOpen(ctx, q, dec, id, verdict == VerdictApprove)
+	rec, err := lockOpen(ctx, q, dec, id, verdict != VerdictDeny)
 	if err != nil {
 		return err
 	}
@@ -429,7 +431,7 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 	switch {
 	case rec.due(now) || rec.status() == core.ApprovalExpired:
 		return kelso.New(problem.ApprovalExpired, string(id))
-	case rec.status() == core.ApprovalApproved && verdict == VerdictApprove:
+	case rec.status() == core.ApprovalApproved && verdict != VerdictDeny:
 		live, err := q.ApprovalLiveStatement(ctx, string(wsp), string(id))
 		if err != nil {
 			return internal("live statement", err)

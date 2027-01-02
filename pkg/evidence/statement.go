@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"viakelso.com/kelso/pkg/grant/dcbor"
 )
@@ -39,8 +40,8 @@ func (s Statement) Validate() error {
 		return invalidf("bad hash size")
 	case s.N == 0:
 		return invalidf("n must be at least 1")
-	case s.Dec != DecisionApprove:
-		return invalidf("dec must be approve")
+	case s.Dec != DecisionApprove && s.Dec != DecisionAnswer:
+		return invalidf("dec must be approve or answer")
 	case s.BH != nil && len(s.BH) == 0:
 		return invalidf("bh must not be empty when present")
 	}
@@ -83,8 +84,26 @@ func (b Batch) Validate() error {
 		if err := s.Validate(); err != nil {
 			return err
 		}
+		if s.Dec != DecisionApprove {
+			return invalidf("a service's question is answered on its own")
+		}
 	}
 	return nil
+}
+
+// ServiceAnswers returns what an answer's statement says was chosen, in the questions' order; nil for an approval.
+func (s Statement) ServiceAnswers() []string {
+	if s.Dec != DecisionAnswer {
+		return nil
+	}
+	var out []string
+	for n := 1; ; n++ {
+		a, ok := s.Bind[AnswerBind+strconv.Itoa(n)]
+		if !ok {
+			return out
+		}
+		out = append(out, a)
+	}
 }
 
 // Encode returns the deterministic CBOR batch bytes (st) after validating b.

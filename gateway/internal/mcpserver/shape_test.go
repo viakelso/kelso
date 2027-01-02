@@ -369,6 +369,9 @@ func TestHeldCallSaysWait(t *testing.T) {
 		!strings.Contains(texts(res)[0], "Do not call the tool again") {
 		t.Fatalf("held %v %v", sc, texts(res))
 	}
+	if page := "/approve/" + sc["approval_id"].(string); !strings.HasSuffix(sc["page_url"].(string), page) || !strings.Contains(texts(res)[0], sc["page_url"].(string)) {
+		t.Fatalf("the agent has no link for the person: %v %v", sc, texts(res))
+	}
 	res, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolApprovalWait,
 		Arguments: map[string]any{"approval_id": sc["approval_id"], "timeout_s": 0}})
 	if err != nil || res.IsError || !strings.Contains(texts(res)[0], "do not call the op again") {

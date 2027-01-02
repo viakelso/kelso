@@ -404,13 +404,11 @@ func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approv
 	ended := func(code problem.Code, detail string, reached kelso.Reached) error {
 		return &kelso.Error{Code: code, Detail: detail, Call: string(a.Call), Approval: string(a.ID), Reached: reached}
 	}
+	a.Status = a.CallStatus()
 	switch a.Status {
 	case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
-		out := gen.ApprovalRequired{Status: gen.ApprovalRequiredStatusApprovalRequired, Call: nonEmpty(call)}
-		out.Approval.Id, out.Approval.Summary, out.Approval.ExpiresAt = string(a.ID), a.Summary, a.ExpiresAt
-		out.Approval.WaitUrl = s.waitURL(a.ID)
-		info(ctx).header.Set("Location", out.Approval.WaitUrl)
-		return gen.CallOp202JSONResponse(out), nil
+		out, err := s.approvalRequired(ctx, a, call)
+		return gen.CallOp202JSONResponse(out), err
 	case core.ApprovalDenied, core.ApprovalCancelled:
 		return nil, ended(problem.ApprovalClosed, string(a.Status), kelso.ReachedNo)
 	case core.ApprovalExpired:

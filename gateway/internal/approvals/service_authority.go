@@ -35,7 +35,7 @@ func (s *Service) serviceAuthority(ctx context.Context, rec record) error {
 			return internal("service decider", err)
 		}
 		for _, decision := range decisions {
-			if decision.Verdict != VerdictApprove {
+			if decision.Verdict != rec.yes() {
 				continue
 			}
 			item, err := evidence.DecodeStatement(decision.Statement)

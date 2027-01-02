@@ -5,12 +5,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"viakelso.com/kelso/pkg/grant"
+	"strconv"
+	"strings"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/evidence"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/mcpwire"
 )
 
@@ -88,6 +91,31 @@ func (s *Service) serviceView(ctx context.Context, p core.Principal, rec record,
 	mayChange := s.cfg.MayChangeConnection != nil && s.cfg.MayChangeConnection(ctx, p, rec.connection()) == nil
 	a.ServiceQuestion = questionDisplay(pending, mayChange)
 	a.ServiceQuestion.OriginalApproval = parent
+}
+
+// showAnswers adds to a's decisions what was chosen, as the person signed it, for who may decide.
+func showAnswers(decisions []store.ApprovalDecision, a *core.Approval) {
+	for i, d := range decisions {
+		if d.Verdict != VerdictAnswer {
+			continue
+		}
+		st, err := evidence.DecodeStatement(d.Statement)
+		if err != nil {
+			continue
+		}
+		for _, said := range st.ServiceAnswers() {
+			answer := mcpwire.Answer{Action: "accept"}
+			if said == evidence.AnswerDecline {
+				answer.Action = "decline"
+			} else if n, ok := strings.CutPrefix(said, "choice "); ok {
+				if n, err := strconv.Atoi(n); err == nil {
+					n--
+					answer.Choice = &n
+				}
+			}
+			a.Decisions[i].Answers = append(a.Decisions[i].Answers, answer)
+		}
+	}
 }
 
 func (s *Service) serviceState(ctx context.Context, rec record, a *core.Approval) error {

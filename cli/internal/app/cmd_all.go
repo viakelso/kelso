@@ -390,12 +390,12 @@ func (inv *invocation) approvedPage(ctx context.Context, r *allRead, summary str
 			}
 			return nil, err
 		}
-		if w = got.JSON200; !kelso.TerminalApprovalStatus(w.Approval.Status) {
+		if w = got.JSON200; !kelso.TerminalApprovalStatus(kelso.CallStatus(w.Approval)) {
 			return nil, heldPage(id, w.Approval.Summary)
 		}
 	}
 	r.Approval = ""
-	if w.Approval.Status == api.ApprovalStatusExecuted {
+	if kelso.CallStatus(w.Approval) == api.ApprovalStatusExecuted {
 		return w.Result, nil
 	}
 	r.save(inv) // whoever goes on asks again

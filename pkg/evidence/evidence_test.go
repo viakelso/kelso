@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -212,6 +213,7 @@ func TestStatementValidate(t *testing.T) {
 		"short rh":        {func(s *Statement) { s.RH = []byte{1} }, false},
 		"n zero":          {func(s *Statement) { s.N = 0 }, false},
 		"deny":            {func(s *Statement) { s.Dec = "deny" }, false},
+		"answer":          {func(s *Statement) { s.Dec = DecisionAnswer }, true},
 		"unknown effect":  {func(s *Statement) { s.Eff = []string{"loud"} }, false},
 		"repeated effect": {func(s *Statement) { s.Eff = []string{"money", "money"} }, false},
 		"short bh":        {func(s *Statement) { s.BH = map[string][]byte{"/a": {1}} }, false},
@@ -222,6 +224,19 @@ func TestStatementValidate(t *testing.T) {
 		if err := s.Validate(); (err == nil) != c.ok {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	answer := sampleStatement()
+	answer.Dec = DecisionAnswer
+	if (Batch{V: Version, Items: []Statement{answer}}).Validate() == nil {
+		t.Error("an answer to a service's question accepted in a batch")
+	}
+	answer.Bind = map[string]string{AnswerBind + "1": AnswerChoice(2), AnswerBind + "2": AnswerDecline, AnswerBind + "4": AnswerAccept}
+	if got := answer.ServiceAnswers(); !slices.Equal(got, []string{"choice 2", "decline"}) {
+		t.Error("the signed answers are", got)
+	}
+	answer.Dec = DecisionApprove
+	if answer.ServiceAnswers() != nil {
+		t.Error("an approval has service answers")
 	}
 	if (Batch{V: Version}).Validate() == nil {
 		t.Error("empty batch accepted")

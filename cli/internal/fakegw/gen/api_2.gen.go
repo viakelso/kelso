@@ -19,6 +19,7 @@ import (
 
 // Defines values for ApprovalDecisionInputVerdict.
 const (
+	ApprovalDecisionInputVerdictAnswer  ApprovalDecisionInputVerdict = "answer"
 	ApprovalDecisionInputVerdictApprove ApprovalDecisionInputVerdict = "approve"
 	ApprovalDecisionInputVerdictDeny    ApprovalDecisionInputVerdict = "deny"
 )
@@ -26,6 +27,8 @@ const (
 // Valid indicates whether the value is a known member of the ApprovalDecisionInputVerdict enum.
 func (e ApprovalDecisionInputVerdict) Valid() bool {
 	switch e {
+	case ApprovalDecisionInputVerdictAnswer:
+		return true
 	case ApprovalDecisionInputVerdictApprove:
 		return true
 	case ApprovalDecisionInputVerdictDeny:
@@ -510,7 +513,7 @@ type AgentRules struct {
 	Rules            []AgentRule `json:"rules"`
 }
 
-// ApprovalDecisionInputVerdict defines model for ApprovalDecisionInput.Verdict.
+// ApprovalDecisionInputVerdict answer sends the response chosen in serviceQuestionStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
 type ApprovalDecisionInputVerdict string
 
 // ApprovalFileDeliver Downloads only.
@@ -1410,7 +1413,7 @@ type SealTarget struct {
 // ServiceQuestionAnswersAction defines model for ServiceQuestionAnswers.Action.
 type ServiceQuestionAnswersAction string
 
-// ServiceQuestionView The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+// ServiceQuestionView The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported.
 type ServiceQuestionView struct {
 	// Continuation The broker's local question identifier, never the service's opaque continuation state.
 	Continuation string `json:"continuation"`
@@ -2155,7 +2158,7 @@ type ServerInterface interface {
 	// BuildClientApprovalStatement Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
 	// (POST /v1/approvals/{approval}/client-statement)
 	BuildClientApprovalStatement(w http.ResponseWriter, r *http.Request, approval ApprovalPath)
-	// DecideApproval Approve with a passkey assertion over the statement, or deny.
+	// DecideApproval Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 	// (POST /v1/approvals/{approval}/decision)
 	DecideApproval(w http.ResponseWriter, r *http.Request, approval ApprovalPath)
 	// CheckApprovalReturn Check a return_to URL for the approval page.

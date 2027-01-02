@@ -629,7 +629,7 @@ func (s *Service) approvalsHold(ctx context.Context, rec record, dec core.Decisi
 		}
 		seen := map[string]bool{}
 		for _, x := range decs {
-			if x.Verdict != VerdictApprove || seen[x.ByPrincipal] {
+			if x.Verdict != rec.yes() || seen[x.ByPrincipal] {
 				continue
 			}
 			if ok, err := s.clientDecisionCounts(ctx, clients, q, rec.workspace(), x, spec, dec.Floor); err != nil {

@@ -44,6 +44,7 @@ func problemOf(err error) gen.Problem {
 	p.History = nonEmpty(ke.History)
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
 	p.ReachedService = (*gen.ProblemReachedService)(nonEmpty(string(ke.ReachedService())))
+	p.Unanswered = trueOrNil(ke.Unanswered)
 	p.RetryAfter = seconds(ke.RetryAfter)
 	if ke.FitCapS > 0 && code == problem.LimitExceeded {
 		n := ke.FitCapS

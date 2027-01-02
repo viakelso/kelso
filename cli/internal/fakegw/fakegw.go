@@ -1037,25 +1037,27 @@ func (g *Gateway) GetApproval(_ context.Context, req gen.GetApprovalRequestObjec
 
 func (g *Gateway) decide(a *gen.Approval, v gen.ApprovalDecisionsVerdict, comment *string) {
 	ds := []struct {
-		ActingUser *gen.ActingUser              `json:"acting_user,omitempty"`
-		At         gen.Time                     `json:"at"`
-		By         string                       `json:"by"`
-		Comment    *string                      `json:"comment,omitempty"`
-		Level      *gen.Level                   `json:"level,omitempty"`
-		Verdict    gen.ApprovalDecisionsVerdict `json:"verdict"`
-		ViaApp     *string                      `json:"via_app,omitempty"`
+		ActingUser     *gen.ActingUser              `json:"acting_user,omitempty"`
+		At             gen.Time                     `json:"at"`
+		By             string                       `json:"by"`
+		Comment        *string                      `json:"comment,omitempty"`
+		Level          *gen.Level                   `json:"level,omitempty"`
+		ServiceAnswers *gen.ServiceQuestionAnswers  `json:"service_answers,omitempty"`
+		Verdict        gen.ApprovalDecisionsVerdict `json:"verdict"`
+		ViaApp         *string                      `json:"via_app,omitempty"`
 	}{}
 	if a.Decisions != nil {
 		ds = *a.Decisions
 	}
 	ds = append(ds, struct {
-		ActingUser *gen.ActingUser              `json:"acting_user,omitempty"`
-		At         gen.Time                     `json:"at"`
-		By         string                       `json:"by"`
-		Comment    *string                      `json:"comment,omitempty"`
-		Level      *gen.Level                   `json:"level,omitempty"`
-		Verdict    gen.ApprovalDecisionsVerdict `json:"verdict"`
-		ViaApp     *string                      `json:"via_app,omitempty"`
+		ActingUser     *gen.ActingUser              `json:"acting_user,omitempty"`
+		At             gen.Time                     `json:"at"`
+		By             string                       `json:"by"`
+		Comment        *string                      `json:"comment,omitempty"`
+		Level          *gen.Level                   `json:"level,omitempty"`
+		ServiceAnswers *gen.ServiceQuestionAnswers  `json:"service_answers,omitempty"`
+		Verdict        gen.ApprovalDecisionsVerdict `json:"verdict"`
+		ViaApp         *string                      `json:"via_app,omitempty"`
 	}{At: g.now(), By: "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa", Verdict: v, Comment: comment})
 	a.Decisions = &ds
 	if v == gen.ApprovalDecisionsVerdictDeny {

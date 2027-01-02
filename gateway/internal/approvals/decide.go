@@ -21,8 +21,28 @@ import (
 // Verdicts.
 const (
 	VerdictApprove = "approve"
+	VerdictAnswer  = "answer" // the chosen response to a service's own question, which may say no
 	VerdictDeny    = "deny"
 )
+
+// yes is the verdict that lets rec go on.
+func (r record) yes() string {
+	if r.ctx.ServiceQuestion {
+		return VerdictAnswer
+	}
+	return VerdictApprove
+}
+
+// fits refuses a verdict that isn't for rec, so that nobody's answer is taken for an approval.
+func (r record) fits(verdict string) error {
+	switch {
+	case verdict == VerdictDeny || verdict == r.yes():
+		return nil
+	case r.ctx.ServiceQuestion:
+		return invalid("a service's question is answered, not approved: the verdict is answer")
+	}
+	return invalid("only a service's question is answered")
+}
 
 // MaxReasonBytes bounds a cancel reason kept in the audit log.
 const MaxReasonBytes = 200
@@ -32,7 +52,7 @@ func errBadEvidence() *kelso.Error { return kelso.New(problem.Unauthenticated, "
 
 // Decide implements core.ApprovalService (08 Who may decide, 06 Approval statement).
 //
-// An approve carries evidence: a WebAuthn assertion over a statement (or batch) built by Statement for this
+// An approve, and the answer to a service's question, carries evidence: a WebAuthn assertion over a statement (or batch) built by Statement for this
 // principal. The assertion is verified with pkg/evidence against the passkey's registered key; the decider the
 // evidence names (Verified.Who, unsigned) must be the credential's user and the user behind p. Then, in one
 // transaction with the decision and the approval.decided audit entry: the statement's challenge is spent, every
@@ -75,7 +95,7 @@ func (s *Service) Decide(ctx context.Context, p core.Principal, in core.Decision
 	switch in.Verdict {
 	case VerdictDeny:
 		err = s.deny(ctx, dec, in)
-	case VerdictApprove:
+	case VerdictApprove, VerdictAnswer:
 		err = s.approve(ctx, dec, in)
 	default:
 		return core.Approval{}, invalid("verdict")
@@ -241,7 +261,7 @@ func items(v evidence.Verified, list []core.ApprovalID) (map[core.ApprovalID]int
 func (s *Service) approve(ctx context.Context, dec Decider, in core.DecisionInput) error {
 	wsp := dec.Principal.Workspace
 	if in.ChallengeID == "" || len(in.Evidence) == 0 { // the confirmer checks the id's form
-		return invalid("evidence and challenge_id are required to approve")
+		return invalid("evidence and challenge_id are required to approve or answer")
 	}
 	ev, v, err := s.verifyEvidence(ctx, dec, in.Evidence)
 	if err != nil {
@@ -311,6 +331,9 @@ func (s *Service) approveOne(ctx context.Context, q *store.Queries, dec Decider,
 	if rec.ctx.ServiceQuestion && inBatch {
 		return kelso.New(problem.NotGroupable, "a service question is decided on its own")
 	}
+	if err := rec.fits(in.Verdict); err != nil {
+		return err
+	}
 	if rec, err = s.serviceDecisionRecord(ctx, q, dec.Principal, rec, item, true); err != nil {
 		return err
 	}
@@ -369,7 +392,7 @@ func (s *Service) approveOne(ctx context.Context, q *store.Queries, dec Decider,
 	} else if n, err := q.ApprovalRetouch(ctx, &brk, string(wsp), item.Aid); err != nil || n != 1 {
 		return internal("retouch", errorOr(err, "no row"))
 	}
-	e := decidedEntry(rec, dec.User, VerdictApprove, ev.ST, encEv, ev.Cred, now)
+	e := decidedEntry(rec, dec.User, in.Verdict, ev.ST, encEv, ev.Cred, now)
 	e.Fields["method"] = string(core.ConfirmPasskey) // the method the person confirmed in (ADR-0027 §1)
 	if err := s.serviceDecisionAudit(ctx, q, rec, item.Nonce, &e); err != nil {
 		return err

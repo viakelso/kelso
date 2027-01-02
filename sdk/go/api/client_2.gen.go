@@ -326,8 +326,8 @@ func (c *Client) CancelApproval(ctx context.Context, approval ApprovalPath, reqE
 //
 // decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 // whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
-// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve,
+// answer for a service's own question, or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 // the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 // with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 // under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -4583,8 +4583,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 	// whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
-	// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve,
+	// answer for a service's own question, or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 	// the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 	// with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 	// under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -4603,8 +4603,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 	// whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
-	// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve,
+	// answer for a service's own question, or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 	// the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 	// with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 	// under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -4655,14 +4655,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
 	BuildClientApprovalStatementWithResponse(ctx context.Context, approval ApprovalPath, body BuildClientApprovalStatementJSONRequestBody, reqEditors ...RequestEditorFn) (*BuildClientApprovalStatementResponse, error)
 
-	// DecideApprovalWithBodyWithResponse Approve with a passkey assertion over the statement, or deny.
+	// DecideApprovalWithBodyWithResponse Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/approvals/{approval}/decision (the `DecideApproval` operationId).
 	DecideApprovalWithBodyWithResponse(ctx context.Context, approval ApprovalPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DecideApprovalResponse, error)
 
-	// DecideApprovalWithResponse Approve with a passkey assertion over the statement, or deny.
+	// DecideApprovalWithResponse Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//

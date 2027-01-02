@@ -197,7 +197,7 @@ func (s *Service) approveUpstream(ctx context.Context, q *store.Queries, dec Dec
 	if err := s.chooseServiceAnswer(ctx, q, rec, item.Nonce); err != nil {
 		return err
 	}
-	if err := s.insertDecision(ctx, q, rec, dec, core.DecisionInput{Verdict: VerdictApprove}, ev.ST, enc, nil); err != nil {
+	if err := s.insertDecision(ctx, q, rec, dec, core.DecisionInput{Verdict: rec.yes()}, ev.ST, enc, nil); err != nil {
 		return err
 	}
 	brk := item.Brk
@@ -214,7 +214,7 @@ func (s *Service) approveUpstream(ctx context.Context, q *store.Queries, dec Dec
 	} else if n, err := q.ApprovalRetouch(ctx, &brk, string(wsp), item.Aid); err != nil || n != 1 {
 		return internal("retouch", errorOr(err, "no row"))
 	}
-	e := decidedEntry(rec, dec.User, VerdictApprove, ev.ST, enc, nil, now)
+	e := decidedEntry(rec, dec.User, rec.yes(), ev.ST, enc, nil, now)
 	// The verifier's members of an upstream decision: the challenge and its creation (auth_time is checked against it).
 	e.Fields["challenge"] = string(d.Challenge)
 	e.Fields["challenge_created_at"] = d.ChallengeCreatedAt.UTC().Format(time.RFC3339Nano)
@@ -231,7 +231,7 @@ func (s *Service) Decided(ctx context.Context, wsp core.WorkspaceID, list []core
 	for _, id := range slices.Compact(slices.Clone(list)) {
 		s.notify(id)
 		if r, _, err := s.load(ctx, wsp, id); err == nil {
-			s.emit(ctx, wsp, r.audience(), SystemDecided, id, map[string]any{"verdict": VerdictApprove})
+			s.emit(ctx, wsp, r.audience(), SystemDecided, id, map[string]any{"verdict": r.yes()})
 		}
 	}
 }

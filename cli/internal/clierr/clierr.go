@@ -200,7 +200,9 @@ func FromProblem(p *kelso.Problem) *Error {
 	case p.Code == "too_many_pending" && p.Setting != "":
 		hint = settingHint(p.Setting, p.Limit, "wait until some are decided or cancelled (`kelso approvals list`)")
 	}
-	if p.ReachedService == "unknown" && p.Code != "unknown_outcome" { // its own hint says so
+	if p.Unanswered { // the detail says what became of the call
+		hint = ""
+	} else if p.ReachedService == "unknown" && p.Code != "unknown_outcome" { // its own hint says so
 		if hint == "" || hint == "retry later" {
 			hint = CheckFirst
 		} else {

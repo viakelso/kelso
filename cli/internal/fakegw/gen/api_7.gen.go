@@ -55,6 +55,7 @@ const (
 
 // Defines values for ApprovalDecisionsVerdict.
 const (
+	ApprovalDecisionsVerdictAnswer  ApprovalDecisionsVerdict = "answer"
 	ApprovalDecisionsVerdictApprove ApprovalDecisionsVerdict = "approve"
 	ApprovalDecisionsVerdictDeny    ApprovalDecisionsVerdict = "deny"
 )
@@ -723,12 +724,17 @@ type Approval struct {
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
 		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
-		ActingUser *ActingUser              `json:"acting_user,omitempty"`
-		At         Time                     `json:"at"`
-		By         string                   `json:"by"`
-		Comment    *string                  `json:"comment,omitempty"`
-		Level      *Level                   `json:"level,omitempty"`
-		Verdict    ApprovalDecisionsVerdict `json:"verdict"`
+		ActingUser *ActingUser `json:"acting_user,omitempty"`
+		At         Time        `json:"at"`
+		By         string      `json:"by"`
+		Comment    *string     `json:"comment,omitempty"`
+		Level      *Level      `json:"level,omitempty"`
+
+		// ServiceAnswers What was chosen in answer to the service's question, as the person signed it. Only for who may decide the approval.
+		ServiceAnswers *ServiceQuestionAnswers `json:"service_answers,omitempty"`
+
+		// Verdict answer: the person chose a response to a service's own question, which may itself say no.
+		Verdict ApprovalDecisionsVerdict `json:"verdict"`
 
 		// ViaApp The client app that decided for the person with a signed decision (35 Client approvals).
 		ViaApp *string `json:"via_app,omitempty"`
@@ -798,7 +804,7 @@ type Approval struct {
 	// ServiceDetail A value-free explanation for the person and requester; never service text or a result.
 	ServiceDetail *string `json:"service_detail,omitempty"`
 
-	// ServiceQuestion The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+	// ServiceQuestion The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported.
 	ServiceQuestion *ServiceQuestionView `json:"service_question,omitempty"`
 
 	// ServiceStatus The interrupted call's outcome, separate from the person's approval or denial. Unknown never means failed.
@@ -823,7 +829,7 @@ type Approval struct {
 // ApprovalCategories defines model for Approval.Categories.
 type ApprovalCategories string
 
-// ApprovalDecisionsVerdict defines model for Approval.Decisions.Verdict.
+// ApprovalDecisionsVerdict answer: the person chose a response to a service's own question, which may itself say no.
 type ApprovalDecisionsVerdict string
 
 // ApprovalTier defines model for Approval.Tier.
@@ -5375,7 +5381,7 @@ type StrictServerInterface interface {
 	// BuildClientApprovalStatement Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
 	// (POST /v1/approvals/{approval}/client-statement)
 	BuildClientApprovalStatement(ctx context.Context, request BuildClientApprovalStatementRequestObject) (BuildClientApprovalStatementResponseObject, error)
-	// DecideApproval Approve with a passkey assertion over the statement, or deny.
+	// DecideApproval Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 	// (POST /v1/approvals/{approval}/decision)
 	DecideApproval(ctx context.Context, request DecideApprovalRequestObject) (DecideApprovalResponseObject, error)
 	// CheckApprovalReturn Check a return_to URL for the approval page.

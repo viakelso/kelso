@@ -154,6 +154,12 @@ func verifyClient(seq uint64, f entryFields, at time.Time, workspace, approval s
 		if st.Aid != approval || st.Wsp != workspace {
 			return out, reasonErr(evidence.ReasonDecisionMismatch, "the statement names another approval or workspace")
 		}
+		if f.Decision != decisionDeny {
+			if st.Dec != f.Decision {
+				return out, reasonErr(evidence.ReasonDecisionMismatch, "the entry records another decision than the statement")
+			}
+			out.ServiceAnswers = st.ServiceAnswers()
+		}
 	}
 	anchored, replacedBy := appKeyLogged(keysSeen, f.App, d.Thumbprint)
 	if !anchored {
@@ -223,12 +229,15 @@ type collector struct {
 type decisionSummary struct {
 	seq       uint64
 	approval  string
-	approve   bool
+	confirmed bool // it approves or answers
 	challenge string
 	st        [32]byte
 	item      string // the confirmed item's approval and nonce (itemKey), when the evidence names one
 	tokens    []tokenSummary
 }
+
+// decisionDeny is the decision that carries no evidence.
+const decisionDeny = "deny"
 
 type tokenSummary struct {
 	iss, sub string
@@ -237,7 +246,7 @@ type tokenSummary struct {
 }
 
 func summarize(seq uint64, f entryFields) decisionSummary {
-	s := decisionSummary{seq: seq, approval: f.Approval, approve: f.Decision == evidence.DecisionApprove,
+	s := decisionSummary{seq: seq, approval: f.Approval, confirmed: f.Decision != decisionDeny,
 		challenge: f.Challenge, st: sha256.Sum256(f.Statement)}
 	set, err := evidence.DecodeDecisionEvidence(f.Evidence)
 	if err != nil {
@@ -412,7 +421,7 @@ func VerifyApprovalExport(ctx context.Context, r io.Reader, log Log, st *config.
 }
 
 // itemKey names a confirmed statement item: its approval and its nonce. The gateway builds each statement with a
-// fresh nonce and spends it once, so no two approve entries confirm the same item.
+// fresh nonce and spends it once, so no two entries confirm the same item.
 func itemKey(s evidence.Statement) string {
 	return s.Aid + "\x00" + string(s.Nonce)
 }
@@ -440,7 +449,7 @@ func verifyDecision(recs []entryRecord, sums []decisionSummary, d entryRecord, w
 		return verifyClient(d.seq, f, f.Time, workspace, approval, keysSeen)
 	}
 	out := Decision{Seq: d.seq, Decider: f.Decider, Decision: f.Decision}
-	if f.Decision != evidence.DecisionApprove {
+	if f.Decision == decisionDeny {
 		// A deny carries no statement or evidence; nothing to verify beyond the entry itself.
 		return out, nil
 	}
@@ -540,6 +549,10 @@ func verifyDecision(recs []entryRecord, sums []decisionSummary, d entryRecord, w
 	if stmt.Aid != approval || stmt.Wsp != workspace {
 		return out, reasonErr(evidence.ReasonDecisionMismatch, "the statement names another approval or workspace")
 	}
+	if stmt.Dec != f.Decision {
+		return out, reasonErr(evidence.ReasonDecisionMismatch, "the entry records another decision than the statement")
+	}
+	out.ServiceAnswers = stmt.ServiceAnswers()
 	if f.Time.After(unix(stmt.Exp).Add(DecisionSkew)) {
 		return out, reasonErr(evidence.ReasonStatementExpired, "the decision was logged after the statement's exp")
 	}
@@ -557,7 +570,7 @@ func verifyDecision(recs []entryRecord, sums []decisionSummary, d entryRecord, w
 }
 
 // checkReplay applies, across every decision of the export, the gateway's single-use rules (ADR-0027 §3), whatever
-// the method: no earlier approve entry confirmed the same statement item (approval and nonce); the decision's
+// the method: no earlier entry confirmed the same statement item (approval and nonce); the decision's
 // challenge wasn't spent before for another statement or for the same approval; and its provider authentication was
 // used by no earlier decision on its link (iss, sub): not the same token (the consumed set), and not another token
 // with the same auth_time. Log order isn't the order the gateway accepted the tokens in (a floor decision's upstream
@@ -574,7 +587,7 @@ func checkReplay(sums []decisionSummary, d entryRecord, item string, up *evidenc
 		if s.seq >= d.seq {
 			continue
 		}
-		if s.approve && s.item == item {
+		if s.confirmed && s.item == item {
 			return reasonErr(evidence.ReasonStatementReused, fmt.Sprintf("entry %d confirmed this statement before", s.seq))
 		}
 		if d.f.Challenge != "" && s.challenge == d.f.Challenge && (s.st != st || s.approval == d.f.Approval) {

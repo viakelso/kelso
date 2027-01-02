@@ -273,7 +273,7 @@ func statementFor(rec record, brk core.BrokerID, iat, exp time.Time) (evidence.S
 		Iat: uint64(iat.Unix()), Exp: uint64(exp.Unix()), //nolint:gosec // times after 1970
 		Brk: string(brk), Con: rec.target(), Op: rec.row.Op, Eff: append([]string{}, rec.row.Effects...),
 		Root: rec.row.RequesterRoot, Ch: rec.row.ChainHash, DH: rec.row.Dh, RH: rec.row.Rh,
-		Bind: map[string]string{}, N: uint(rec.row.N), Dec: evidence.DecisionApprove, //nolint:gosec // n ≥ 1
+		Bind: map[string]string{}, N: uint(rec.row.N), Dec: rec.yes(), //nolint:gosec // n ≥ 1
 		Floor: rec.ctx.Floor, // signed, so offline verification knows a floor action (ADR-0027 §7)
 	}
 	for k, v := range rec.bind {
@@ -288,11 +288,11 @@ func statementFor(rec record, brk core.BrokerID, iat, exp time.Time) (evidence.S
 	return st, st.Validate()
 }
 
-// matches reports whether a signed statement item describes rec exactly (the fields the grant and the broker
+// matches reports whether a signed statement item describes rec exactly (the decision it is, and the fields the grant and the broker
 // later check: workspace, approval, connection, op, effects, chain, dh, rh, bind, bh, n) and whether it is a floor
 // action.
 func matches(st evidence.Statement, rec record) bool {
-	if st.Floor != rec.ctx.Floor {
+	if st.Floor != rec.ctx.Floor || st.Dec != rec.yes() {
 		return false
 	}
 	if st.Wsp != rec.row.WorkspaceID || st.Aid != rec.row.ID || st.Con != rec.target() || st.Op != rec.row.Op ||

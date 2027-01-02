@@ -197,6 +197,7 @@ func (s *Service) look(ctx context.Context, p core.Principal, id core.ApprovalID
 	}
 	if decider && rec.ctx.ServiceQuestion && v.Withheld == nil {
 		s.serviceView(ctx, p, rec, &v)
+		showAnswers(decs, &v)
 	}
 	if decider {
 		if v.Withheld == nil {

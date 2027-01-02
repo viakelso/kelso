@@ -511,6 +511,7 @@ func (e TeamUserPatchStatus) Valid() bool {
 
 // Defines values for DecideApprovalBatchJSONBodyVerdict.
 const (
+	DecideApprovalBatchJSONBodyVerdictAnswer  DecideApprovalBatchJSONBodyVerdict = "answer"
 	DecideApprovalBatchJSONBodyVerdictApprove DecideApprovalBatchJSONBodyVerdict = "approve"
 	DecideApprovalBatchJSONBodyVerdictDeny    DecideApprovalBatchJSONBodyVerdict = "deny"
 )
@@ -518,6 +519,8 @@ const (
 // Valid indicates whether the value is a known member of the DecideApprovalBatchJSONBodyVerdict enum.
 func (e DecideApprovalBatchJSONBodyVerdict) Valid() bool {
 	switch e {
+	case DecideApprovalBatchJSONBodyVerdictAnswer:
+		return true
 	case DecideApprovalBatchJSONBodyVerdictApprove:
 		return true
 	case DecideApprovalBatchJSONBodyVerdictDeny:

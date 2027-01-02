@@ -197,6 +197,9 @@ func VerifyApprovalBundle(b ApprovalBundle, keys *KeyPins) ([]VerifiedDecision, 
 		if verified.Statement.Aid != b.Approval || verified.Statement.Wsp != b.Workspace {
 			return nil, evidenceErr(r.Seq, "the statement names another approval or workspace", nil)
 		}
+		if verified.Statement.Dec != f.Decision {
+			return nil, evidenceErr(r.Seq, "the entry records another decision than the statement", nil)
+		}
 		out = append(out, VerifiedDecision{Seq: r.Seq, Decider: f.Decider, Decision: f.Decision, Passkey: used, Verified: verified})
 	}
 	return out, nil
@@ -294,6 +297,9 @@ func verifyClientEntry(r Record, decider, decision string, statement []byte, b A
 		}
 		if st.Aid != b.Approval || st.Wsp != b.Workspace {
 			return VerifiedDecision{}, evidenceErr(r.Seq, "the statement names another approval or workspace", nil)
+		}
+		if decision != "deny" && st.Dec != decision {
+			return VerifiedDecision{}, evidenceErr(r.Seq, "the entry records another decision than the statement", nil)
 		}
 	}
 	anchor, replaced := anchorKey(appKeys, f.App, d.Thumbprint, r.Seq)
