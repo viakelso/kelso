@@ -73,6 +73,15 @@ func TestTheChosenResponseIsRecordedAsAnAnswer(t *testing.T) {
 	if d := agent.Approval.Decisions; len(d) != 1 || d[0].Answers != nil {
 		t.Fatalf("the agent is told the choice: %+v", d)
 	}
+	for _, by := range []core.Principal{w.owner, w.agent} {
+		list, _, err := w.svc.List(w.ctx, by, core.ApprovalFilter{})
+		if err != nil || len(list) != 1 || len(list[0].Approval.Decisions) != 1 {
+			t.Fatal("the answered question is not listed", err)
+		}
+		if d := list[0].Approval.Decisions[0]; by.ID == w.agent.ID && d.Answers != nil || by.ID == w.owner.ID && (len(d.Answers) != 1 || d.Answers[0].Choice == nil || *d.Answers[0].Choice != one) {
+			t.Fatalf("the list shows %s the choice %+v", by.ID, d.Answers)
+		}
+	}
 	cl, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID)
 	if err != nil {
 		t.Fatal(err)

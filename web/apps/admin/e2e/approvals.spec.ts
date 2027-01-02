@@ -428,6 +428,8 @@ test("a service's question is answered, not approved, and the page says what was
   const sent = (await mockLog()).log.find((e) => e.path === `/v1/approvals/${id}/decision`)!;
   expect(sent.status).toBe(200);
   expect(JSON.parse(sent.requestBody)).toMatchObject({ verdict: "answer" });
+  await go(page, "/approvals?tab=history");
+  await expect(page.getByTestId(`history-${id}`)).toContainText("answered choice 2 by");
 });
 
 test("the service's question shows on the approved call's page without a reload", async ({ signedIn: page }) => {

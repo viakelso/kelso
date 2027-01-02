@@ -114,3 +114,12 @@ export function callText(s: Approval["service_status"]): string {
       return "The interrupted call is waiting.";
   }
 }
+
+/** SaidToService is what the service was told: by the viewer, where they decided, or else by whoever did last. */
+export function SaidToService({ a, me }: { a: Pick<Approval, "kind" | "service_question" | "decisions">; me: string | undefined }) {
+  if (a.kind !== "service") return null;
+  const own = a.decisions?.filter((d) => d.by === me).at(-1);
+  const d = own ?? a.decisions?.at(-1);
+  if (d?.verdict === "deny") return own ? "You declined the service's request. " : "The service's request was declined. ";
+  return d?.verdict === "answer" && d.service_answers?.length ? <>{own ? "You answered" : "Answered"}: <GivenAnswers a={a} d={d} />. </> : null;
+}

@@ -1089,7 +1089,8 @@ export function handlers(w: World) {
       .filter((a) => (!st.length || st.includes(a.status)) && (!conn || a.connection === conn) && (!op || a.op === op || (!op.includes("@") && a.op.split("@")[0] === op)) && (!who || a.requester.chain.includes(who)))
       .filter((a) => Date.parse(a.created_at) >= since && Date.parse(a.created_at) < until)
       .sort((x, y) => Date.parse(y.created_at) - Date.parse(x.created_at));
-    const items = all.slice(from, from + limit).map(view);
+    // As the gateway: the list says what was answered, and only the approval itself what the service asked.
+    const items = all.slice(from, from + limit).map((a) => ({ ...view(a), service_question: undefined }));
     return from + limit < all.length ? { items, complete: false, next: String(from + limit) } : { items, complete: true };
   });
   route("GET", "/v1/approvals/{approval}", {}, (c) => {

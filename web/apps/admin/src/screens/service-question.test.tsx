@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { Schemas } from "@kelso/sdk-ts";
-import { callText, GivenAnswers, ServiceQuestion, statusText, verdictText } from "./service-question";
+import { callText, GivenAnswers, SaidToService, ServiceQuestion, statusText, verdictText } from "./service-question";
 
 describe("the service's own words", () => {
   it("renders literal text, visible controls and original positions without choosing an answer", () => {
@@ -70,5 +70,16 @@ describe("the service's own words", () => {
     expect(verdictText(a, "deny")).toBe("declined");
     expect([statusText({ kind: "service", status: "executed" }), statusText({ kind: "service", status: "denied" }), statusText({ status: "executed" })]).toEqual(["answered", "declined", "executed"]);
     expect(callText("completed")).not.toMatch(/approved|completed/i);
+  });
+
+  it("says that you answered only where you did", () => {
+    const by = (who: string, choice: number) => ({ by: who, at: "2027-01-01T00:00:00Z", verdict: "answer" as const, service_answers: [{ action: "accept" as const, choice }] });
+    const deny = { by: "usr_b", at: "2027-01-01T00:00:00Z", verdict: "deny" as const };
+    const said = (me: string, ...decisions: NonNullable<Schemas["Approval"]["decisions"]>) =>
+      renderToStaticMarkup(<SaidToService a={{ kind: "service", service_question: asked("Allow?", "Don't allow"), decisions }} me={me} />).replaceAll(/<[^>]*>/g, "");
+    expect(said("usr_a", by("usr_a", 1), by("usr_b", 0))).toMatch(/^You answered: 2\./);
+    expect(said("usr_c", by("usr_a", 1), by("usr_b", 0))).toMatch(/^Answered: 1\./);
+    expect(said("usr_b", deny)).toBe("You declined the service&#x27;s request. ");
+    expect(said("usr_a", deny)).toBe("The service&#x27;s request was declined. ");
   });
 });

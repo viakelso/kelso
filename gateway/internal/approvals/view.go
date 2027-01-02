@@ -439,6 +439,9 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 			if a, err = withhold(a, known.Kept(a.Origin)); err != nil {
 				return err
 			}
+			if x.decider && x.rec.ctx.ServiceQuestion && a.Withheld == nil {
+				showAnswers(decs, &a)
+			}
 			out = append(out, core.ApprovalView{Approval: a,
 				CanDecide: x.decider && pending, ByPasskey: pending && byPasskey(p, x.rec)})
 		}

@@ -26,7 +26,7 @@ import { useAction, useLoad, useNow, usePoll } from "../lib/use-async";
 import { statementChallenge, useUpstream } from "./confirm";
 import { internalTitle, isRelease, ReleaseCard } from "./content";
 import { RecoveryKeyPrompt } from "./home";
-import { callText, GivenAnswers, ServiceQuestion, statusText, verdictText } from "./service-question";
+import { callText, GivenAnswers, SaidToService, ServiceQuestion, statusText, verdictText } from "./service-question";
 
 type Approval = Schemas["Approval"];
 const terminal = new Set(["denied", "expired", "cancelled", "executed", "failed", "unknown"]);
@@ -1326,11 +1326,10 @@ function WaitResult({ w, now: a }: { w: Schemas["ApprovalWait"]; now: Approval }
   const { me } = useSession();
   const by = w.problem?.decided_by && decided({ ...w.problem.decided_by, connection: a.connection, policy: mayRead(me?.scopes, "policy") });
   const s = a.status;
-  const said = a.kind === "service" ? a.decisions?.at(-1) : undefined;
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-3" role="status" data-testid="wait-result">
       <p className="text-sm">
-        {said?.verdict === "answer" && said.service_answers?.length ? <>You answered: <GivenAnswers a={a} d={said} />. </> : said?.verdict === "deny" ? "You declined the service's request. " : null}
+        <SaidToService a={a} me={me?.principal} />
         {a.service_call ? callText(a.service_status) : s === "executed" ? "Executed." : terminal.has(s) ? `Ended: ${s}.` : `Waiting for execution (${s})…`}
         {a.result_summary ? (
           <>
