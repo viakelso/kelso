@@ -6,6 +6,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A browser profile stays signed in to sites that use a cookie without an end date, also after its browser was ended and
+  opened again. Tabs of the session before don't come back. Run `kelso browser setup` again to rebuild the image.
+
 - A browser worker's image built from a checkout with a strict umask (such as 077) keeps Chromium's password and card
   prompts off. Before, Chromium could not read its policy and said nothing. Run `kelso browser setup` again to rebuild.
 

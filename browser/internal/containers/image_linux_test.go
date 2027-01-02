@@ -208,6 +208,27 @@ func TestImageModesDontFollowTheCheckout(t *testing.T) {
 	}
 }
 
+// Many sites sign people in with a cookie that has no end date. Chromium drops those when it closes unless it restores the
+// last session, and then the last tabs would come back with them (TestProfileKeepsSessionCookies shows both for real).
+func TestImageKeepsSessionCookiesAndNoTabs(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "image", "browser-policies.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy struct{ RestoreOnStartup int }
+	if err := json.Unmarshal(b, &policy); err != nil || policy.RestoreOnStartup != 1 {
+		t.Errorf("RestoreOnStartup is %d, %v; only 1 keeps session cookies", policy.RestoreOnStartup, err)
+	}
+	b, err = os.ReadFile(imageScript(t, "start-browser"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tabs, started := strings.Index(string(b), "\nrm -rf /profile/Default/Sessions\n"), strings.Index(string(b), " chromium \"${flags[@]}\"")
+	if tabs < 0 || started < tabs {
+		t.Error("the last session's tabs aren't removed before Chromium starts")
+	}
+}
+
 // Saving prompts must be disabled by a machine policy, without overriding website cookies or storage.
 func TestImageSavingPromptsPolicy(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "image", "browser-policies.json"))

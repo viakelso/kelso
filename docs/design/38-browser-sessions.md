@@ -708,6 +708,10 @@ Ending asks the browser to write its profile before it is stopped. The page says
 worker confirms that write and the browser's end. A lost worker or an unsuccessful write is reported honestly; a stopped
 browser alone is not evidence that the last sign-in was saved.
 
+Saved means cookies without an end date too: the image's Chromium policy keeps them, as many sites sign people in with
+them. Such a sign-in then lasts past the browser's end, as the others do, until the site ends it or the profile is cleared.
+Open tabs don't come back.
+
 The person chooses the session length, initially fifteen minutes, up to the existing four-hour absolute session limit.
 The limit bounds how long a browser can remain authorized and cannot be raised by a viewer. The one-minute first-use
 grant protects a person if an unused address leaks; the profile page can replace it immediately, but cannot extend or
