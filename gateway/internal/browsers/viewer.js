@@ -21,6 +21,7 @@ socket.onmessage=async(event)=>{
  try {
   if(typeof event.data==="string") {
    const state=JSON.parse(event.data);
+   if(state.left_out!==undefined){mark(state.left_out,late);return;}
    control=state.control===true;
    anyCharacter=state.any_character===true;
    ends.textContent="This session ends at "+new Date(state.ends_at).toLocaleString()+". Closing this view keeps it running. End and save it from the profile page.";
@@ -53,7 +54,9 @@ const held=new Map();
 const mac=/^(Mac|iP)/.test(navigator.platform);
 const modifiers=[["shiftKey",65505],["ctrlKey",65507],["altKey",65513],["metaKey",65515]];
 function shifted(c) { return /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(c); }
-function character(e) { return Array.from(e.key).length===1 && (e.getModifierState("AltGraph") || !e.ctrlKey && !e.metaKey && (!e.altKey || mac)); }
+function writes(e) { return e.getModifierState("AltGraph") || !e.ctrlKey && !e.metaKey && (!e.altKey || mac); }
+function character(e) { return Array.from(e.key).length===1 && writes(e); }
+const named=/^(Fn?\d*|TV|DVR|(?=.{3})[A-Z]\w*[a-z]\w*)$/;
 function holdModifiers(e,assume) {
  const graph=e.getModifierState("AltGraph");
  for(const [name,n] of modifiers) {
@@ -68,12 +71,15 @@ function holdModifiers(e,assume) {
 function dropShift(e) { if(!e.shiftKey && keys.has(65505))releaseKeys(); }
 canvas.addEventListener("keydown",e=>{
  if(pasteShortcut(e))return;
- if(!left.size && ["Dead","Process","Unidentified"].includes(e.key))say("If a letter made with several keys is missing, type it in Keyboard.");
+ if(!notice.textContent && ["Dead","Process","Unidentified"].includes(e.key))say("If a letter made with several keys is missing, type it in Keyboard.");
  const n=symbol(e.key);
- if(n===undefined)return;
+ if(n===undefined) {
+  if(e.key && !named.test(e.key) && writes(e)){e.preventDefault();type(e.key,true);}
+  return;
+ }
  e.preventDefault();
  if(character(e)) {
-  if(!typeable(e.key)){mark(e.key);return;}
+  if(!typeable(e.key)){mark(e.key,why());return;}
   releaseKeys();
   if(shifted(e.key)){keys.add(65505);press(65505,true);}
  } else {
@@ -124,16 +130,17 @@ document.getElementById("enter").onclick=()=>tap(65293);
 document.getElementById("backspace").onclick=()=>tap(65288);
 document.getElementById("up").onclick=()=>send({wheel:{dx:0,dy:-120}});
 document.getElementById("down").onclick=()=>send({wheel:{dx:0,dy:120}});
-const plain=/^[\x20-\x7e\n\t]$/, impossible=/\p{Cc}|\p{Cs}|\p{Noncharacter_Code_Point}|[\u07ae\ufe50-\ufe8c\uff20\u{107ae}\u{207ae}\u{307ae}]/u;
-const left=new Set();
-function typeable(c) { return plain.test(c) || anyCharacter && !impossible.test(c); }
+const plain=/^[\x20-\x7e\n\t]$/;
+function impossible(c) { const low=c.codePointAt(0)&0xffff;return /\p{Cc}|\p{Cs}|\p{Noncharacter_Code_Point}/u.test(c) || low===0x7ae || low>=0xfe50 && low<=0xfe8c || low===0xff20; }
+const left=new Map(), late="The browser didn't answer, so these weren't typed. Try again when it does.";
+function typeable(c) { return plain.test(c) || anyCharacter && !impossible(c); }
 function why() { return anyCharacter ? "These characters can't be typed here." : "The worker of this browser is an older one and types only plain English letters, digits and common symbols. Run kelso browser setup on its machine to update it."; }
 function say(message) { left.clear();notice.textContent=message; }
-function mark(value) {
- for(const c of value)if(!typeable(c))left.add(visible(c));
- notice.textContent="Left out: "+[...left].join(" ")+". Check the text in the picture. "+why();
+function mark(value,reason) {
+ for(const c of value)if(reason===late || !typeable(c))left.set(visible(c),reason);
+ notice.textContent="Left out: "+[...left.keys()].join(" ")+". Check the text in the picture. "+[...new Set(left.values())].join(" ");
 }
-function visible(value) { return value.replace(/\p{C}/gu,c=>"U+"+c.codePointAt(0).toString(16).toUpperCase().padStart(4,"0")); }
+function visible(value) { return value.replace(/[\p{C}\p{Z}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/gu,c=>"U+"+c.codePointAt(0).toString(16).toUpperCase().padStart(4,"0")); }
 function type(value,piece) {
  value=value.replace(/\r\n?/g,"\n");
  if(value.length>4000 || Array.from(value).length>2000) {
@@ -145,7 +152,7 @@ function type(value,piece) {
   say("Nothing was typed, because of: "+[...new Set(bad.map(visible))].join(" ")+". "+why());
   return;
  }
- if(bad.length)mark(value);
+ if(bad.length)mark(value,why());
  else if(!piece)say("");
  write(Array.from(value).filter(typeable));
 }

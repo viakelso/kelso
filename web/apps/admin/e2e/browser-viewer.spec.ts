@@ -60,8 +60,9 @@ async function openControls(page: import("@playwright/test").Page, anyCharacter?
   const id = "brv_controlscontrolscontrolsco";
   const jpeg = Buffer.from(readFileSync(new URL("./viewer-picture.txt", import.meta.url), "utf8"), "base64");
   let counter = 0;
-  let draw = () => {};
+  let draw = () => {}, say: (message: unknown) => void = () => {};
   await page.routeWebSocket(`**/v1/browser-viewers/${id}/socket`, (socket) => {
+    say = (message) => socket.send(JSON.stringify(message));
     draw = () => {
       const picture = Buffer.alloc(16 + jpeg.length);
       picture.writeUInt32BE(2, 0); picture.writeUInt32BE(2, 4); picture.writeBigUInt64BE(BigInt(++counter), 8);
@@ -76,7 +77,7 @@ async function openControls(page: import("@playwright/test").Page, anyCharacter?
   await page.goto(`/browser-view/${id}#KELSOCANARY_controls`);
   await expect(page.getByRole("status")).toHaveText("Live. You control this browser.");
   await expect.poll(() => messages.some((m) => m.ack === "1")).toBe(true);
-  return { messages, draw: () => draw() };
+  return { messages, draw: () => draw(), say: (message: unknown) => say(message) };
 }
 
 test("Ctrl and Cmd paste type plain text on the picture and Keyboard, with an explicit length refusal", async ({ page, violations }) => {
@@ -244,6 +245,57 @@ test("a character that no worker can type is named and the rest of what was type
   });
   await expect(notice).toHaveText(/^Nothing was typed, because of: U\+0007 (U\+D83D|\ufffd)\. These/);
   expect(since()).toBe("");
+});
+
+test("the relatives of such a character in every plane are named and not sent", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page, true);
+  const paste = (value: string) => page.locator("#screen").evaluate((canvas, v) => {
+    const data = new DataTransfer(); data.setData("text/plain", v);
+    canvas.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, value);
+  const keys = () => messages.filter((m) => m.input?.key?.down).length;
+  const refused = Array.from({ length: 17 }, (_, plane) => [0x7ae, 0xfe50, 0xfe5a, 0xfe8c, 0xff20].map((low) => plane * 0x10000 + low)).flat();
+  await paste(String.fromCodePoint(...refused));
+  await expect(page.getByRole("alert")).toHaveText(/^Nothing was typed, because of: (\S+ ){84}\S+\. These/);
+  expect(keys()).toBe(0);
+  await paste("\u{1fe4f}\u{1fe8d}\u{107ad}\u{107af}\u{1ff21}");
+  await expect.poll(keys).toBe(5);
+});
+
+test("a notice names spaces, marks and fillers by their number", async ({ page, violations }) => {
+  void violations;
+  await openControls(page);
+  await page.locator("#screen").evaluate((canvas) => {
+    const data = new DataTransfer(); data.setData("text/plain", "\u00a0\u2003\u0301\u3164\ufe0f\u2800\u{e0101}ü");
+    canvas.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByRole("alert")).toContainText("because of: U+00A0 U+2003 U+0301 U+3164 U+FE0F U+2800 U+E0101 ü. ");
+});
+
+test("a key that writes two characters types both, a named one types nothing", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page, true);
+  const list = ["لا", "q\u0303", "C'h", "CH", "F13", "Fn", "TV", "CapsLock", "AudioVolumeUp", "Unidentified"].flatMap((key) => tapOf({ key, code: "" }));
+  expect(written(await strokes(page, messages, [...list, ...tapOf({ key: "لا", code: "", ctrlKey: true })]))).toEqual({ out: "لاq\u0303C'hCH", held: [] });
+});
+
+test("a letter that the hanging browser didn't get is named, and a dead key keeps the notice", async ({ page, violations }) => {
+  void violations;
+  const { say } = await openControls(page, true);
+  const notice = page.getByRole("alert"), screen = page.locator("#screen");
+  say({ left_out: "ü" }); say({ left_out: "я" });
+  const told = "Left out: ü я. Check the text in the picture. The browser didn't answer, so these weren't typed. Try again when it does.";
+  await expect(notice).toHaveText(told);
+  for (const key of ["Dead", "Process"]) await screen.dispatchEvent("keydown", { key, code: "Equal" });
+  await expect(notice).toHaveText(told);
+  await screen.evaluate((canvas) => {
+    const data = new DataTransfer(); data.setData("text/plain", "＠");
+    canvas.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(notice).toHaveText(/^Nothing was typed/);
+  await screen.dispatchEvent("keydown", { key: "Dead", code: "Equal" });
+  await expect(notice).toHaveText(/^Nothing was typed/);
 });
 
 test("a composition arrives once, when it is finished, whichever event the browser sends last", async ({ page, violations }) => {
