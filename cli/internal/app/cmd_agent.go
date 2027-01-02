@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/config"
 	"viakelso.com/kelso/cli/internal/output"
+	"viakelso.com/kelso/cli/internal/profile"
 	"viakelso.com/kelso/pkg/gatewayid"
 	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/api"
@@ -894,6 +895,7 @@ func init() {
 		spec: argv.Spec{Args: []argv.Arg{{Name: "file", Required: true}}, Flags: []argv.Flag{
 			{Name: "out", Kind: argv.String, Required: true, Help: "the agent's new config directory (created 0700; must not hold a login)"},
 			{Name: "gateway-identity", Kind: argv.String, Help: "the gateway identity (kelso-gw:…) to pin, when the file names none or to confirm it"},
+			{Name: "tls-binding-only", Kind: argv.Bool, Help: "trust a self-signed or private-CA gateway through its pinned identity, as in kelso login"},
 		}},
 		run: runAgentImport,
 	})
@@ -940,13 +942,17 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 	if v := inv.str("gateway_identity"); v != "" {
 		ids = append(ids, v)
 	}
-	st, err := inv.configStore()
-	if err != nil {
-		return err
-	}
-	own, err := st.Load()
-	if err != nil {
-		return configError(err)
+	// An agent's machine often has no sign-in of its own, and the login file is enough without one.
+	own, ownDir := &config.Config{}, ""
+	if _, err := inv.resolverFor(false).Resolve(ctx, inv.resolveInputs()); !errors.Is(err, profile.ErrNoProfile) {
+		st, err := inv.configStore()
+		if err != nil {
+			return err
+		}
+		if own, err = st.Load(); err != nil {
+			return configError(err)
+		}
+		ownDir = st.Dir
 	}
 	same := own.Gateway != "" && canonicalGateway(own.Gateway) == gw
 	if same && own.GatewayIdentity != "" {
@@ -967,6 +973,9 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 		}
 		gid = g
 	}
+	if inv.flag("tls_binding_only") && !isHTTPS(gw) {
+		return clierr.Usage("--tls-binding-only needs an https gateway")
+	}
 	if gid == nil && isHTTPS(gw) {
 		return clierr.Usage("the login file names no gateway identity; pass --gateway-identity kelso-gw:… from the gateway operator")
 	}
@@ -975,7 +984,7 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return clierr.Usage("--out: " + err.Error())
 	}
-	if same, _ := filepath.Abs(st.Dir); same == dir {
+	if same, _ := filepath.Abs(ownDir); ownDir != "" && same == dir {
 		return clierr.Usage("--out is this CLI's own config directory; give the agent a directory of its own")
 	}
 	if err := inv.outsideUserConfig(dir); err != nil {
@@ -1001,6 +1010,7 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 	if same {
 		cfg.ClientID, cfg.TLSBindingOnly, cfg.Pins, cfg.AuditOrigin, cfg.AuditKeys = own.ClientID, own.TLSBindingOnly, own.Pins, own.AuditOrigin, own.AuditKeys
 	}
+	cfg.TLSBindingOnly = cfg.TLSBindingOnly || inv.flag("tls_binding_only")
 	if err := out.Save(cfg); err != nil {
 		return configError(err)
 	}

@@ -6,6 +6,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- `kelso agent import` works on a machine without a kelso sign-in. For a gateway with a local or self-signed certificate it
+  has `--tls-binding-only`, as `kelso login` does, and the page puts it into the command.
+
 - When a browser worker is paused or withdrawn, `kelso browser open`, the sign-in page and the profile list say so and what
   helps. Before, an agent was told to resume the profile, which changed nothing.
 

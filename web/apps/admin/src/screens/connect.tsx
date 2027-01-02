@@ -12,7 +12,7 @@ import { type Choice, keeps, limitOf, limitText, withLimit } from "../lib/agent-
 import { agentKey, agentName, loginFile, slug } from "../lib/agent-login";
 import { allConnections } from "../lib/connection-names";
 import { describe } from "../lib/errors";
-import { identityOf, loginCommand } from "../lib/install";
+import { identityOf, importCommand, loginCommand } from "../lib/install";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
 import { useInstall, useSession } from "../lib/session";
@@ -540,6 +540,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
 
 export function IssuedLogin({ issued, at = { to: "/devices", label: "Devices" }, onDone }: { issued: Issued; at?: { to: "/devices" | "/team/agents"; label: string }; onDone: () => void }) {
   const [copied, setCopied] = useState(false);
+  const install = useInstall();
   const dir = `~/.config/kelso-agent-${slug(issued.name)}`;
   const run = issued.resources === "api" ? "kelso call" : "kelso mcp";
   return (
@@ -558,7 +559,7 @@ export function IssuedLogin({ issued, at = { to: "/devices", label: "Devices" },
             {copied ? "Copied" : "Copy as text"}
           </Button>
         </div>
-        <Command command={`kelso agent import ${issued.fileName} --out ${dir}`} label="Import it where the agent runs" />
+        <Command command={importCommand(window.location.origin, issued.fileName, dir, install)} label="Import it where the agent runs" />
         <Command command={`KELSO_CONFIG_DIR=${dir} ${run}`} label="Then run the agent with" />
         {issued.resources !== "api" ? <AgentMCPClients name={issued.name} /> : null}
         <p className="text-sm text-muted-foreground">
