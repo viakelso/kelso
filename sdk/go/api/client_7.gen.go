@@ -923,7 +923,9 @@ func (c *Client) GetManagedWorkspace(ctx context.Context, ws ManagedWorkspacePat
 // at once (37 What each side must do).
 //
 // A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
-// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
+// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
+// in to: try again, or name the way. If it was made without a sign-in, `sign_in` has to be named (invalid_input). The link
 // is given once, so a lost answer means a new session.
 //
 // What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
@@ -954,7 +956,9 @@ func (c *Client) CreateConnectSessionWithBody(ctx context.Context, ws ManagedWor
 // at once (37 What each side must do).
 //
 // A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
-// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
+// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
+// in to: try again, or name the way. If it was made without a sign-in, `sign_in` has to be named (invalid_input). The link
 // is given once, so a lost answer means a new session.
 //
 // What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as

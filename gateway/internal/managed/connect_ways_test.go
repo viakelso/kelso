@@ -195,7 +195,7 @@ func TestConnectAgainKeepsTheWay(t *testing.T) {
 	w.pool.newAccounts = managed.NewAccountsReadOnly
 	for _, tc := range []struct{ has, chosen, want string }{
 		{"oauth_user", "", "oauth_user"}, {"oauth_user", "oauth_user_read", "oauth_user_read"}, {"oauth_app", "", "oauth_app"},
-		{"", "", ""}, {"user_token", "", ""}, // not known, and one nobody signs in with
+		{"", "oauth_user_read", "oauth_user_read"}, // not known, and named
 	} {
 		id := core.ConnectionID(ids.New(ids.PrefixConnection))
 		a.list[id] = core.ManagedConnection{ID: id, User: "u1", Connector: "slack", State: core.ManagedActive, SignIn: tc.has}
@@ -206,6 +206,13 @@ func TestConnectAgainKeepsTheWay(t *testing.T) {
 		if s.NewAccounts != "" {
 			t.Error("a connected account is told what new ones may do")
 		}
+	}
+	// The default could ask for more than the person agreed to, so without a known way nobody is sent anywhere.
+	for has, code := range map[string]problem.Code{"": problem.CheckUnavailable, "user_token": problem.InvalidInput} {
+		id := core.ConnectionID(ids.New(ids.PrefixConnection))
+		a.list[id] = core.ManagedConnection{ID: id, User: "u1", Connector: "slack", State: core.ManagedActive, SignIn: has}
+		_, err := w.tryChoose("slack", "", id)
+		want(t, err, code)
 	}
 }
 

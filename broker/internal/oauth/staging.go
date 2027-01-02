@@ -178,7 +178,14 @@ func (m *Manager) beginStaging(ctx context.Context, binding store.StageBinding, 
 	if err != nil || !consumer.Known() {
 		return m.failStaging(ctx, binding, out.Generation, "oauth_failed:configuration", grant.OpStagingBegin)
 	}
-	begun, err := m.beginFlow(ctx, binding.Connection, binding.Slot, slices.Clone(binding.Scopes), binding.Authorization, state.SourceTunnel, "", attempt)
+	var begun Begun
+	variant := binding.Authorization
+	if variant == "" && binding.Reconnect != "" {
+		variant, err = m.kindAgain(binding.Reconnect, binding.Slot)
+	}
+	if err == nil {
+		begun, err = m.beginFlow(ctx, binding.Connection, binding.Slot, slices.Clone(binding.Scopes), variant, state.SourceTunnel, "", attempt)
+	}
 	if err != nil {
 		return m.failStaging(ctx, binding, out.Generation, "oauth_failed:"+stagingFailureClass(err), grant.OpStagingBegin)
 	}

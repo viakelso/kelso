@@ -38,6 +38,8 @@ const (
 	OwnAppNotEnabled Reason = "own_app_not_enabled"
 	// OwnAppOutsideProduct: on a hosted install an outside product asks through an app that isn't its own. Nothing permits it yet.
 	OwnAppOutsideProduct Reason = "own_app_outside_product"
+	// SignedInToRead: the person signed in only to read, and the use writes. Signing in again in a way that writes changes that.
+	SignedInToRead Reason = "signed_in_to_read"
 )
 
 // Kinds of a Consumer.

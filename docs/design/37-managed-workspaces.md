@@ -737,11 +737,16 @@ POST /v1/managed-workspaces/{ws}/connect-sessions
   its place.
 - **The choice is bound to the session.** kelso's page says which one it is, and the broker signs in with exactly that one.
 - **Without a choice** the one marked `default` is taken, and the session names none. When `connection` is given, its own way is
-  kept where kelso knows it, and the session names it: signing in as the bot instead would end with `other_account`.
+  kept, and the session names it: another could ask for more than the person agreed to, or end with `other_account`. Only the pool knows
+  that way. While the gateway hasn't heard it, as after a restart or when the pool is away, the session is refused with
+  `check_unavailable`, unless the product names a way. The broker holds to it too: asked to sign in to a connection again without a way, it
+  takes the one of the credential there, and refuses if it can't tell.
 - **Only to read** holds whatever the service grants. A new connection gets a ceiling that only reads, and that becomes
   [the account's limit](#the-account-keeps-its-limit): who later connects the same account with a way that writes still only reads, with
   `limited: true`, until the pool's host opens it. An account that is connected already and is signed in to again only to read keeps its
-  ceiling; the broker refuses writes because the person didn't agree to them, and signing in again with the other way brings them back.
+  ceiling, but while that sign-in is in use the broker takes the connection as `access: read`, whatever the token could do: for operations,
+  raw requests, GraphQL, MCP tools and files, also after a renewal. A change is refused with `use_not_permitted`, reason
+  `signed_in_to_read`, and signing in again with the other way brings changes back.
 - **Slack has one bot for each of its workspaces.** If another user has it connected, the session fails with `bot_already_connected`, and
   the product can offer a way with `signs_in_as: person`.
 

@@ -51,6 +51,7 @@ import (
 	"viakelso.com/kelso/broker/internal/ceiling"
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/cose"
@@ -382,6 +383,9 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	}
 	if !retiring {
 		if err := ceiling.Check(rec, g, localFlow); err != nil {
+			if wide, ok, werr := e.c.State.RecordForAnySignIn(rec.ID); werr == nil && ok && ceiling.Check(wide, g, localFlow) == nil {
+				return ck, &refusal{step: 6, code: grant.RefusalUseNotPermitted, detail: string(appuse.SignedInToRead)}
+			}
 			return ck, refused(6, err)
 		}
 	}

@@ -500,6 +500,7 @@ sent and before anybody is asked. New reasons:
 |---|---|---|
 | `not_authorized_for_consumer` | the person didn't agree to this consumer, or not to this use | the person, by signing in for it, or by connecting the account separately if the credential is another consumer's |
 | `scopes_not_agreed` | the service [gave the credential more](#scopes-that-the-service-adds) than was agreed to for this consumer, and the use needs that or doesn't say what it needs | nobody by signing in again; another app of its own does |
+| `signed_in_to_read` | in a managed workspace, the person [signed in only to read](37-managed-workspaces.md#choosing-how-a-person-signs-in), and the use changes something | the person, by signing in again in a way that writes |
 | `shared_app_outside_product` | the host hasn't permitted this use of the shared app | whoever runs kelso |
 | `app_of_another_product` | the app belongs to another product | whoever runs kelso, if that product asks for it; otherwise use another app |
 | `own_app_not_enabled` | a history through an own app isn't [open](#the-hosts-list) at this service on this hosted install | whoever runs kelso; on an installation of one's own it works already |

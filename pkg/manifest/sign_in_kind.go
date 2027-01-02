@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// OnlyReads reports whether the sign-in with the variant id is one only to read. The id says so, and never changes its meaning.
+func OnlyReads(variant string) bool { return strings.HasSuffix(variant, "_read") }
+
 // SignInKind returns the id of the OAuth variant whose scopes are exactly these, or "" when none has them or several do.
 // It names the kind of a sign-in that nobody recorded. The identity scopes don't count (IdentityScope).
 func (m Manifest) SignInKind(scopes []string) string {

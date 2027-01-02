@@ -154,6 +154,8 @@ var whoChanges = map[appuse.Reason]string{
 		"same works today on an installation of your own",
 	appuse.OwnAppOutsideProduct: "reading a whole history for an outside product needs the service's permission for that product, also through your own app; " +
 		"this version has no setting to enable it",
+	appuse.SignedInToRead: "whoever connected this account signed in only to read, and this changes something; " +
+		"signing in again in a way that also writes allows it",
 }
 
 // Refusal is the answer to who may not use a connection's credential. A reason that this gateway doesn't know isn't passed on:

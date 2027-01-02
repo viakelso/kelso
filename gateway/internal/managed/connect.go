@@ -298,7 +298,13 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 			return out, kelso.New(problem.NotFound, "")
 		}
 		// A person's account isn't the bot's: signing in again in another way than before would end with other_account.
-		if _, ok := ConnectWay(in.Connector, c.SignIn); ok && in.SignIn == "" {
+		if in.SignIn == "" {
+			if c.SignIn == "" { // the pool hasn't said it since this process started, or isn't connected here
+				return out, core.CheckUnavailable(errors.New("managed: how the connection is signed in to isn't known here"))
+			}
+			if _, ok := ConnectWay(in.Connector, c.SignIn); !ok {
+				return out, kelso.New(problem.InvalidInput, "sign_in")
+			}
 			in.SignIn = c.SignIn
 		}
 	}
