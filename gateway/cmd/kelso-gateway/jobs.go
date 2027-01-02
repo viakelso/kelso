@@ -120,11 +120,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 				}
 				return calls, errors.Join(err, aerr)
 			}},
-		finding(local("approvals", sweep, dues{"approvals.expires_at": 0, "confirm_challenges.expires_at": approvals.ChallengeGrace, "service_question_calls.drop_at": 0},
-			func(ctx context.Context, wsp core.WorkspaceID) error {
-				_, err := g.approve.Sweep(ctx, wsp)
-				return errors.Join(err, g.approve.SweepServiceQuestions(ctx, wsp))
-			}),
+		finding(jobs.Job{Name: "approvals", Active: true, Delay: sweep, Limit: 1, Run: g.approvalsRound},
 			// A stop, a suspension or another ceiling is written on the identity side and wakes nobody. Found here it counts as
 			// something that happened in the workspace, so the watches have their round too.
 			func(ctx context.Context, all []core.WorkspaceID) ([]core.WorkspaceID, error) {
@@ -319,6 +315,23 @@ func (g *gateway) notifyRound(ctx context.Context, wsp core.WorkspaceID) (time.D
 	due, err := g.nextDue(ctx, wsp, dues{"notify_settings.reminder_due": 0, "notify_settings.retry_at": 0, "notify_settings.lease_until": 0})
 	if !next.IsZero() {
 		due = earlier(due, max(next.Sub(g.clock.Now()), time.Millisecond))
+	}
+	return due, err
+}
+
+// approvalsRound ends the workspace's approvals that are over, and comes back every minute while a service waits for an answer.
+func (g *gateway) approvalsRound(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+	_, err := g.approve.Sweep(ctx, wsp)
+	if err = errors.Join(err, g.approve.SweepServiceQuestions(ctx, wsp)); err != nil {
+		return 0, err
+	}
+	due, err := g.nextDue(ctx, wsp, dues{"approvals.expires_at": 0, "confirm_challenges.expires_at": approvals.ChallengeGrace, "service_question_calls.drop_at": 0})
+	if err != nil {
+		return 0, err
+	}
+	waits, err := g.approve.QuestionsWait(ctx, wsp)
+	if waits {
+		due = earlier(due, time.Minute)
 	}
 	return due, err
 }

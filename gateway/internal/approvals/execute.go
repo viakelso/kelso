@@ -24,17 +24,19 @@ import (
 // Result codes of approvals that ended without running (approvals.result_code), next to the problem codes the
 // re-decision returns.
 const (
-	CodeSealedInput = "sealed_input"     // the held request doesn't open (moved, tampered or its key is gone)
-	CodeDescriptor  = "descriptor"       // the held descriptor no longer matches the approval
-	CodeAccount     = "account_changed"  // another account or server is behind the connection of a long read since it was held (39)
-	CodeRestarted   = "gateway_restart"  // its gateway ended while executing: never re-run
-	CodeStopped     = core.StoppedSince  // the app or the workspace was stopped after the request was held (37)
-	CodeSession     = "session_went_on"  // what the request is about stayed with the session it was held in (05)
-	CodeNarrowed    = core.NarrowedSince // the app's ceiling was lowered after the request was held (37)
-	MaxResultBytes  = 500                // result summaries are short, human-readable and value-free
-	sweepBatch      = 100                // approvals expired per sweep round
-	ChallengeGrace  = 1 * time.Hour      // how long spent or expired approval challenges are kept
-	finishedSummary = "the held request" // prefix of summaries about the input; never its content
+	CodeSealedInput = "sealed_input"      // the held request doesn't open (moved, tampered or its key is gone)
+	CodeDescriptor  = "descriptor"        // the held descriptor no longer matches the approval
+	CodeAccount     = "account_changed"   // another account or server is behind the connection of a long read since it was held (39)
+	CodeRestarted   = "gateway_restart"   // its gateway ended while executing: never re-run
+	CodeStopped     = core.StoppedSince   // the app or the workspace was stopped after the request was held (37)
+	CodeSession     = "session_went_on"   // what the request is about stayed with the session it was held in (05)
+	CodeNarrowed    = core.NarrowedSince  // the app's ceiling was lowered after the request was held (37)
+	CodeAccessEnded = "access_ended"      // a service question whose requester's access ended
+	CodeConsentGone = "consent_withdrawn" // a service question about an account whose use nobody agrees to any more
+	MaxResultBytes  = 500                 // result summaries are short, human-readable and value-free
+	sweepBatch      = 100                 // approvals expired per sweep round
+	ChallengeGrace  = 1 * time.Hour       // how long spent or expired approval challenges are kept
+	finishedSummary = "the held request"  // prefix of summaries about the input; never its content
 )
 
 // end moves rec to a terminal status and deletes its sealed input, as a compare-and-set from the statuses that have
@@ -107,12 +109,13 @@ func (s *Service) expireIfDue(ctx context.Context, wsp core.WorkspaceID, id core
 	return err
 }
 
-// Sweep expires every open approval past its expiry, cancels those from before a stop, and drops spent approval challenges.
+// Sweep expires every open approval past its expiry, cancels those from before a stop and the service questions nobody's answer could go out for, and drops spent approval challenges.
 // A gateway runs it every minute; readers also expire what they touch, and leave the cancelling to it. It returns how many approvals ended.
 func (s *Service) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	expired, err := s.sweepExpired(ctx, wsp, &s.expiring)
 	cancelled, cerr := s.cancelOutdated(ctx, wsp)
-	return expired + cancelled, errors.Join(err, cerr)
+	withdrawn, werr := s.cancelWithdrawn(ctx, wsp)
+	return expired + cancelled + withdrawn, errors.Join(err, cerr, werr)
 }
 
 // cancelOutdated cancels the open approvals, given or not, that can't run any more because access was stopped or the app's
@@ -284,7 +287,7 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 	clear(ct)
 	if err != nil {
 		if _, ok := ctx.Value(serviceClaimHookKey{}).(serviceClaimHook); ok && rec.ctx.ServiceQuestion {
-			return core.Claimed{}, kelso.Wrap(problem.Conflict, err, CodeSealedInput)
+			return core.Claimed{}, kelso.Wrap(problem.Conflict, err, finishedSummary+" does not open")
 		}
 		return core.Claimed{}, s.failClaim(ctx, rec, CodeSealedInput, finishedSummary+" does not open",
 			kelso.Wrap(problem.Conflict, err, CodeSealedInput))
@@ -292,7 +295,7 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 	d, dec, err := s.redecide(ctx, rec, held, now, nil)
 	if no := (*runRefusal)(nil); errors.As(err, &no) {
 		if _, ok := ctx.Value(serviceClaimHookKey{}).(serviceClaimHook); ok && rec.ctx.ServiceQuestion {
-			return core.Claimed{}, no.cause
+			return core.Claimed{}, refusalCause(err)
 		}
 		return core.Claimed{}, s.failClaim(ctx, rec, no.code, no.summary, no.cause)
 	}
@@ -301,7 +304,9 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 	}
 	again := func(ctx context.Context, conn core.ConnectionNow) (core.Principal, error) {
 		d, _, err := s.redecide(ctx, rec, held, s.now(), conn)
-		if no := (*runRefusal)(nil); errors.As(err, &no) {
+		if no := (*runRefusal)(nil); rec.ctx.ServiceQuestion {
+			err = refusalCause(err)
+		} else if errors.As(err, &no) {
 			err = no.cause
 		}
 		return d.Principal, err
@@ -325,6 +330,21 @@ type runRefusal struct {
 
 func (r *runRefusal) Error() string { return r.cause.Error() }
 func (r *runRefusal) Unwrap() error { return r.cause }
+
+// refusalCause is err as the caller of a service question's call is told it: in words where the cause is only a code.
+func refusalCause(err error) error {
+	no := (*runRefusal)(nil)
+	if !errors.As(err, &no) {
+		return err
+	}
+	ke := (*kelso.Error)(nil)
+	if errors.As(no.cause, &ke) && ke.Code == problem.Conflict && !strings.Contains(ke.Detail, " ") {
+		said := *ke
+		said.Detail = strings.TrimPrefix(no.summary, "re-decision: ")
+		return &said
+	}
+	return no.cause
+}
 
 func refuseRun(code, summary string, cause error) error { return &runRefusal{code, summary, cause} }
 

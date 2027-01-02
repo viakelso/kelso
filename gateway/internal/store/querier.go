@@ -1698,6 +1698,8 @@ type Querier interface {
 	ServiceQuestionRoundsEnd(ctx context.Context, dropAt time.Time, workspaceID string, callID string) error
 	ServiceQuestionWork(ctx context.Context, workspaceID string, after string, lim int32) ([]ServiceQuestionWorkRow, error)
 	ServiceQuestionsDrop(ctx context.Context, workspaceID string, now time.Time) error
+	// Questions that still wait for a person, or for the gateway to send what a person chose.
+	ServiceQuestionsOpen(ctx context.Context, workspaceID string, now time.Time, after string, lim int32) ([]string, error)
 	SessionEventInsert(ctx context.Context, workspaceID string, sessionID string, eventID string, expiresAt time.Time) error
 	SessionEventNamed(ctx context.Context, workspaceID string, sessionID string, eventID string, now time.Time) (bool, error)
 	SessionEventSweep(ctx context.Context, workspaceID string, now time.Time) (int64, error)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -45,21 +44,15 @@ func (s *Service) ClaimService(ctx context.Context, wsp core.WorkspaceID, id cor
 			return core.ServiceClaim{}, err
 		}
 		if live == nil || !live.Exp.After(s.now()) || !rec.row.ExpiresAt.After(s.now()) {
-			out.Refusal = kelso.New(problem.ApprovalExpired, "the service refusal arrived too late; no response was sent")
+			out.Refusal = kelso.New(problem.ApprovalExpired, "the person declined after the time for a response had run out")
 		}
 		descriptor, decision, err := s.redecide(ctx, rec, held.Call, s.now(), nil)
 		if err != nil {
-			if no := (*runRefusal)(nil); errors.As(err, &no) {
-				err = no.cause
-			}
-			out.Refusal = err
+			out.Refusal = refusalCause(err)
 		}
 		again := func(ctx context.Context, conn core.ConnectionNow) (core.Principal, error) {
 			d, _, err := s.redecide(ctx, rec, held.Call, s.now(), conn)
-			if no := (*runRefusal)(nil); errors.As(err, &no) {
-				err = no.cause
-			}
-			return d.Principal, err
+			return d.Principal, refusalCause(err)
 		}
 		claimed = core.Claimed{Approval: rec.view(nil, true), Descriptor: descriptor, Decision: decision, Input: held.Call.Input, RH: rec.row.Rh, Again: again}
 		if live != nil {

@@ -196,7 +196,7 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 		if err != nil && request.Phase != core.JournalFresh {
 			var held journalResponse[[]byte]
 			_ = json.Unmarshal(request.Held.Data, &held) // questionReply read it already
-			err = &serviceResponseError{liveReplyError(request.Phase, held.Value, err)}
+			err = &serviceResponseError{replyError(request.Phase, held.Value, notSent, err)}
 		}
 		return value, notSent, err
 	}, func(raw []byte) bool { _, err := mcpwire.ReadPending(raw); return err == nil })
@@ -238,11 +238,16 @@ func (c *runCtx) questionReply(request core.JournalRequest) ([]byte, error) {
 	return serviceReply(c, request.Phase, held.Value)
 }
 
-// liveReplyError is err of the answer to the question in raw. See core.UnansweredLive for a live one.
-func liveReplyError(phase core.JournalPhase, raw []byte, err error) error {
+// replyError is err of the response to the question in raw. notSent says for certain that the service never got it.
+func replyError(phase core.JournalPhase, raw []byte, notSent bool, err error) error {
 	pending, readErr := mcpwire.ReadPending(raw)
 	switch {
-	case err == nil || readErr != nil || !pending.Live:
+	case err == nil || readErr != nil:
+		return err
+	case !pending.Live:
+		if notSent && phase == core.JournalAnswer {
+			return core.Unanswered(ErrorFor(err), false)
+		}
 		return err
 	case phase == core.JournalRecover: // an earlier run may have sent the answer
 		return &kelso.Error{Code: problem.UnknownOutcome, Err: err}
@@ -345,7 +350,7 @@ func (c *runCtx) sendMCPAction(a *brokerv1.McpCall, ah []byte, op, id string) (o
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 	case brokerv1.ExecResult_REFUSED:
-		return nil, false, mcpRefusal(r)
+		return nil, len(a.Reply) > 0 && sentNothing(r, true), mcpRefusal(r)
 	case brokerv1.ExecResult_FAILED:
 		return nil, false, requestFailed(r)
 	default:

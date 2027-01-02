@@ -67,19 +67,92 @@ func CanHoldQuestion(ctx context.Context) bool {
 // ErrOutcomeExplained marks an unknown outcome whose Detail already tells the person why and not to repeat the call.
 var ErrOutcomeExplained = errors.New("explained")
 
-// UnansweredLive is err for a live question whose answer was refused on the way. Nothing was sent for it, but the
-// service began the original call before it asked, so that call has no known result and must not be repeated.
+// Unanswered is err for a question whose response was refused before it was sent, in sentences a person can read. earlier
+// says that the call sent other requests before the service asked.
+func Unanswered(err error, earlier bool) error {
+	if err == nil || kelso.CodeOf(err) == problem.UnknownOutcome {
+		return err
+	}
+	known := &kelso.Error{Code: problem.Internal}
+	_ = errors.As(err, &known)
+	if known.Unanswered {
+		return err
+	}
+	ke := *known
+	ke.Detail = sentence(WhyRefused(known)) + "No response to the service's question was sent, so the call stopped there."
+	if earlier {
+		ke.Detail += " What it did before the question stays done."
+	}
+	ke.Unanswered, ke.Err = true, err
+	return &ke
+}
+
+// UnansweredLive is Unanswered for a live question. The service began the original call before it asked, so that call has
+// no known result and must not be repeated.
 func UnansweredLive(err error) error {
 	if err == nil || kelso.CodeOf(err) == problem.UnknownOutcome {
 		return err
 	}
-	ke := &kelso.Error{}
+	ke := &kelso.Error{Code: problem.Internal}
 	_ = errors.As(err, &ke)
-	detail := "No response to the service's question was sent. The call's outcome is unknown; do not repeat it."
-	if reason := strings.TrimSuffix(strings.TrimSpace(ke.Detail), "."); reason != "" {
-		detail = reason + ". " + detail
+	return &kelso.Error{Code: problem.UnknownOutcome, Refusal: ke.Refusal, Unanswered: true,
+		Detail: sentence(WhyRefused(ke)) + "No response to the service's question was sent. The call's outcome is unknown; do not repeat it.",
+		Err:    errors.Join(ErrOutcomeExplained, err)}
+}
+
+func sentence(s string) string {
+	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
+	if s == "" {
+		return ""
 	}
-	return &kelso.Error{Code: problem.UnknownOutcome, Refusal: ke.Refusal, Detail: detail, Err: errors.Join(ErrOutcomeExplained, err)}
+	return strings.ToUpper(s[:1]) + s[1:] + ". "
+}
+
+// WhyRefused says in words why kelso or the broker refused to go on with a call that a person had answered. An error's detail may be
+// a bare rule, right or code, which tells that person nothing.
+func WhyRefused(ke *kelso.Error) string {
+	detail := strings.TrimSpace(ke.Detail)
+	words := strings.Contains(detail, " ")
+	switch ke.Code {
+	case problem.Unauthenticated, problem.AuthorizationInactive, problem.AuthorizationExpired:
+		if detail == "expired" || ke.Code == problem.AuthorizationExpired {
+			return "the access of the one who made the call has expired"
+		}
+		return "the access of the one who made the call was removed or has ended"
+	case problem.UserDisabled:
+		return "the user the call was made for is disabled"
+	case problem.InsufficientScope:
+		if detail != "" && !words {
+			return "the one who made the call no longer has the permission " + detail
+		}
+	case problem.PolicyDenied, problem.FloorDenied, problem.TaintDenied:
+		if !words || ke.Rule != "" && strings.HasPrefix(detail, ke.Rule) {
+			return "kelso's rules no longer allow this call"
+		}
+	case problem.CeilingDenied:
+		return strings.TrimSuffix("the limit set for this connection or app no longer allows this call: "+detail, ": ")
+	case problem.NotFound:
+		if !words {
+			return "the connection or the operation is no longer available to the one who made the call"
+		}
+	case problem.BrokerRefused:
+		if !words {
+			return strings.TrimSuffix("the broker refused to send the response ("+ke.Refusal+")", " ()")
+		}
+	case problem.BrokerUnavailable, problem.BrokerStoreUnavailable:
+		if !words {
+			return "the connection's broker could not be reached or was not ready"
+		}
+	case problem.Internal:
+		if !words {
+			return "kelso had an internal error"
+		}
+	}
+	if words {
+		return detail
+	}
+	info, _ := problem.Lookup(ke.Code)
+	return strings.TrimSuffix("kelso stopped the call: "+info.Title, ": ")
 }
 
 // ServiceHold belongs to a trusted runtime result, not a requester-supplied input. Version is zero for a new

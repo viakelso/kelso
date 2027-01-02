@@ -87,7 +87,7 @@ func (rd *reader) journalExec(ctx context.Context, ro manifest.Op, a readAction,
 		}
 		err := rd.execRead(ctx, ro, a)
 		if request.Phase != core.JournalFresh {
-			err = liveReplyError(request.Phase, held.Result.Result.GetMcp().GetResult(), err)
+			err = replyError(request.Phase, held.Result.Result.GetMcp().GetResult(), !journal.Dispatched(), err)
 		}
 		if kelso.CodeOf(err) == problem.UnknownOutcome {
 			return core.JournalOutput{}, errors.Join(core.ErrJournalUnknown, err)

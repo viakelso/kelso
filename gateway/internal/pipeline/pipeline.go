@@ -1083,10 +1083,13 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		if holdErr == nil {
 			return held, nil
 		}
-		if err = serviceRunError(holdErr); res.ServiceQuestion.Pending.Live {
-			r.p.dropQuestion(r.desc.Workspace, res.ServiceQuestion.Broker, res.ServiceQuestion.Run, res.ServiceQuestion.Pending.Continuation)
+		earlier := len(res.Grants) > 1
+		if err = serviceRunError(holdErr); !res.ServiceQuestion.Pending.Live {
+			err = core.Unanswered(err, earlier)
+		} else {
 			err = core.UnansweredLive(err)
 		}
+		r.p.dropQuestion(r.desc.Workspace, res.ServiceQuestion.Broker, res.ServiceQuestion.Run, res.ServiceQuestion.Pending.Continuation)
 	}
 	if r.service != nil && r.service.claim != nil && r.service.claim.Recover && err != nil {
 		// The service's own answer stands. Kelso's or the broker's error says nothing of the answer that may have been sent,
@@ -1096,6 +1099,9 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		}
 	}
 	err = serviceRunError(err)
+	if r.unsent() {
+		err = r.unanswered(err, res)
+	}
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
 		return CallResponse{}, r.refuseAfterSend(ctx, r.countsAs(r.toolChanged(err)), res)
@@ -1489,6 +1495,9 @@ func (r *run) failAfterAnswer(ctx context.Context, err error, res core.RunResult
 // step's failure, whatever its code, and so is, after any request went out, a not_found that is neither the service's nor the
 // connector's (Gone), such as a declared read the token's op constraints don't allow.
 func (r *run) refuseAfterSend(ctx context.Context, err error, res core.RunResult) error {
+	if ke := asKelso(err); ke.Unanswered {
+		return r.logFailed(ctx, ke, res, nil)
+	}
 	if res.BrokenOff || (kelso.CodeOf(err) == problem.NotFound && !Gone(err) && len(res.Grants) > 0) {
 		return r.failAfterAnswer(ctx, err, res)
 	}

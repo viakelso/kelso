@@ -495,8 +495,11 @@ func (s *Service) WithdrawAll(ctx context.Context, wsp core.WorkspaceID, ids []s
 // app is the app that cancelled through its own token or an agent it minted (by is then its user or agent), so the
 // audit entry and the event name it.
 func (s *Service) cancel(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, by string, app core.AppID, reason string) error {
-	return s.cancelIn(ctx, wsp, id, by, app, "cancelled", reason, core.ApprovalPending)
+	return s.cancelIn(ctx, wsp, id, by, app, codeCancelled, reason, core.ApprovalPending)
 }
+
+// codeCancelled is the result code of an approval that someone cancelled.
+const codeCancelled = "cancelled"
 
 // cancelIn is cancel for an approval in one of the statuses in, with the code its result says.
 func (s *Service) cancelIn(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, by string, app core.AppID, code, reason string, in ...core.ApprovalStatus) error {

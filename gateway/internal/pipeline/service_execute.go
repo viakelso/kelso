@@ -42,8 +42,8 @@ func recovered(err error) error {
 		_ = errors.As(err, &ke) // the journal's own reasons tell nobody anything
 	}
 	detail := "the interrupted call's outcome is unknown; do not repeat it"
-	if reason := strings.TrimSuffix(strings.TrimSpace(ke.Detail), "."); reason != "" {
-		detail = "the service response's outcome is unknown; do not repeat the call. Its result could not be read: " + reason
+	if ke.Code != "" {
+		detail = "the service response's outcome is unknown; do not repeat the call. Its result could not be read: " + strings.TrimSuffix(core.WhyRefused(ke), ".")
 	}
 	return &kelso.Error{Code: problem.UnknownOutcome, Sent: true, Reached: kelso.ReachedUnknown, Refusal: ke.Refusal, Detail: detail}
 }
@@ -51,8 +51,9 @@ func recovered(err error) error {
 func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, cl core.ServiceClaim) (_ CallResponse, runErr error) {
 	ended, published := false, false
 	defer func() {
-		// Its answer may have been sent: then the broker no longer has it waiting, and this changes nothing.
-		if runErr != nil && cl.Live {
+		// Its answer may have been sent: then the broker no longer has it waiting, and this changes nothing. One that isn't bound to a
+		// session still waits there while its call hasn't ended.
+		if runErr != nil && (cl.Live || ended) {
 			p.dropQuestion(wsp, cl.Broker, cl.Run, cl.Continuation)
 		}
 	}()
@@ -122,14 +123,14 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 			return err
 		}
 		defer clear(payload)
-		status := "completed"
+		status, code := "completed", ""
 		if runErr != nil {
-			status = "refused"
+			status, code = "refused", string(kelso.CodeOf(runErr))
 			if kelso.CodeOf(runErr) == problem.UnknownOutcome {
 				status = "unknown"
 			}
 		}
-		return p.cfg.ServiceQuestions.EndServiceCallIn(ctx, q, wsp, r.call, cl.Version, cl.Executor, r.origin(), status, string(kelso.CodeOf(runErr)), FailureReason(runErr), payload)
+		return p.cfg.ServiceQuestions.EndServiceCallIn(ctx, q, wsp, r.call, cl.Version, cl.Executor, r.origin(), status, code, FailureReason(runErr), payload)
 	}, Done: func() { ended = true }}
 	defer func() {
 		if ended {
@@ -141,8 +142,8 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 	fail := func(err error) (CallResponse, error) {
 		if cl.Recover {
 			err = recovered(err)
-		} else if err = serviceRunError(err); cl.Live {
-			err = core.UnansweredLive(err)
+		} else {
+			err = r.unanswered(serviceRunError(err), saved.Prefix)
 		}
 		return CallResponse{}, r.refuseAfterSend(ctx, err, saved.Prefix)
 	}
@@ -180,7 +181,7 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 		}
 		r.def, r.op, err = p.cfg.Catalog.Resolve(ctx, r.pr, string(r.desc.Connection.ID), r.desc.Op.ID, r.desc.Op.Version)
 		if err == nil && r.def.Hash != saved.Definition {
-			err = kelso.New(problem.DefinitionChanged, "the operation definition changed; no service response was sent")
+			err = kelso.New(problem.DefinitionChanged, "the operation's definition changed after the service asked")
 		}
 		rr.Def, rr.Op = r.def, r.op
 	}
@@ -237,6 +238,19 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 	return resp, err
 }
 
+// unanswered is err of a call that stopped before the person's response to the service left.
+func (r *run) unanswered(err error, res core.RunResult) error {
+	if r.service.claim.Live {
+		return core.UnansweredLive(err)
+	}
+	return core.Unanswered(err, len(res.Grants) > 1)
+}
+
+// unsent reports whether the run had a person's response to send, and certainly didn't.
+func (r *run) unsent() bool {
+	return r.service != nil && r.service.claim != nil && !r.service.claim.Recover && !r.service.flow.Journal.Dispatched()
+}
+
 type serviceResult struct {
 	V          int             `json:"v"`
 	Response   CallResponse    `json:"response"`
@@ -288,8 +302,9 @@ func (p *Pipeline) MaintainServiceQuestions(ctx context.Context, wsp core.Worksp
 			}
 			end()
 			// A question that ended without an answer has this recorded outcome; the round didn't fail.
-			over := cl.Refusal != nil && kelso.CodeOf(err) == problem.UnknownOutcome
-			if err != nil && !over && kelso.CodeOf(err) != problem.ApprovalClosed {
+			code := kelso.CodeOf(err)
+			over := cl.Refusal != nil && (code == problem.UnknownOutcome || code == problem.ApprovalExpired)
+			if err != nil && !over && code != problem.ApprovalClosed {
 				failed = errors.Join(failed, err)
 			}
 		}

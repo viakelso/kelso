@@ -68,6 +68,11 @@ type servicePipelineOutput struct {
 	ID string `json:"id"`
 }
 
+const (
+	noBroker    = "no broker to send the answer"
+	notAnswered = "No response to the service's question was sent, so the call stopped there."
+)
+
 func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *testing.T) {
 	for _, tc := range []struct {
 		own      bool
@@ -79,7 +84,7 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 		{false, 1, false, false, "answered"}, {true, 2, false, false, "answered"}, {true, 1, true, false, "withdrawn"}, {false, 1, false, false, "ended"}, {true, 1, false, false, "ended"}, {false, 1, false, false, "refused"}, {false, 1, false, false, "offline"}, {false, 1, false, false, "not held"},
 		{true, 1, false, false, "noticed"}, {true, 1, false, false, "restarted"}, {true, 1, false, false, "expired"},
 		{true, 1, false, false, "cancelled"}, {true, 1, false, true, "recovered without consent"}, {true, 1, false, true, "recovered past its rule"}, {true, 1, false, true, "recovered from a broker that refuses"}, {false, 1, false, true, "recovered by a changed connector"},
-		{false, 1, false, true, "recovered by a connector that stops early"}, {true, 1, false, true, "recovered to a refusal"}, {false, 1, false, true, "recovered to a saved refusal"}} {
+		{false, 1, false, true, "recovered by a connector that stops early"}, {true, 1, false, true, "recovered to a refusal"}, {false, 1, false, true, "recovered to a saved refusal"}, {true, 1, false, false, noBroker}} {
 		ownApproval := tc.own
 		name := "allowed by kelso"
 		if ownApproval {
@@ -94,13 +99,16 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 		if tc.endFails {
 			name += " with a failed closing write"
 		}
-		if tc.live != "" {
+		onSession := tc.live != "" && tc.live != noBroker
+		if onSession {
 			name += " on a live session, " + tc.live
+		} else if tc.live != "" {
+			name += " with " + tc.live
 		}
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			run := int64(0)
-			if tc.live != "" {
+			if onSession {
 				run = 3
 				w.brokerRun(run)
 			}
@@ -131,7 +139,7 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			if err != nil {
 				t.Fatal(err)
 			}
-			pending := mcpwire.Pending{V: 1, Continuation: strings.Repeat("12", 16), QuestionDigest: strings.Repeat("34", 32), Deadline: w.clock.Now().Add(time.Hour).UnixMilli(), Live: tc.live != "", Questions: []mcpwire.Question{{Message: "Allow this exact request?", Choices: []mcpwire.Choice{{Label: "Once", Lifetime: "once"}}}}}
+			pending := mcpwire.Pending{V: 1, Continuation: strings.Repeat("12", 16), QuestionDigest: strings.Repeat("34", 32), Deadline: w.clock.Now().Add(time.Hour).UnixMilli(), Live: onSession, Questions: []mcpwire.Question{{Message: "Allow this exact request?", Choices: []mcpwire.Choice{{Label: "Once", Lifetime: "once"}}}}}
 			if tc.live == "not held" {
 				pending.Deadline = w.clock.Now().Add(-time.Second).UnixMilli()
 			}
@@ -161,7 +169,7 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				if refusesLookup {
 					return core.ExecResult{Run: run, Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), CredentialSlot: "default", Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCredentialMissing}}, nil
 				}
-				if raw := req.Exec.GetMcp().GetReply(); len(raw) != 0 && (tc.live == "offline" || tc.live == "recovered from a broker that refuses" || tc.live == "recovered to a refusal" && len(w.broker.Requests) == 2) {
+				if raw := req.Exec.GetMcp().GetReply(); len(raw) != 0 && (tc.live == "offline" || tc.live == noBroker || tc.live == "recovered from a broker that refuses" || tc.live == "recovered to a refusal" && len(w.broker.Requests) == 2) {
 					return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "no broker")
 				} else if len(raw) != 0 && (tc.live == "ended" || tc.live == "refused") {
 					res := &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), CredentialSlot: "default", Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionClosed, RefusalDetail: "service_question_no_response"}
@@ -230,9 +238,9 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			// The broker frees a question nobody will answer, and never hears of one that went well.
 			defer func() {
 				want := droppedQuestion{broker, run, pending.Continuation}
-				if tc.live == "" || tc.live == "answered" {
+				if tc.live == "" && !tc.refuse || tc.live == "answered" {
 					if len(dropped) != 0 {
-						t.Error("an answered or stateless question was dropped", dropped)
+						t.Error("an answered question was dropped", dropped)
 					}
 				} else if len(dropped) == 0 || slices.ContainsFunc(dropped, func(q droppedQuestion) bool { return q != want }) {
 					t.Error("the broker was not told to drop exactly this question", dropped)
@@ -270,6 +278,9 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			}
 			pl = build()
 			id := result.Approval.ID
+			if result.Approval.Summary != "The service asks for a person's response: Create exact content · on github@github" {
+				t.Fatal("the question doesn't name its call", result.Approval.Summary)
+			}
 			view, err := w.svc.View(w.ctx, w.owner, id)
 			if err != nil || view.Approval.ServiceQuestion == nil || view.Approval.ServiceQuestion.OriginalApproval != parent {
 				t.Fatal("person cannot see the service question or its reason", err)
@@ -361,8 +372,11 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				if e != nil || a.ServiceStatus != "refused" || a.Status != core.ApprovalFailed {
 					t.Fatal("withdrawn permission did not durably end the service question", e)
 				}
+				if a.ServiceDetail != "Kelso's rules no longer allow this call. "+notAnswered || a.Result == nil || a.Result.Summary != a.ServiceDetail {
+					t.Fatal("the person does not read why nothing was sent", a.ServiceDetail)
+				}
 				stored, found, e := w.svc.StoredServiceResult(w.ctx, w.agent, a)
-				if e != nil || !found || stored.Status != "refused" || !strings.Contains(string(stored.Payload), string(problem.PolicyDenied)) {
+				if e != nil || !found || stored.Status != "refused" || !strings.Contains(string(stored.Payload), string(problem.PolicyDenied)) || !strings.Contains(string(stored.Payload), `"Unanswered":true`) {
 					t.Fatal("requester lost the reason no response was sent", e)
 				}
 				clear(stored.Payload)
@@ -376,6 +390,13 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			}
 			closingAudit.fail.Store(tc.endFails)
 			result, err = pl.ExecuteApproved(w.ctx, w.wsp, id)
+			if tc.live == noBroker {
+				var ke *kelso.Error
+				if !errors.As(err, &ke) || ke.Code != problem.BrokerUnavailable || !ke.Unanswered || ke.Detail != "No broker. "+notAnswered || responses != 0 {
+					t.Fatal("the agent does not read that no answer was sent", err)
+				}
+				return
+			}
 			if tc.live != "" && tc.live != "answered" && !tc.endFails {
 				w.liveUnanswered(pl, err, id, parent, map[string]string{"ended": "no longer waits"}[tc.live])
 				return
@@ -444,6 +465,9 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			a, err := w.svc.Get(w.ctx, w.wsp, id)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if a.ServiceCode != "" || a.ServiceDetail != "" {
+				t.Fatal("a completed call has an error", a.ServiceCode, a.ServiceDetail)
 			}
 			stored, found, err := w.svc.StoredServiceResult(w.ctx, w.agent, a)
 			if err != nil || !found || stored.Status != "completed" || !strings.Contains(string(stored.Payload), "created") {
