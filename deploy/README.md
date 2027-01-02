@@ -95,14 +95,15 @@ The [operations design](../docs/design/16-operations.md#install) describes the d
   `kelso-gateway admin access-limits show` says how many it would end, and `… apply` makes it hold after a question.
   Until then the old one holds, and the log says so at each start. In a new installation what is set holds at once.
 
-- **CLI downloads.** In binary mode the installer also copies the `kelso` CLI of every platform in the release,
-  checked against the signed manifest, to `downloads/` and points the gateway at it (`KELSO_CLI_DOWNLOADS`). The web
+- **The CLI.** The installer puts this computer's `kelso` beside the rest and prints its path: `~/kelso/kelso` with
+  compose, next to the other programs (`--prefix`) in binary mode. It also copies the CLI of every platform in the
+  release, checked against the manifest, to `downloads/` and points the gateway at it (`KELSO_CLI_DOWNLOADS`). The web
   admin's "Connect a CLI or agent" page offers them with their SHA-256 checksums, and the gateway serves them at
   `/downloads/cli/<os>_<arch>/kelso` without authentication (they are the public release files), with the release's
-  licences and third-party notices under `/downloads/cli/licenses/`. A platform whose
-  build is missing from the release directory (you copied only this host's platform) is skipped with a warning and
-  not offered; a build that is there but doesn't match the manifest stops the install. Compose mode serves none; set
-  `KELSO_CLI_DOWNLOADS` to a directory with the same layout to add them.
+  licences and third-party notices under `/downloads/cli/licenses/`. A platform whose build is missing from the
+  release directory (you copied only this host's platform) is skipped with a warning and not offered (`make
+  local-release` builds this computer's, and Linux's for its processor); a build that is there but doesn't match the
+  manifest stops the install.
 
 ### Why two users in binary mode
 
@@ -123,21 +124,22 @@ the installer prints a warning. Use it to try kelso, not on a host that holds re
 ## First run
 
 `kelso-gateway init` mints the first broker join token on the host (16 Install, step 4); the installer reads it, and
-the enrol code, from `init --json`. It prints no recovery key: after enrolling, the owner makes and saves it in the
-web admin (Account, Recovery key; [ADR-0045](../docs/adr/0045-recovery-key-handover-in-the-web-admin.md)). Account
-always offers it; Home and the inbox remind the owner after a connection works. Without it, a lost gateway host
-cannot be restored from backup. The reminder stays until the key is saved or the owner puts it away in this browser.
-`kelso-gateway recovery-key new` makes one on the host, printing the key only to a terminal. The installer joins the
-broker with init's token (for a gateway set up before, with a new one from `kelso-gateway admin join-token`), after
-checking that it names this gateway's identity and origin; the token reaches the broker as a file
-(`KELSO_JOIN_TOKEN_FILE`, mounted for the join alone in compose), never a command line. Once the owner has enrolled, the
-installer approves the broker it started, and no other, with the SAS that broker gave it (`kelso-gateway admin
-approve-broker`). So the installer doesn't finish until the owner has enrolled: run it where it can wait (another
-terminal, or `systemd-run --wait`), and read the enrol code from its output meanwhile. A broker on another host is
-approved in the admin page (Brokers), by typing the SAS its join printed. A gateway certificate from the installer's local CA (made when `--tls-cert` is not given) is
-trusted by the broker through the identity-signed TLS binding (`kelso-broker join --binding-only`); browsers need
-the CA trusted before passkeys work ([Trusting the local CA](#trusting-the-local-ca)). With `--ca-file`, the broker
-is joined with that CA (in compose, copied to `secrets/ca.pem` and mounted into the broker's container).
+the enrol code, from `init --json`. It prints the code once the gateway answers at its address. It prints no recovery
+key: after enrolling, the owner makes and saves it in the web admin (Account, Recovery key;
+[ADR-0045](../docs/adr/0045-recovery-key-handover-in-the-web-admin.md)). Account always offers it; Home and the inbox
+remind the owner after a connection works. Without it, a lost gateway host cannot be restored from backup. The
+reminder stays until the key is saved or the owner puts it away in this browser. `kelso-gateway recovery-key new`
+makes one on the host, printing the key only to a terminal. The installer joins the broker with init's token (for a
+gateway set up before, with a new one from `kelso-gateway admin join-token`), after checking that it names this
+gateway's identity and origin; the token reaches the broker as a file (`KELSO_JOIN_TOKEN_FILE`, mounted for the join
+alone in compose), never a command line. Once the owner has enrolled, the installer approves the broker it started,
+and no other, with the SAS that broker gave it (`kelso-gateway admin approve-broker`). So the installer doesn't finish
+until the owner has enrolled: run it where it can wait (another terminal, or `systemd-run --wait`), and read the enrol
+code from its output meanwhile. A broker on another host is approved in the admin page (Brokers), by typing the SAS
+its join printed. A gateway certificate from the installer's local CA (made when `--tls-cert` is not given) is trusted
+by the broker through the identity-signed TLS binding (`kelso-broker join --binding-only`); browsers need the CA
+trusted before passkeys work ([Trusting the local CA](#trusting-the-local-ca)). With `--ca-file`, the broker is joined
+with that CA (in compose, copied to `secrets/ca.pem` and mounted into the broker's container).
 
 A plain install keeps `https://localhost:8443`, listening on loopback, and asks no configuration questions.
 For passkey sign-in, its new local broker requires a passkey-confirmed connection record. Choose the connection's
@@ -162,8 +164,9 @@ The local CA has one separate consent: the installer shows the exact trust comma
 them. `--no-prompts` asks nothing and changes no trust; no terminal does the same. `--trust-ca` supplies consent in
 advance. `--no-prompts` cannot be combined with `--interactive` or `--trust-ca`.
 
-Every run, an upgrade too, ends with the address to open and the CLI's sign-in line. The first connection is added in the
-browser. If an earlier run left a connection on this host without an account, the installer names it and says how to go on.
+Every run, an upgrade too, ends with the address to open and the CLI's sign-in line, a new installation also with the
+next step: **Connect an account for my agent**, on Home. If an earlier run left a connection on this host without an
+account, the installer names it and says how to go on.
 
 With Docker Compose the programs are only in the containers. The installer writes two scripts for them into the install
 folder, `~/kelso/kelso-gateway` and `~/kelso/kelso-broker`. Run these where a page or a message names `kelso-gateway` or
@@ -270,6 +273,41 @@ a tailnet ([gateway README](../gateway/cmd/kelso-gateway/README.md#tailnet-tails
 
 An install from before the local CA has a plain self-signed certificate. The next renewal replaces it with one from a
 local CA; to switch now, remove `tls_cert.pem` and run the installer again.
+
+## Removing an installation
+
+What is lost for good: the connections with the credentials they hold, the permission settings, the audit log and the
+gateway's identity. A new installation is another gateway, so CLIs and agents must sign in again. To be able to come
+back, save a [backup](../docs/design/16-operations.md#backup-and-restore) and the recovery key first.
+
+With Docker Compose, for the folder `~/kelso`; run the first command in the repository:
+
+```sh
+sh deploy/install.sh --untrust-ca --mode compose --dir "$HOME/kelso"   # first: the folder knows what was trusted
+cd ~/kelso && docker compose down -v                                   # the containers and, with -v, all of kelso's data
+cd ~ && rm -r ~/kelso                                                  # keys, database passwords, the local CA, the CLI
+```
+
+Go on to the next line only when the one before has succeeded. `down -v` removes the containers, networks and volumes of
+this installation alone.
+
+What stays, for you to remove where you want it gone:
+
+- **Access at the services.** kelso's copies of tokens are gone, but a token stays valid where it was made: revoke it
+  there.
+- **Images.** `docker image ls` lists `kelso-gateway`, `kelso-broker` and `postgres`; `docker image rm` removes one.
+  Another installation may use the same ones.
+- **Sign-ins of CLIs and agents**, on each computer that has one: `~/.config/kelso` and the folder given to
+  `kelso agent pair --out`, and the client's entry (`claude mcp remove kelso`, `codex mcp remove kelso`).
+- **The passkey** for this address in your browser or password manager, and a CA certificate you imported by hand.
+- **The repository** you built from, with `dist/`.
+- **Browser workers.** `kelso browser remove`, on the computer that runs one, before you remove kelso.
+- **Brokers on other computers.** They no longer reach a gateway; remove them there.
+
+In binary mode run `--untrust-ca` with `--mode binary` and your `--dir`, then stop the services
+(`systemctl disable --now kelso-gateway kelso-broker`, with `--user` for user services) and delete their two unit files,
+the install folder, the three programs in the `--prefix` folder and the links in `/etc/kelso` or `~/.config/kelso-host`.
+The database, its roles and the system users `kelso-gateway` and `kelso-broker` are yours to drop.
 
 ## More guides
 

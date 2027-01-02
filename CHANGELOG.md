@@ -6,8 +6,20 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A new connection asks less: you choose the service yourself, the label is suggested, and what has a default is folded under
+  "Advanced settings". Where a service takes a token, its page starts with that; an OAuth app of your own is the other way,
+  folded below.
+
 - "Connect a CLI or agent" starts with what most people want: get the CLI, then pair an agent. Signing in the CLI for yourself and
   making a login file are marked optional. After you approve a pairing, the page says to go back to the terminal.
+
+- The confirmation of looser permissions shows each change once: the accounts it holds for are named with the change, not in a
+  line each, and the change "from → to" stands beside it. It says that new connections can only read where that is so on the
+  brokers, and no longer where it isn't.
+
+- The first sign-in at the printed address leads to Home, and the menu has Home. While the installer approves its broker, Home
+  says so and goes on by itself within seconds. Home no longer calls "what agents may do" done when nobody chose it: it says
+  what is in force, with a link to change it. A connection made within the broker's own limits is no longer shown as failed.
 
 - `make local-release` builds everything an installation from source needs in one step: this machine's programs, the CLI
   and, in this machine's Docker, the images. A local registry is no longer needed. The installer accepts an image named by its
@@ -19,13 +31,12 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - The installer shows the address and the enrol code once the gateway answers, says before the trust question what yes does,
   and ends with the next step: Connect an account for my agent.
 
-- The confirmation of looser permissions shows each change once: the accounts it holds for are named with the change, not in a
-  line each, and the change "from → to" stands beside it. It says that new connections can only read where that is so on the
-  brokers, and no longer where it isn't.
+- `deploy/README.md` says how to remove an installation: what is lost and what stays.
 
-- A new connection asks less: you choose the service yourself, the label is suggested, and what has a default is folded under
-  "Advanced settings". Where a service takes a token, its page starts with that; an OAuth app of your own is the other way,
-  folded below.
+- `kelso agent pair` prints the address to confirm at on a line of its own. `kelso --help` starts with a first call and with
+  pairing an agent, and `kelso call` without an op says how to list them.
+
+- Agents are no longer told that critical ops always need a person's approval: the policy may run, hold or refuse them.
 
 - Signing in again to a browser profile no longer clears its other sign-ins unasked. Once a browser has run on the profile,
   the page asks whether to start empty or to keep what is there, says what each does, and waits for the answer. So does
