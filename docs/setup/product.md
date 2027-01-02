@@ -348,16 +348,17 @@ NODE_EXTRA_CA_CERTS=~/kelso/ca/kelso-ca.pem pnpm sample-product ~/product
 
 ### 10. Connect an account and make a call
 
-Open <https://localhost:3000> and press **Sign in as person-1 (test)**, **Connect GitHub**, **Continue to GitHub**. Sign
-in there and agree. Back in the product, enter a repository and the number of an issue that the account can see, and
-press **Read the issue**.
+Open <https://localhost:3000> and press **Sign in as person-1 (test)**, **Connect GitHub**, **Continue to GitHub**. The
+first time kelso's page may say that the space is still being set up; it goes on by itself. Sign in at GitHub and agree.
+Back in the product, enter a repository and the number of an issue that the account can see, and press **Read the
+issue**.
 
 Your first customer has connected an account, and your product has made a call with it.
 
 ### If it doesn't work
 
 - **GitHub can't be connected, with the reason `no_oauth_app`:** step 7 or 8 is missing, or was done for another `app_…`.
-- **The workspace isn't ready:** it waits for its store in the pool. Look at `~/kelso/kelso-pool status`.
+- **The space stays "still being set up":** it waits for its store in the pool. Look at `~/kelso/kelso-pool status`.
 - **Nothing connects after the gateway was restarted or upgraded.** With a gateway on `localhost`, the brokers share its
   container's network and lose it. Make their containers anew; the volumes stay:
 
