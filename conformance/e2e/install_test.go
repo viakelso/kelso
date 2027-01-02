@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -569,6 +570,8 @@ log=$FAKE_DOCKER_LOG
 printf 'docker %s\n' "$*" >>"$log"
 [ "$*" != 'compose version' ] || exit 0
 case "$*" in 'image inspect sha256:'*) [ -z "${FAKE_IMAGE_GONE:-}" ]; exit ;; esac
+# Compose prefers the environment to .env, which names the installation's project.
+[ -z "${COMPOSE_PROJECT_NAME:-}" ] || { echo "fake docker: COMPOSE_PROJECT_NAME leaked into compose" >&2; exit 1; }
 # The scripts in the install folder: no broker runs, and the program's own arguments are shown one by one.
 if [ -n "${FAKE_SCRIPTS:-}" ]; then
 	[ -z "${KELSO_DATABASE_URL:-}" ] || { echo "fake docker: KELSO_DATABASE_URL leaked into compose" >&2; exit 1; }
@@ -583,7 +586,7 @@ fi
 [ -z "${KELSO_DATABASE_URL:-}" ] || { echo "fake docker: KELSO_DATABASE_URL leaked into compose" >&2; exit 1; }
 stdin() { got=$(cat); [ -z "$got" ] || printf 'STDIN %s\n' "$got" >>"$log"; }
 case "$*" in
-*' pull' | *' pull postgres') exit 0 ;;
+*' pull postgres' | *' pull postgres broker' | *' pull postgres gateway broker') exit 0 ;;
 *' -e KELSO_MIGRATE_DATABASE_URL_FILE=/run/secrets/migrate_database_url gateway init --check')
 	[ -z "${FAKE_CHECK_FAILS:-}" ] || { echo "rules[0]: write connection.id" >&2; exit 1; }
 	exit 0 ;;
@@ -967,17 +970,25 @@ func TestInstallerComposeFlow(t *testing.T) {
 		ids := map[string]string{"kelso-gateway": "sha256:" + strings.Repeat("c3", 32), "kelso-broker": "sha256:" + strings.Repeat("d4", 32)}
 		local := newRelease(t)
 		local.sign(t, local.manifest(t, ids))
+		// One image by its id, the other by a digest that only a registry has: that one is pulled.
+		mixedIDs := map[string]string{"kelso-gateway": ids["kelso-gateway"], "kelso-broker": "registry.example.test/kelso-broker@sha256:" + strings.Repeat("e5", 32)}
+		mixed := newRelease(t)
+		mixed.sign(t, mixed.manifest(t, mixedIDs))
 		for _, c := range []struct {
 			name, says string
 			args, env  []string
+			release    *testRelease
+			images     map[string]string
+			pull       string
 		}{
-			{name: "installs", args: []string{"--insecure-skip-verify"}},
-			{name: "gone", args: []string{"--insecure-skip-verify"}, env: []string{"FAKE_IMAGE_GONE=1"}, says: "is not in this Docker: run make local-release again"},
-			{name: "a signed release", says: "Sigstore signature does not verify"},
+			{name: "installs", args: []string{"--insecure-skip-verify"}, release: local, images: ids, pull: " pull postgres\n"},
+			{name: "one of them from a registry", args: []string{"--insecure-skip-verify"}, release: mixed, images: mixedIDs, pull: " pull postgres broker\n"},
+			{name: "gone", release: local, args: []string{"--insecure-skip-verify"}, env: []string{"FAKE_IMAGE_GONE=1"}, says: "is not in this Docker: run make local-release again"},
+			{name: "a signed release", release: local, says: "Sigstore signature does not verify"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				env, dir, log := setup(t, join(fakeGID, origin))
-				env = append(append(env, "KELSO_RELEASE_URL=file://"+local.dir), c.env...)
+				env = append(append(env, "KELSO_RELEASE_URL=file://"+c.release.dir), c.env...)
 				out, err := runInstaller(t, env, "", append([]string{"--mode", "compose", "--dir", dir, "--origin", origin, "--answers-from-stdin"}, c.args...)...)
 				calls := readLog(t, log)
 				if c.says != "" {
@@ -987,8 +998,8 @@ func TestInstallerComposeFlow(t *testing.T) {
 					return
 				}
 				envb, _ := os.ReadFile(filepath.Join(dir, ".env"))
-				if err != nil || !strings.Contains(calls, " pull postgres\n") || strings.Contains(calls, " pull\n") ||
-					!strings.Contains(string(envb), "KELSO_GATEWAY_IMAGE="+ids["kelso-gateway"]+"\n") || !strings.Contains(string(envb), "KELSO_BROKER_IMAGE="+ids["kelso-broker"]+"\n") {
+				if err != nil || !strings.Contains(calls, c.pull) ||
+					!strings.Contains(string(envb), "KELSO_GATEWAY_IMAGE="+c.images["kelso-gateway"]+"\n") || !strings.Contains(string(envb), "KELSO_BROKER_IMAGE="+c.images["kelso-broker"]+"\n") {
 					t.Fatalf("installer: %v\n%s\n%s\n%s", err, out, calls, envb)
 				}
 			})
@@ -1153,8 +1164,109 @@ func TestComposeBrokerNetwork(t *testing.T) {
 			args = append(args, "--listen", tc.listen)
 		}
 		out, _ := runInstaller(t, env, "", args...)
-		if got, _ := os.ReadFile(filepath.Join(dir, ".env")); !strings.Contains(string(got), "\nKELSO_BROKER_NETWORK="+tc.want+"\n") {
-			t.Errorf("%s %s: want %s in .env:\n%s\n%s", tc.origin, tc.listen, tc.want, got, out)
+		got, _ := os.ReadFile(filepath.Join(dir, ".env"))
+		if !strings.Contains(string(got), "\nKELSO_BROKER_NETWORK="+tc.want+"\n") || !strings.HasPrefix(string(got), "COMPOSE_PROJECT_NAME="+cmp.Or(tc.project, "kelso")+"\n") {
+			t.Errorf("%s %s: want %s and the project in .env:\n%s\n%s", tc.origin, tc.listen, tc.want, got, out)
+		}
+	}
+}
+
+// TestInstallerKeepsItsComposeProject: an installation keeps its project's name, which .env holds, also when a later
+// run is without the variable or has another; one from before .env held it has the name in its host script.
+func TestInstallerKeepsItsComposeProject(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("end-to-end: needs the built binaries")
+	}
+	r := newRelease(t)
+	const old = "#!/bin/sh\nDIR='/x'\n"
+	for _, tc := range []struct{ name, env, script, shell, want, says string }{
+		{"a later run without the variable", "COMPOSE_PROJECT_NAME=mine\n", old, "", "mine", ""},
+		{"a later run with another", "COMPOSE_PROJECT_NAME=mine\n", old, "another", "mine", "keeps its Compose project name mine"},
+		{"an older installation with a name", "", old + "export COMPOSE_PROJECT_NAME='mine'\n", "", "mine", ""},
+		{"an older installation without one", "", old, "another", "kelso", "keeps its Compose project name kelso"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, "kelso")
+			const origin = "https://kelso.example.org:8443"
+			writeFile(t, filepath.Join(dir, ".env"), []byte(tc.env+"KELSO_ORIGIN="+origin+"\n"))
+			writeFile(t, filepath.Join(dir, "kelso-gateway"), []byte(tc.script))
+			// docker pulls nothing, which ends the install right after the files are written.
+			env := installEnv(t, home, r, map[string]string{"docker": "#!/bin/sh\n[ \"$*\" = 'compose version' ]\n"})
+			if tc.shell != "" {
+				env = append(env, "COMPOSE_PROJECT_NAME="+tc.shell)
+			}
+			out, _ := runInstaller(t, env, "", "--mode", "compose", "--dir", dir, "--answers-from-stdin")
+			got, _ := os.ReadFile(filepath.Join(dir, ".env"))
+			script, _ := os.ReadFile(filepath.Join(dir, "kelso-gateway"))
+			if !strings.Contains(string(got), "COMPOSE_PROJECT_NAME="+tc.want+"\n") || !strings.Contains(string(got), "KELSO_BROKER_NETWORK="+tc.want+"_edge\n") ||
+				strings.Contains(string(script), "export COMPOSE_PROJECT_NAME") || !strings.Contains(out, tc.says) || tc.says == "" && strings.Contains(out, "project name") {
+				t.Fatalf("want the project %s:\n%s\n%s\n%s", tc.want, got, script, out)
+			}
+		})
+	}
+	t.Run("no name for Compose", func(t *testing.T) {
+		home := t.TempDir()
+		dir := filepath.Join(home, "kelso")
+		env := append(installEnv(t, home, r, map[string]string{"docker": "#!/bin/sh\n[ \"$*\" = 'compose version' ]\n"}), "COMPOSE_PROJECT_NAME=My Project")
+		out, err := runInstaller(t, env, "", "--mode", "compose", "--dir", dir, "--answers-from-stdin")
+		if _, statErr := os.Stat(dir); err == nil || !strings.Contains(out, "COMPOSE_PROJECT_NAME takes lower-case letters") || !os.IsNotExist(statErr) {
+			t.Fatalf("installer: %v, folder: %v\n%s", err, statErr, out)
+		}
+	})
+}
+
+// TestInstallerRefusesARepository: a repository is no install folder, since removing kelso would remove it too; the
+// default folder is where a clone in the home folder lands. An installation that is already in one still updates.
+func TestInstallerRefusesARepository(t *testing.T) {
+	for _, mode := range []string{"compose", "binary"} {
+		for _, mark := range []string{".git/HEAD", "deploy/install.sh"} {
+			t.Run(mode+" "+mark, func(t *testing.T) {
+				home := t.TempDir()
+				dir := filepath.Join(home, "kelso")
+				writeFile(t, filepath.Join(dir, mark), nil)
+				args := []string{installScript, "--mode", mode, "--release-url", "file:///nonexistent", "--insecure-skip-verify", "--no-prompts"}
+				if mode == "binary" {
+					args = append(args, "--dir", dir)
+				}
+				install := func() string {
+					cmd := exec.Command("sh", args...) //nolint:gosec // G204: this repository's installer
+					cmd.Env = append(os.Environ(), "HOME="+home)
+					out, err := cmd.CombinedOutput()
+					if err == nil {
+						t.Fatalf("installed from a release that isn't there:\n%s", out)
+					}
+					return string(out)
+				}
+				if out := install(); !strings.Contains(out, dir+" is a repository") || !strings.Contains(out, "--dir '"+dir+"-install'") {
+					t.Fatalf("a repository was accepted as the install folder:\n%s", out)
+				}
+				if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+					t.Fatalf("the refusal wrote into the repository: %v", entries)
+				}
+				writeFile(t, filepath.Join(dir, "installed"), []byte("version v0.0.0\n"))
+				if out := install(); strings.Contains(out, "is a repository") || !strings.Contains(out, "holds a repository beside this installation") {
+					t.Fatalf("an installation in a repository gets no update:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+// TestInstallerTakesImageIDsOnlyUnverified: an image by its id is for a release built on this machine. A verified one
+// could be a download, and nothing it says may pick an image this Docker happens to hold.
+func TestInstallerTakesImageIDsOnlyUnverified(t *testing.T) {
+	dir := t.TempDir()
+	id := "sha256:" + strings.Repeat("c3", 32)
+	writeFile(t, filepath.Join(dir, "manifest"), []byte("image kelso-gateway "+id+"\n"))
+	bin := fakeBins(t, map[string]string{"docker": "#!/bin/sh\nexit 0\n"})
+	for skip, want := range map[string]string{"1": id, "0": "the release names no digest-pinned image for kelso-gateway"} {
+		cmd := exec.Command("sh", "-c", installerFunc(t, "die", "matches", "image")+"\nimage kelso-gateway") //nolint:gosec // G204: the installer's own functions
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "TMP="+dir, "MANIFEST=manifest", "SKIP_VERIFY="+skip)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != (skip == "1") || !strings.Contains(string(out), want) || skip == "0" && strings.Contains(string(out), id) {
+			t.Errorf("SKIP_VERIFY=%s: %v\n%s", skip, err, out)
 		}
 	}
 }

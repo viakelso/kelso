@@ -34,6 +34,20 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - `deploy/README.md` says how to remove an installation: what is lost and what stays.
 
+- With Docker Compose, an installation made with `COMPOSE_PROJECT_NAME` keeps that name in its `.env`, so `docker compose`
+  in the install folder always means this installation, and a later run of the installer doesn't need the variable. For an
+  installation from before, run the installer once more: until then `docker compose down -v` there could remove the data of
+  another one.
+
+- The installer doesn't install into a repository any more, as happened when kelso was cloned to `~/kelso`, its default
+  folder. An installation that is in one is still updated, with a warning.
+
+- With Docker Compose the installer now sets `KELSO_CLI_DOWNLOADS`, the CLI builds that "Connect a CLI or agent" offers.
+  A value of your own in `gateway.env` no longer counts.
+
+- Without `certutil`, the installer's trust question says that it would install it, for the whole computer. `--untrust-ca`
+  says when the trust was removed.
+
 - `kelso agent pair` prints the address to confirm at on a line of its own. `kelso --help` starts with a first call and with
   pairing an agent, and `kelso call` without an op says how to list them.
 

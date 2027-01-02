@@ -3,9 +3,10 @@
 # install.sh writes this file next to a .env (0600) that names every kelso image by digest, taken from the verified
 # release manifest (or, for a release built on this machine, by the image's own id); a tag is never used. Postgres is
 # pinned here. The database passwords, the gateway's database URL and identity URL, its TLS certificate and key and the
-# broker's extra roots are files in ./secrets: the directory is 0700, the files 0644 because each container reads its bind-mounted secrets as its own non-root user. No secret is in a
-# container's environment: the gateway reads its database URLs from the files KELSO_DATABASE_URL_FILE and
-# KELSO_IDENTITY_DATABASE_URL_FILE name (kelso_app, and the identity role public_identity), and the owner's URL is mounted for `init` alone, for the migrations.
+# broker's extra roots are files in ./secrets: the directory is 0700, the files 0644 because each container reads its
+# bind-mounted secrets as its own non-root user. No secret is in a container's environment: the gateway reads its
+# database URLs from the files KELSO_DATABASE_URL_FILE and KELSO_IDENTITY_DATABASE_URL_FILE name (kelso_app, and the
+# identity role public_identity), and the owner's URL is mounted for `init` alone, for the migrations.
 #
 #   docker compose run --rm -T -v ./secrets/migrate_database_url:/run/secrets/migrate_database_url:ro \
 #     -e KELSO_MIGRATE_DATABASE_URL_FILE=/run/secrets/migrate_database_url gateway init --origin https://kelso.example.org:8443
@@ -13,6 +14,9 @@
 #
 # Every container runs as a non-root user on a read-only root file system, with no capabilities, no privilege
 # escalation, and bounded processes and memory; only its volume (and a tmpfs where it needs one) is writable.
+#
+# COMPOSE_PROJECT_NAME in .env is this installation's project and comes before the name here, which is only for a .env
+# without one.
 name: kelso
 
 x-hardening: &hardening

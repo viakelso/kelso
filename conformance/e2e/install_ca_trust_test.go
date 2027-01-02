@@ -7,12 +7,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-var caFunctions = []string{"quoted", "matches", "ca_hash", "ca_plan_reset", "ca_allow", "ca_print", "ca_cmd", "ca_priv", "ca_mark", "ca_clear", "ca_nss_context", "ca_nss_read", "ca_nss_cmd", "ca_public_clear", "ca_nss_contains", "ca_nss", "ca_store_dir", "ca_linux_store", "ca_mac", "ca_apply", "ca_prepare", "ca_consent", "ca_operation", "untrust_ca"}
+var caFunctions = []string{"quoted", "matches", "ca_hash", "ca_plan_reset", "ca_allow", "ca_heading", "ca_headed", "ca_print", "ca_cmd", "ca_priv", "ca_mark", "ca_clear", "ca_nss_context", "ca_nss_read", "ca_nss_cmd", "ca_public_clear", "ca_nss_contains", "ca_nss", "ca_store_dir", "ca_linux_store", "ca_mac", "ca_apply", "ca_prepare", "ca_consent", "ca_operation", "untrust_ca"}
 
 type caFixture struct {
 	home, dir, cert, fp, store, calls, bins string
@@ -385,6 +386,65 @@ TRUST_CA=`+tc.consent+` CA_FAIL_PACKAGE=`+tc.fail+`; export CA_FAIL_PACKAGE`, `c
 				t.Fatalf("consented package did not enable import: %s\n%s", out, log)
 			}
 		})
+	}
+}
+
+// TestInstallerCAPreviewNamesWhatItChanges: the preview says that installing certutil is for the whole computer, and
+// no heading stands over nothing, as on a removal that concerns one store alone.
+func TestInstallerCAPreviewNamesWhatItChanges(t *testing.T) {
+	headings := func(out string) []string {
+		var got []string
+		lines := strings.Split(out, "\n")
+		for i, l := range lines {
+			if strings.HasPrefix(l, "For ") && strings.HasSuffix(l, ":") {
+				if i+1 == len(lines) || !strings.HasPrefix(lines[i+1], "    ") {
+					t.Errorf("nothing stands under %q:\n%s", l, out)
+				}
+				got = append(got, l)
+			}
+		}
+		return got
+	}
+	const mine, all = "For Chrome and Chromium, for you alone:", "For the whole computer (curl and most other programs):"
+	const tool = "For the whole computer: install certutil, the tool that changes the certificates of Chrome and Chromium:"
+
+	t.Run("certutil is missing", func(t *testing.T) {
+		f := newCAFixture(t)
+		out, err := f.run(t, `command() { if [ "$*" = "-v certutil" ]; then return 1; fi; builtin_command "$@"; }
+builtin_command() { case $2 in apt-get|update-ca-certificates) return 0 ;; *) return 1 ;; esac; }`, `ca_operation add "$CA_CERT"`)
+		if got := headings(out); err != nil || !slices.Equal(got, []string{tool, mine, all}) || !strings.Contains(out, "the one that installs certutil and then those for you alone are enough") {
+			t.Fatalf("headings %q: %v\n%s", got, err, out)
+		}
+	})
+	t.Run("removal", func(t *testing.T) {
+		f := newCAFixture(t)
+		out, err := f.run(t, "", `ca_prepare add "$CA_CERT"; CT_EXEC=0; ca_plan_reset; ca_linux_store debian; CT_EXEC=1; ca_linux_store debian; echo REMOVAL; untrust_ca`)
+		_, removal, _ := strings.Cut(out, "REMOVAL")
+		if got := headings(removal); err != nil || !slices.Equal(got, []string{all}) || strings.Contains(removal, "Certificate trust removed.") {
+			t.Fatalf("headings %q: %v\n%s", got, err, out)
+		}
+	})
+}
+
+// TestInstallerUntrustSaysWhatHappened: a no leaves the trust and exits without an error, so the words tell it from a
+// removal: deploy/README.md sends the reader on to delete the folder only after these.
+func TestInstallerUntrustSaysWhatHappened(t *testing.T) {
+	for answer, removed := range map[string]bool{"no": false, "yes": true} {
+		f := newCAFixture(t)
+		out, err := f.run(t, "TRUST_CA=1", `ca_operation add "$CA_CERT"; echo REMOVAL; TRUST_CA=0 CA_HAS_TTY=1 CA_ANSWER=`+answer+`; untrust_ca`)
+		_, removal, _ := strings.Cut(out, "REMOVAL")
+		if err != nil || strings.Contains(removal, "Certificate trust removed.") != removed || strings.Contains(removal, "No certificate trust changed") == removed {
+			t.Errorf("answer %s: %v\n%s", answer, err, removal)
+		}
+	}
+}
+
+// TestInstallerCANamesAnIPv6AddressWhole: the address a certificate is for is shown without half of its brackets.
+func TestInstallerCANamesAnIPv6AddressWhole(t *testing.T) {
+	f := newCAFixture(t)
+	out, err := f.run(t, "HOST='[::1]'\ncopy_block() { :; }\n"+installerFunc(t, "trust_ca"), `cp "$CA_CERT" "$DIR/ca/kelso-ca.pem" 2>/dev/null || :; trust_ca`)
+	if err != nil || !strings.Contains(out, "for ::1 alone.") || !strings.Contains(out, "for ::1. Your system") {
+		t.Fatalf("trust text: %v\n%s", err, out)
 	}
 }
 

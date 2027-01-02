@@ -835,6 +835,17 @@ installed_origin() {
 	fi
 }
 
+# check_folder: the install folder is not a repository. Its removal would take the repository with it, and the two would
+# mix. An installation that already sits in one still gets its updates.
+check_folder() {
+	if [ "$VERIFY_ONLY" = 1 ] || { [ ! -e "$DIR/.git" ] && [ ! -e "$DIR/deploy/install.sh" ]; }; then return 0; fi
+	if [ -n "$INSTALLED_ORIGIN" ] || [ -e "$DIR/installed" ]; then
+		warn "$DIR holds a repository beside this installation. Don't delete the folder to remove kelso: the repository would go too (deploy/README.md, Removing an installation)"
+		return 0
+	fi
+	die "$DIR is a repository, not a folder for an installation; nothing was written. Name another folder, for example --dir $(quoted "$DIR-install"), or move the repository"
+}
+
 # choose_origin: --origin when given, else the installed one (a re-run must not move the gateway: passkeys, brokers and
 # CLIs are bound to its address), else what the person answers, else the default.
 # INSTALLED_ORIGIN is the installed one; origin_changed refuses another before any files are written.
@@ -1423,10 +1434,30 @@ bin_stop() { # bin_stop SERVICE: stop it (--systemd none: ask for that)
 
 # --- compose mode --------------------------------------------------------------------------------------------------
 
+# choose_project: PROJECT, the name Compose gives this installation's containers, networks and volumes. It is kept in
+# .env, so every docker compose command in the install folder means this installation. An installation keeps its own
+# name, whatever the shell says: under another it would start empty, beside its own data. One from before .env held
+# the name has it in its host scripts, or else the compose file's name.
+choose_project() {
+	PROJECT=
+	[ ! -f "$DIR/.env" ] || PROJECT=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$DIR/.env" | head -n1)
+	if [ -z "$PROJECT" ] && [ -f "$DIR/kelso-gateway" ]; then
+		PROJECT=$(sed -n "s/^export COMPOSE_PROJECT_NAME='\(.*\)'\$/\1/p" "$DIR/kelso-gateway" | head -n1)
+		PROJECT=${PROJECT:-kelso}
+	fi
+	if [ -n "$PROJECT" ] && [ "${COMPOSE_PROJECT_NAME:-$PROJECT}" != "$PROJECT" ]; then
+		warn "this installation keeps its Compose project name $PROJECT; COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME is not used"
+	fi
+	PROJECT=${PROJECT:-${COMPOSE_PROJECT_NAME:-kelso}}
+	matches '^[a-z0-9][a-z0-9_-]*$' "$PROJECT" ||
+		die "COMPOSE_PROJECT_NAME takes lower-case letters, digits, - and _, and starts with a letter or digit; nothing was written"
+}
+
 install_compose() {
 	command -v docker >/dev/null 2>&1 || die "--mode compose needs Docker with the compose plugin"
 	docker compose version </dev/null >/dev/null 2>&1 || die "--mode compose needs the Docker compose plugin (docker compose)"
 	STATE=$DIR/installed
+	choose_project
 	mkdir -p "$DIR/secrets" "$DIR/initdb"
 	chmod 0700 "$DIR" "$DIR/secrets"
 	check_downgrade
@@ -1479,9 +1510,10 @@ install_compose() {
 	esac
 	# The broker is on the edge network alone, away from the database's. Only where the gateway is reachable on this
 	# host's loopback alone does it share the gateway's network namespace: nothing else reaches loopback.
-	case $HOST in localhost | *.localhost | 127.* | \[::1\]) _net=service:gateway ;; *) _net=${COMPOSE_PROJECT_NAME:-kelso}_edge ;; esac
+	case $HOST in localhost | *.localhost | 127.* | \[::1\]) _net=service:gateway ;; *) _net=${PROJECT}_edge ;; esac
 	case $PUBLISH in 127.* | \[::1\]) _net=service:gateway ;; esac
 	cat >"$DIR/.env" <<EOF
+COMPOSE_PROJECT_NAME=$PROJECT
 KELSO_VERSION=$VERSION
 KELSO_GATEWAY_IMAGE=$GATEWAY_IMAGE
 KELSO_BROKER_IMAGE=$BROKER_IMAGE
@@ -1508,10 +1540,11 @@ EOF
 	say "  $GATEWAY_IMAGE"
 	say "  $BROKER_IMAGE"
 	say "Pulling the images…"
-	case $GATEWAY_IMAGE$BROKER_IMAGE in
-	sha256:*sha256:*) dc pull postgres </dev/null || die "docker compose pull failed" ;; # kelso's own are here already
-	*) dc pull </dev/null || die "docker compose pull failed" ;;
-	esac
+	# An image named by its id is in this Docker already, and no registry has it under that name.
+	set -- postgres
+	case $GATEWAY_IMAGE in sha256:*) ;; *) set -- "$@" gateway ;; esac
+	case $BROKER_IMAGE in sha256:*) ;; *) set -- "$@" broker ;; esac
+	dc pull "$@" </dev/null || die "docker compose pull failed"
 }
 
 # install_cli puts the release's CLI for this computer, which cli_downloads checked, into the install folder.
@@ -1528,9 +1561,13 @@ install_cli() {
 }
 
 # cli_command: how this install's CLI is called, as the hints print it: by its path, unless PATH finds this very file.
+# /usr/local/bin is on a terminal's PATH everywhere, though a service manager or a cron job may run this without it.
 cli_command() {
 	_c=$(cli_file)
-	if [ ! -x "$_c" ] || [ "$(command -v kelso 2>/dev/null)" = "$_c" ]; then
+	case $(command -v kelso 2>/dev/null):$_c in
+	"$_c:$_c" | :/usr/local/bin/kelso) _c= ;;
+	esac
+	if [ ! -x "$_c" ]; then
 		printf kelso
 		return
 	fi
@@ -1553,10 +1590,9 @@ host_script() {
 		printf '#!/bin/sh\n# kelso-%s of the install in this folder, run in its container. install.sh writes this file at every run.\n' "$1"
 		printf '# A file named on the command line is looked for in the container: give its content on standard input instead.\n'
 		printf 'DIR=%s\n' "$(quoted "$(cd "$DIR" && pwd)")"
-		[ -z "${COMPOSE_PROJECT_NAME:-}" ] || printf 'export COMPOSE_PROJECT_NAME=%s\n' "$(quoted "$COMPOSE_PROJECT_NAME")"
 		cat <<'EOF'
 unset KELSO_VERSION KELSO_GATEWAY_IMAGE KELSO_BROKER_IMAGE KELSO_ORIGIN KELSO_PORT KELSO_BIND KELSO_DATABASE_URL \
-	KELSO_IDENTITY_DATABASE_URL KELSO_UPSTREAM_CA_FILE KELSO_BROKER_NETWORK
+	KELSO_IDENTITY_DATABASE_URL KELSO_UPSTREAM_CA_FILE KELSO_BROKER_NETWORK COMPOSE_PROJECT_NAME
 dc() { docker compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@"; }
 if [ -t 0 ] && [ -t 1 ]; then T=; else T=-T; fi
 EOF
@@ -1596,7 +1632,7 @@ br_host_command() { gw_host_command | sed 's/gateway$/broker/'; }
 # mode must not replace the compose stack's.
 dc() {
 	(unset KELSO_VERSION KELSO_GATEWAY_IMAGE KELSO_BROKER_IMAGE KELSO_ORIGIN KELSO_PORT KELSO_BIND KELSO_DATABASE_URL \
-		KELSO_IDENTITY_DATABASE_URL KELSO_UPSTREAM_CA_FILE KELSO_BROKER_NETWORK &&
+		KELSO_IDENTITY_DATABASE_URL KELSO_UPSTREAM_CA_FILE KELSO_BROKER_NETWORK COMPOSE_PROJECT_NAME &&
 		docker compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@")
 }
 # The owner's URL reaches init as a file mounted for that run only, never a command line (ps shows those) or the
@@ -1920,8 +1956,17 @@ ca_allow() {
 	fi
 }
 
+# ca_heading names the commands that follow in the preview. It is printed with the first of them (ca_headed), so a
+# store with nothing to do has no heading.
+ca_heading() { [ "$CT_EXEC" = 1 ] || ct_heading=$1; }
+ca_headed() {
+	[ -z "${ct_heading:-}" ] || say "$ct_heading"
+	ct_heading=
+}
+
 # ca_cmd previews exactly the argv it will execute. Passwords belong to the system tools, not installer prompts.
 ca_print() {
+	ca_headed
 	printf '    '
 	for ct_arg in "$@"; do quoted "$ct_arg"; printf ' '; done
 	printf '\n'
@@ -2017,6 +2062,8 @@ EOF_NSS_NAMES
 }
 
 ca_nss() {
+	ct_nss_title="For Chrome and Chromium, for you alone:"
+	ca_heading "$ct_nss_title"
 	ca_nss_context || { warn "Cannot choose the NSS user safely; use the manual import."; return 1; }
 	ct_nss_nickname="kelso local CA $ct_fp"
 	if [ "$ct_action" = remove ]; then
@@ -2028,6 +2075,7 @@ ca_nss() {
 		fi
 	fi
 	ct_nss_missing=0
+	ct_nss_install="For the whole computer: install certutil, the tool that changes the certificates of Chrome and Chromium:"
 	if ! command -v certutil >/dev/null 2>&1; then
 		ct_nss_missing=1
 		if [ "$ct_action" = remove ]; then
@@ -2035,14 +2083,17 @@ ca_nss() {
 			return 1
 		elif command -v apt-get >/dev/null 2>&1; then
 			ca_allow nss-package-apt || return 1
+			ca_heading "$ct_nss_install"
 			ca_priv apt-get install --yes libnss3-tools || return 1
 		elif command -v dnf >/dev/null 2>&1; then
 			ca_allow nss-package-dnf || return 1
+			ca_heading "$ct_nss_install"
 			ca_priv dnf install --assumeyes nss-tools || return 1
 		else
 			warn "NSS needs certutil (libnss3-tools or nss-tools); use the manual browser import."
 			return 1
 		fi
+		ca_heading "$ct_nss_title"
 	fi
 	ct_nss_exists=0
 	for ct_nss_file in cert9.db key4.db cert8.db key3.db; do
@@ -2061,13 +2112,14 @@ ca_nss() {
 		if [ "$ct_nss_exists" = 1 ]; then
 			ct_nss_result=0
 			if [ "$CT_EXEC:$ct_nss_missing" = 0:1 ]; then
+				ca_headed
 				say "After certutil is installed, import only if this CA is absent from NSS:"
 				ct_nss_result=1
 			else
 				ca_nss_contains || ct_nss_result=$?
 			fi
 			case $ct_nss_result in
-			0) say "This CA is already in NSS; its existing trust settings are kept."; return 0 ;;
+			0) ca_headed; say "This CA is already in NSS; its existing trust settings are kept."; return 0 ;;
 			1) ;;
 			*) warn "Cannot inspect NSS safely; its existing certificates are kept. Use the manual import."; return 1 ;;
 			esac
@@ -2119,7 +2171,7 @@ ca_linux_store() {
 	else
 		if [ -e "$ct_store_file" ]; then
 			[ "$(ca_hash "$ct_store_file")" = "$ct_fp" ] || { warn "The system CA file holds another certificate; it is kept."; return 1; }
-			if [ ! -f "$ct_receipt/$ct_store" ]; then say "This system CA file already exists; it is kept as it was."; return 0; fi
+			if [ ! -f "$ct_receipt/$ct_store" ]; then ca_headed; say "This system CA file already exists; it is kept as it was."; return 0; fi
 		else
 			ca_allow "$ct_store-install" || return 1
 			ca_mark "$ct_store" || return 1
@@ -2168,12 +2220,12 @@ ca_apply() {
 		return 1
 	fi
 	ct_failed=0
+	ct_heading=
 	case $OS in
 	darwin) ca_mac || ct_failed=1 ;;
 	linux)
-		[ "$CT_EXEC" = 1 ] || say "For Chrome and Chromium, for you alone:"
 		ca_nss || { [ "$CT_EXEC" != 1 ] || return 1; ct_failed=1; }
-		[ "$CT_EXEC" = 1 ] || say "For the whole computer (curl and most other programs):"
+		ca_heading "For the whole computer (curl and most other programs):"
 		if [ "$ct_action" = remove ]; then
 			for ct_backend in debian fedora; do ca_linux_store "$ct_backend" || ct_failed=1; done
 		elif command -v update-ca-certificates >/dev/null 2>&1 && [ -d "$(ca_store_dir debian)" ]; then
@@ -2224,7 +2276,10 @@ ca_consent() {
 	y | Y | yes | Yes | YES) return 0 ;;
 	*)
 		say "No certificate trust changed. Run the commands above manually when you choose."
-		[ "$OS:$ct_action" != linux:add ] || say "For Chrome and Chromium those for you alone are enough."
+		case $OS:$ct_action:${ct_nss_missing:-0} in
+		linux:add:0) say "For Chrome and Chromium those for you alone are enough." ;;
+		linux:add:1) say "For Chrome and Chromium the one that installs certutil and then those for you alone are enough." ;;
+		esac
 		return 1
 		;;
 	esac
@@ -2234,7 +2289,8 @@ ca_operation() {
 	ct_review_dir=
 	ca_prepare "$1" "$2"
 	say "Yes runs the commands below. Programs on this computer then accept certificates of this CA, which can sign only"
-	say "for ${HOST#[}. Your system may ask for your password. No changes nothing."
+	ct_host=${HOST#[}
+	say "for ${ct_host%]}. Your system may ask for your password. No changes nothing."
 	CT_EXEC=0
 	ca_plan_reset
 	if ! ca_apply; then
@@ -2288,14 +2344,16 @@ untrust_ca() {
 			ct_remove_failed=1
 		fi
 	done
-	[ "$ct_remove_failed" != 0 ] || rm -rf "$ct_review_dir"
-	return "$ct_remove_failed"
+	[ "$ct_remove_failed" = 0 ] || return 1
+	rm -rf "$ct_review_dir"
+	say "Certificate trust removed."
 }
 
 # trust_ca says what to do with the local CA, before the enrol code: a browser that doesn't trust it refuses passkeys.
 trust_ca() {
 	section "Trust this gateway's certificate"
-	say "The certificate is signed by a CA made on this computer, for ${HOST#[} alone. Browsers warn about it and refuse passkeys"
+	ct_host=${HOST#[}
+	say "The certificate is signed by a CA made on this computer, for ${ct_host%]} alone. Browsers warn about it and refuse passkeys"
 	say "until they trust that CA. Import it as an authority on each computer whose browser opens kelso, this one first:"
 	copy_block "How, for each system: https://github.com/viakelso/kelso/blob/main/deploy/README.md#trusting-the-local-ca" "$DIR/ca/kelso-ca.pem"
 	ca_operation add "$DIR/ca/kelso-ca.pem"
@@ -2495,6 +2553,7 @@ main() {
 	choose_origin
 	split_origin || die "$ORIGIN_PROBLEM"
 	origin_changed
+	check_folder
 
 	umask 077
 	TMP=$(mktemp -d)

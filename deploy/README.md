@@ -9,7 +9,7 @@ The [operations design](../docs/design/16-operations.md#install) describes the d
 
 ## Modes
 
-- `--mode compose` (default) writes `~/kelso` (`compose.yaml`, `.env` 0600 with the image digests, `secrets/` 0700
+- `--mode compose` (default) writes `~/kelso`, or the folder given with `--dir`, which must not be a repository (`compose.yaml`, `.env` 0600 with the image digests, `secrets/` 0700
   with the database passwords, the `kelso_app` and `public_identity` URLs and the TLS files), runs
   `kelso-gateway init` (migrations as `kelso_owner`, whose URL is a file mounted for that run only), starts the
   gateway, and joins the broker. Every container runs as a non-root user on a
@@ -284,12 +284,24 @@ With Docker Compose, for the folder `~/kelso`; run the first command in the repo
 
 ```sh
 sh deploy/install.sh --untrust-ca --mode compose --dir "$HOME/kelso"   # first: the folder knows what was trusted
-cd ~/kelso && docker compose down -v                                   # the containers and, with -v, all of kelso's data
-cd ~ && rm -r ~/kelso                                                  # keys, database passwords, the local CA, the CLI
+grep COMPOSE_PROJECT_NAME ~/kelso/.env                                 # the name that the next line goes by
+cd ~/kelso && env -u COMPOSE_PROJECT_NAME docker compose -f compose.yaml down -v
 ```
 
-Go on to the next line only when the one before has succeeded. `down -v` removes the containers, networks and volumes of
-this installation alone.
+1. Go on after `--untrust-ca` only if it says "Certificate trust removed." or that no certificate trust is recorded. A no
+   to its question changes nothing and is no error.
+2. Go on after `grep` only if it prints a name. `down -v` removes the containers, the networks and, with `-v`, all data of
+   the installation with that name, and of no other. If `grep` prints nothing, an older installer made this installation:
+   run the installer again first, which writes the name. Without it `down -v` takes `kelso`, which may be another
+   installation's.
+3. Then delete the folder, with the keys, the database passwords, the local CA and the CLI. **Look into it first.** If you
+   cloned the repository to `~/kelso`, the folder holds your repository too: delete only `compose.yaml`, `.env`,
+   `gateway.env`, `broker.env`, `installed`, `kelso`, `kelso-gateway`, `kelso-broker`, `ca`, `downloads`, `initdb` and
+   `secrets` there. Otherwise:
+
+```sh
+cd ~ && rm -r ~/kelso
+```
 
 What stays, for you to remove where you want it gone:
 
