@@ -37,6 +37,28 @@ test("make a profile with one worker, manage it and see unconfirmed deletion", a
   await expect(page.getByRole("button", { name: "Retry data deletion", exact: true })).toBeVisible();
 });
 
+test("an ordinary name becomes a usable one that shows before the passkey, when making and when renaming", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/browser-profiles");
+  const name = page.getByLabel("Name", { exact: true });
+  await expect(page.getByText("Lowercase letters, digits and hyphens, at most 63, for example my-shop.")).toBeVisible();
+  await name.fill("магазин");
+  await expect(page.getByText("This name has no letter or digit that can be used.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create profile", exact: true })).toBeDisabled();
+  await name.fill("my shop");
+  await expect(page.getByText("It will be called my-shop.")).toBeVisible();
+  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await expect(page.getByTestId("step-up-review")).toContainText("my-shop");
+  await confirmStepUp(page, "Create a browser profile");
+  await expect(page.getByRole("heading", { level: 1, name: "my-shop" })).toBeVisible();
+  await name.fill("My-Shop");
+  await expect(page.getByRole("button", { name: "Rename", exact: true })).toBeDisabled();
+  await name.fill("Shop");
+  await expect(page.getByText("It will be called shop.")).toBeVisible();
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "shop", exact: true })).toBeVisible();
+  expect((await mockLog()).log.filter((r) => r.path.startsWith("/v1/browser-profiles") && r.status >= 400)).toHaveLength(0);
+});
+
 test("an absent worker names the setup that exists and makes nothing", async ({ signedIn: page, mockLog }) => {
   await page.request.post("/__mock/browser-profiles", { data: { workers: [] } });
   await go(page, "/browser-profiles");

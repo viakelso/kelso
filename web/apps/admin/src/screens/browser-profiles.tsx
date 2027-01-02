@@ -3,10 +3,12 @@ import { Button, Card, CardContent, CardHeader, CardTitle, Field, Input, PlainTe
 import { useState } from "react";
 
 import { mayRead } from "../lib/home";
+import { profileName, profileNameRule } from "../lib/profile-name";
 import { Link, p, useRouter } from "../lib/router";
 import { useInstall, useSession } from "../lib/session";
 import { BackLink, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
 import { BrowserSetup } from "./browser-setup";
+import { MadeNameField } from "./made-name";
 import { useAction, useLoad, usePoll } from "../lib/use-async";
 
 type Profile = Schemas["BrowserProfile"];
@@ -21,7 +23,8 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
     catch (e) { if (e instanceof ApiError && e.status === 403) return undefined; throw e; }
   }, [api]);
   const knownWorkers = (hostInfo.data?.items ?? []).filter((h) => h.scope === "shared" || h.owner === me?.principal);
-  const [label, setLabel] = useState("");
+  const [typedName, setTypedName] = useState("");
+  const label = profileName(typedName);
   const [worker, setWorker] = useState("");
   const [shared, setShared] = useState(false);
   const mayShare = mayRead(me?.scopes, "sharedConnections") && me?.roles.some((r) => r === "owner" || r === "admin") && profiles.data?.workers.some((w) => w.scope === "shared");
@@ -60,9 +63,7 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
       {website && (!profiles.data || hostInfo.loading) ? null : website && workers.length === 0 ? (knownWorkers.length ? null : <BrowserSetup />) : <Card>
         <CardHeader><CardTitle>{website ? "Connect a website" : "New profile"}</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <Field label="Name" htmlFor="profile-name">
-            <Input id="profile-name" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="personal" />
-          </Field>
+          <ProfileNameField value={typedName} onChange={setTypedName} placeholder="my-shop" />
           {mayShare ? (
             <Field label="Who it belongs to" htmlFor="profile-scope">
               <Select id="profile-scope" value={shared ? "shared" : "personal"} onChange={(e) => { setShared(e.target.value === "shared"); setWorker(""); }}>
@@ -81,12 +82,17 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
           ) : workers.length === 1 ? <p>Worker: {workers[0]!.name}</p> : hostInfo.loading || knownWorkers.length ? null : <BrowserSetup />}
           {chosen?.operator ? <p>Recorded worker operator: <PlainText text={chosen.operator} /></p> : null}
           <p>Sign-ins stay on that machine. An agent that may open this profile can act as whoever is signed in there.</p>
-          <Button disabled={create.busy || !label.trim() || !chosen} onClick={() => void create.run()}>{website ? "Connect website" : "Create profile"}</Button>
+          <Button disabled={create.busy || !label || !chosen} onClick={() => void create.run()}>{website ? "Connect website" : "Create profile"}</Button>
         </CardContent>
       </Card>}
       {website ? null : <WorkerPause workers={knownWorkers} reload={() => { hostInfo.reload(); profiles.reload(); }} />}
     </Page>
   );
+}
+
+/** ProfileNameField takes any name; the form sends profileName(value). */
+function ProfileNameField({ value, onChange, placeholder }: { value: string; onChange: (typed: string) => void; placeholder?: string }) {
+  return <MadeNameField id="profile-name" label="Name" hint={profileNameRule} will="It will be called" made={profileName} value={value} onChange={onChange} placeholder={placeholder} />;
 }
 
 /** mayManageWorker: an owner or admin manages every worker, a member their own. The gateway decides. */
@@ -203,7 +209,8 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   const install = useInstall();
   const { loc, navigate } = useRouter();
   const stepUp = useStepUp();
-  const [label, setLabel] = useState(v.label);
+  const [typedName, setTypedName] = useState(v.label);
+  const label = profileName(typedName);
   const [sites, setSites] = useState(v.hosts.join("\n"));
   const [all, setAll] = useState(v.hosts.includes("*"));
   const action = useAction(async (change: { label?: string; hosts?: string[]; paused?: boolean; dismiss?: boolean }) => {
@@ -271,9 +278,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
         <Card>
           <CardHeader><CardTitle>Settings</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-3">
-            <Field label="Name" htmlFor="profile-name">
-              <Input id="profile-name" value={label} onChange={(e) => setLabel(e.target.value)} />
-            </Field>
+            <ProfileNameField value={typedName} onChange={setTypedName} />
             <Button disabled={action.busy || !label || label === v.label} onClick={() => void action.run({ label })}>Rename</Button>
             <Button disabled={action.busy} onClick={() => void action.run({ paused: v.status !== "disabled" })}>{v.status === "disabled" ? "Resume" : "Pause"}</Button>
             <Link to="/settings/permissions">Connection permissions</Link>

@@ -6,6 +6,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A website account or browser profile can be given any name: the page makes a usable one from it ("my shop" becomes
+  `my-shop`) and shows it, with the rule, before your passkey.
+
 - Typing into a browser profile's live picture: capitals with Caps Lock and characters of other keyboard layouts (German
   Shift+7, a plain `*`) arrive. What can't be typed is named and stays named, both on the picture and in Keyboard.
 

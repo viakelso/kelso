@@ -17,7 +17,7 @@ Worker images are not published yet. Setup currently builds from a checkout of k
    terminal. While the images are built, setup names each one and the time passed; if a build fails, it says at which
    step and how to see Docker's own messages. Docker access gives the worker control of that machine; choose a machine you trust with your sign-ins.
    When accepted, the command opens the account page with that worker selected. With `--no-browser`, it prints the page.
-3. Give the account a name and choose **Connect website**. A single worker is selected automatically; a worker carried
+3. Give the account a name and choose **Connect website**. The page shows the name it makes from yours: `my-shop` for "my shop". A single worker is selected automatically; a worker carried
    by setup stays selected among several. All public sites is the default. The profile page can narrow sites later.
    An owner or admin can choose a shared profile when a shared worker exists. A shared machine's recorded operator is
    shown before you sign in.
