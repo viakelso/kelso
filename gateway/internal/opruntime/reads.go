@@ -942,6 +942,8 @@ type readAction struct {
 	body    []byte
 	answer  func(res core.ExecResult, out *readOutcome) error // of a result that is OK
 	refused func(res core.ExecResult) error
+	// unsent, when set, is told that the router refused the request, so that no broker got it.
+	unsent func()
 	// sent, when set, is told how many times a tool's request may have reached the service, the last time after at.
 	sent    func(at time.Time, times int64)
 	auditID string
@@ -1026,6 +1028,9 @@ func (rd *reader) execRead(ctx context.Context, ro manifest.Op, a readAction) er
 	case err != nil:
 		// The router refused before sending (no broker, in-flight limit): no grant reached a broker.
 		out.gid, sent = nil, 0
+		if a.unsent != nil {
+			a.unsent()
+		}
 	case res.Result == nil:
 		out.status, err = "unknown", kelso.New(problem.UnknownOutcome, "no result")
 	default:

@@ -538,18 +538,22 @@ func TestARefusedAnswerWasNotSent(t *testing.T) {
 		code   string
 		status brokerv1.ExecResult_Status
 		says   string // "": the answer may have been sent
+		router error  // in place of the broker's result
 	}{
-		{grant.RefusalUseNotPermitted, refused, "The broker doesn't permit this use"},
-		{grant.RefusalCredentialMissing, refused, "credential was removed or replaced"},
-		{grant.RefusalDefinitionChanged, refused, "changed the tool after it asked"},
-		{grant.RefusalServiceQuestionExpired, refused, "time to answer had run out"},
-		{grant.RefusalServiceQuestionClosed, refused, "no longer holds this question"},
-		{grant.RefusalOAuthRefreshRejected, refused, "no longer accepts the connection's sign-in"},
-		{grant.RefusalStoreUnavailable, refused, "can't read its store"},
-		{grant.RefusalRequestMismatch, refused, "(request_mismatch)"},
-		{grant.RefusalGrantReplayed, refused, ""},
-		{grant.RefusalCredentialMissing, unknown, ""},
-		{grant.RefusalUpstreamError, unknown, ""},
+		{grant.RefusalUseNotPermitted, refused, "The broker doesn't permit this use", nil},
+		{grant.RefusalCredentialMissing, refused, "credential was removed or replaced", nil},
+		{grant.RefusalDefinitionChanged, refused, "changed the tool after it asked", nil},
+		{grant.RefusalServiceQuestionExpired, refused, "time to answer had run out", nil},
+		{grant.RefusalServiceQuestionClosed, refused, "no longer holds this question", nil},
+		{grant.RefusalOAuthRefreshRejected, refused, "no longer accepts the connection's sign-in", nil},
+		{grant.RefusalStoreUnavailable, refused, "can't read its store", nil},
+		{grant.RefusalRequestMismatch, refused, "(request_mismatch)", nil},
+		{grant.RefusalGrantReplayed, refused, "", nil},
+		{grant.RefusalCredentialMissing, unknown, "", nil},
+		{grant.RefusalUpstreamError, unknown, "", nil},
+		{grant.RefusalUpstreamError, brokerv1.ExecResult_FAILED, "", nil},
+		{"", 0, "broker could not be reached", kelso.New(problem.BrokerUnavailable, "")},
+		{"", 0, "", context.DeadlineExceeded},
 	} {
 		for _, read := range []bool{false, true} {
 			for _, recovery := range []bool{false, true} {
@@ -571,6 +575,9 @@ func TestARefusedAnswerWasNotSent(t *testing.T) {
 				e.router.Func = func(core.ExecRequest) (core.ExecResult, error) {
 					if answers++; recovery && answers == 1 { // the first run's answer is lost
 						return core.ExecResult{Result: &brokerv1.ExecResult{Status: unknown}}, nil
+					}
+					if tc.router != nil {
+						return core.ExecResult{}, tc.router
 					}
 					return core.ExecResult{Result: &brokerv1.ExecResult{Status: tc.status, Refusal: tc.code}}, nil
 				}
@@ -597,7 +604,7 @@ func TestARefusedAnswerWasNotSent(t *testing.T) {
 					want && (!strings.Contains(ke.Detail, tc.says) || ke.Code == problem.UnknownOutcome || strings.Contains(ke.Detail, stays) == read) {
 					t.Errorf("%s %s read %v recovery %v: %+v", tc.code, tc.status, read, recovery, ke)
 				}
-				if tc.says == "" && ke.Code != problem.UnknownOutcome {
+				if tc.says == "" && tc.status != brokerv1.ExecResult_FAILED && ke.Code != problem.UnknownOutcome {
 					t.Errorf("%s %s: an answer that may have been sent ended as %s", tc.code, tc.status, ke.Code)
 				}
 			}
