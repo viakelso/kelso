@@ -77,6 +77,11 @@ func connectProduct(p managed.ConnectPage) string {
 	return p.Brand.Name
 }
 
+// connectKelso says who it is that asks, to a person who knows only the product.
+func connectKelso(name string) string {
+	return "kelso connects accounts for " + name + ": it keeps the access to yours, and uses it only as " + name + " asks."
+}
+
 // connectFirst is the page before Start.
 func connectFirst(p managed.ConnectPage, note string) connectPage {
 	name := connectProduct(p)
@@ -90,6 +95,7 @@ func connectFirst(p managed.ConnectPage, note string) connectPage {
 		return connectFirstSealed(p, out, name)
 	}
 	out.Text = []string{
+		connectKelso(name),
 		"You'll sign in at " + p.Service + " and allow access there. Then you come back to " + name + ".",
 		"Only continue if you came here from " + name + " yourself.",
 	}
@@ -120,7 +126,8 @@ func connectFirstSealed(p managed.ConnectPage, out connectPage, name string) con
 		out.Title = "Connect your " + p.Service + " bot"
 	}
 	out.Text = []string{
-		"You'll paste a token from " + p.Service + " on the next page. Your browser encrypts it there, so that only kelso's store for credentials can read it, and " + name + " never gets it.",
+		connectKelso(name),
+		"You'll paste a token from " + p.Service + " on the next page. Your browser encrypts it before it is sent, and " + name + " never gets it.",
 		"Only continue if you came here from " + name + " yourself.",
 	}
 	if p.ReadsOnly {
@@ -151,14 +158,14 @@ func connectTyping(p managed.ConnectPage, name string, server, again bool) conne
 			}
 			out.Fields = append(out.Fields, connectField{Name: x.Key, Label: x.Label, Hint: x.Hint, Value: v})
 		}
-		out.Text = []string{"Your token will go only to this server. kelso checks the address first."}
+		out.Text = []string{"Your token will go only to this server. kelso checks the address first. Don't type the token here: its field comes next."}
 		return out
 	}
 	if again && f.Code == "" {
-		out.Note = "This page was an old one, so the token that you sent from it wasn't used. Please paste it again."
+		out.Note = "This page was an old one, so the token that you pasted there wasn't used. Please paste it again."
 	}
 	hosts := connectHosts(f.Servers)
-	out.Text = []string{"Your browser encrypts the token before it leaves this page. Only kelso's store for credentials can read it, and sends it only to " + hosts + "."}
+	out.Text = []string{"Your browser encrypts the token before it leaves this page. kelso sends it only to " + hosts + "."}
 	servers, _ := json.Marshal(f.Servers)
 	out.NeedsScript = connectNoScript
 	out.Secret = &connectSecret{Label: form.Secret.Label, Hint: form.Secret.Hint, Try: f.Try, Servers: string(servers), Other: !f.Fixed}
@@ -188,20 +195,26 @@ func connectTypedWhy(p managed.ConnectPage, name string) string {
 	if host == "" {
 		host = p.Service
 	}
+	// What to do about the server, or where the person can't choose it, about the token.
+	gone, odd := "kelso can't reach "+host+". Check the address. The server has to answer over the internet.", "Check that it is a "+p.Service+" server, and try again."
+	badCert := "The server's administrator has to correct that."
+	if f.Fixed {
+		gone, odd, badCert = "kelso can't reach "+host+" right now. Please paste the token again in a few minutes.", "Check that you copied the whole token, and try again.", "Please try again later."
+	}
 	why := map[string]string{
 		"token_rejected":           p.Service + " doesn't accept this token. Check that you copied all of it, and that it wasn't revoked and hasn't expired.",
-		"credentials_rejected":     p.Service + " doesn't accept this. Check that you copied all of it.",
+		"credentials_rejected":     p.Service + " doesn't accept this token. Check that you copied the whole token, and that it wasn't replaced by a newer one.",
 		"access_denied":            p.Service + " knows this token but doesn't let it in. Its account may be blocked, or an administrator has to allow such tokens first.",
-		"scopes_insufficient":      "This token has too few rights. Make one with the scope api, or read_api if it should only read.",
-		"server_unreachable":       "kelso can't reach " + host + ". Check the address. The server has to answer over the internet.",
-		"endpoint_unreachable":     "kelso can't find " + host + ". Check the address. The server has to answer over the internet.",
-		"certificate_invalid":      host + " has no certificate that kelso can trust, so the token wasn't sent to it. The server's administrator has to correct that.",
-		"probe_failed":             host + " gave no answer that kelso understands. Check that it is a " + p.Service + " server, and try again.",
+		"scopes_insufficient":      "This token has too few rights. Make a new one and tick api there, or read_api if it should only read.",
+		"server_unreachable":       gone,
+		"endpoint_unreachable":     "kelso can't find " + host + " on the internet. Check how you spelled it. Only a server that can be reached from the internet can be connected here.",
+		"certificate_invalid":      "The security certificate of " + host + " isn't valid, so kelso can't tell whether it is the right server, and didn't send the token to it. " + badCert,
+		"probe_failed":             host + " gave no answer that kelso understands. " + odd,
 		"submission_lost":          "The connection broke off while kelso asked " + host + ", so nobody knows whether the token works. Please paste it again.",
 		"destination_not_admitted": name + " can't connect accounts on " + host + ". Check the address, or ask " + name + "'s support to allow this server.",
 		"server_changed":           "The account was connected on another server than " + host + ". Go back to " + name + " and connect this one as a new account.",
 		"server_invalid":           "That isn't a server's address. Type only its name, such as chat.example.com. It has to work with https, and without a port.",
-		"entry_ended":              "That took too long, or kelso was restarted meanwhile. The token wasn't sent to " + host + ". Please paste it again.",
+		"entry_ended":              "That took too long, so the token wasn't sent to " + host + ". Please paste it again.",
 		"seal_mismatch":            "kelso couldn't open the encrypted token, so it wasn't sent to " + host + ". Please paste it again.",
 		"input_invalid":            "That isn't a token of " + p.Service + ". Copy it again, with nothing before or after it.",
 	}[f.Code]

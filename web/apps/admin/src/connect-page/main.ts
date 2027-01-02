@@ -23,7 +23,7 @@ export async function run(page: Document, at: Location): Promise<void> {
     if (r.ok) return (await r.json()) as Target;
     if (r.status === 409 || r.status === 404 || r.status === 403) {
       field.value = "";
-      at.replace(at.pathname); // the session went on without this page
+      at.replace(at.pathname + "?again"); // the session went on without this page, which then says that nothing was used
     }
     throw new Fault("kelso can't answer right now. Nothing was sent; please try again in a moment.");
   }

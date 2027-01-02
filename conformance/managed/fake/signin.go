@@ -42,8 +42,8 @@ var ways = map[string][]way{
 		{id: "oauth_user_no_search", description: "As yourself, to read and write, without search", asks: []string{slackRead, slackSend, slackPeople}, writes: true},
 	},
 	"gitlab": {{id: "token", description: "With an access token, also on your own GitLab server", asks: []string{
-		"With the scope api: read and change everything that the token's account can, in all its groups and projects, with code and packages",
-		"With the scope read_api: only read that", allItsRights + "GitLab, so make one with no more than is needed"}, writes: true, sealed: true}},
+		"With api ticked when you make it: read and change everything that the token's account can, in all its groups and projects, with code and packages",
+		"With only read_api ticked: only read that", allItsRights + "GitLab, so make one with no more than is needed"}, writes: true, sealed: true}},
 	"mattermost": {{id: "token", description: "With an access token", asks: []string{
 		"Read and change everything that the token's account can in Mattermost, such as messages, files and channels, private ones included",
 		allItsRights + "Mattermost, so use an account that isn't an administrator"}, writes: true, sealed: true, rights: "Everything that this account can do in Mattermost"}},

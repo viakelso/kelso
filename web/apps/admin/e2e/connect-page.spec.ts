@@ -64,6 +64,13 @@ const field = (page: Page) => page.getByLabel("Access token");
 
 test("sends the token only encrypted for the broker, with the keyboard alone", async ({ page }) => {
   const w = await serve(page);
+  await page.addInitScript(() => {
+    const submit = HTMLFormElement.prototype.submit;
+    HTMLFormElement.prototype.submit = function (this: HTMLFormElement) {
+      sessionStorage.setItem("field when sent", JSON.stringify(this.querySelector<HTMLInputElement>("#secret")!.value));
+      submit.call(this);
+    };
+  });
   await page.goto(origin + path);
   await expect(field(page)).toBeEnabled();
   await field(page).focus();
@@ -71,6 +78,7 @@ test("sends the token only encrypted for the broker, with the keyboard alone", a
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Taken" })).toBeVisible();
   expect(w.sent.join("\n")).not.toContain(secret);
+  expect(await page.evaluate(() => sessionStorage.getItem("field when sent"))).toBe('""');
   const form = new URLSearchParams(w.sent.at(-1)!.split(" ")[1]);
   expect([...form.keys()].sort()).toEqual(["do", "sealed", "try"]);
   expect(await w.open(form.get("sealed")!)).toBe(secret);
@@ -102,8 +110,24 @@ test("reads the page again when the session went on without it, and waits out a 
   w.prepare = 409;
   await page.getByRole("button").click();
   await expect.poll(() => w.reads).toBe(2);
+  expect(page.url()).toBe(`${origin}${path}?again`); // where the page says that the token wasn't used
   await expect(field(page)).toHaveValue("");
   expect(w.sent.join("\n")).not.toContain(secret);
+});
+
+// Chromium keeps no page with no-store for its back button, so the events of a browser that does are made here.
+test("leaves nothing in a page that is kept for the back button", async ({ page }) => {
+  const w = await serve(page);
+  await page.goto(origin + path);
+  await field(page).fill(secret);
+  await page.locator('input[name="sealed"]').evaluate((e: HTMLInputElement) => { e.value = "ciphertext"; });
+  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
+  await expect(field(page)).toHaveValue("");
+  await expect(page.locator('input[name="sealed"]')).toHaveValue("");
+  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false })); });
+  expect(w.reads).toBe(1);
+  await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+  await expect.poll(() => w.reads).toBe(2);
 });
 
 test("keeps the field off in a browser that can't encrypt", async ({ page }) => {

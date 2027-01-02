@@ -337,7 +337,7 @@
 			if (r.ok) return await r.json();
 			if (r.status === 409 || r.status === 404 || r.status === 403) {
 				field.value = "";
-				at.replace(at.pathname);
+				at.replace(at.pathname + "?again");
 			}
 			throw new Fault("kelso can't answer right now. Nothing was sent; please try again in a moment.");
 		}

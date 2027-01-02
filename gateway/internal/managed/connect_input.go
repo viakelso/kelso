@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -108,14 +109,18 @@ func connectForm(r store.ConnectSession, p connectPrivate) *ConnectForm {
 
 var connectHostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
+// connectTokenShape is how a GitLab token ends whose administrator chose another beginning than glpat-: a long part, perhaps two
+// characters, and a checksum with digits. It can have the form of a name, but belongs into the other field, which seals it. No
+// public name ends so: the last part of one has no digits, or begins with xn--.
+var connectTokenShape = regexp.MustCompile(`[a-z0-9-]{20}(\.[a-z0-9]{2})?\.[a-z0-9]*[0-9][a-z0-9]*$`)
+
 // connectHost is the server in what a person typed, who may have copied the address of a page there. Whether kelso may send
 // anything to it is for the broker.
 func connectHost(typed string) (string, bool) {
 	s := strings.ToLower(strings.TrimSpace(typed))
 	s, _ = strings.CutPrefix(s, "https://")
 	s, _, _ = strings.Cut(s, "/")
-	// A GitLab token can have the form of a name. It belongs into the other field, which seals it.
-	return s, len(s) <= 253 && connectHostName.MatchString(s) && !strings.HasPrefix(s, "glpat-")
+	return s, len(s) <= 253 && connectHostName.MatchString(s) && !strings.HasPrefix(s, "glpat-") && !connectTokenShape.MatchString(s)
 }
 
 // inputEdit is edit for the browser of a sealed session that waits for its person. Any other state is left alone, and the page
@@ -173,15 +178,27 @@ func (s *ConnectSessions) Renew(ctx context.Context, wsp core.WorkspaceID, id, c
 	})
 }
 
-// Target is what the browser seals for; false when try isn't what the session waits for. It changes nothing.
+// Target is what the browser seals for; false when try isn't what the session waits for. While the broker hasn't answered Renew, it is
+// check_unavailable: the same try can still go on. It changes nothing.
 func (s *ConnectSessions) Target(ctx context.Context, wsp core.WorkspaceID, id, cookie, try string) (out SealTarget, ok bool, err error) {
-	err = s.inputEdit(ctx, wsp, id, cookie, func(r *store.ConnectSession, _ *connectPrivate, in *connectInput) {
+	err = s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+		if !connectMatches(r.CookieHash, cookie) {
+			return connectLinkInvalid()
+		}
+		in := p.Input
+		if r.State != "started" || in == nil || in.Try == "" || in.Try != try {
+			return nil
+		}
+		if r.Action == "begin" {
+			return core.CheckUnavailable(errors.New("managed: the pool's broker hasn't answered yet"))
+		}
 		b, e := connectBinding(*r)
-		if e != nil || in.Try == "" || in.Try != try || len(in.Number) == 0 || !s.now().Before(in.NumberDeadline) {
-			return
+		if e != nil || r.Action != "" || len(in.Number) == 0 || !s.now().Before(in.NumberDeadline) {
+			return e
 		}
 		ok = true
 		out = SealTarget{Workspace: wsp, Broker: b.Broker, Connection: b.Connection, Slot: b.Slot, Number: in.Number, Destination: in.Destination}
+		return nil
 	})
 	if err != nil || !ok {
 		return SealTarget{}, false, err

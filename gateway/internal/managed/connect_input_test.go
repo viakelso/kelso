@@ -349,7 +349,7 @@ func TestConnectServerAddress(t *testing.T) {
 	w := newConnectWorld(t)
 	w.offersTokens()
 	y := w.typing("gitlab")
-	for _, typed := range []string{"", "localhost", "http://git.example.com", "git.example.com:8443", "a b.example.com", "user@git.example.com", "glpat-abc.01.xyz", "git_lab.example.com", strings.Repeat("a.", 127) + "com"} {
+	for _, typed := range []string{"", "localhost", "http://git.example.com", "git.example.com:8443", "a b.example.com", "user@git.example.com", "glpat-abc.01.xyz", "corp-abcdefghijklmnopqrstuvwxyz0.01.0w1x2y3zz", "corp-abcdefghijklmnopqrstuvwxyz0.0w1x2y3zz", "git_lab.example.com", strings.Repeat("a.", 127) + "com"} {
 		if f := y.server(typed); f.Code != "server_invalid" || f.Ready || len(f.Config) != 0 {
 			t.Errorf("%q: %+v", typed, f)
 		}
@@ -359,6 +359,12 @@ func TestConnectServerAddress(t *testing.T) {
 	}
 	if f := y.server("https://git.example.com/group/project"); !f.Ready || f.Config["host"] != "git.example.com" {
 		t.Errorf("%+v", f)
+	}
+	// What only looks a little like a token is a name.
+	for _, typed := range []string{"a-long-name-for-the-git-server-of-team-01.example.com", "gitlab-production-of-everybody.xn--p1ai", "01.git-server-number-0123456789.io", "git.v2.example.com"} {
+		if f := y.server(typed); !f.Ready || f.Config["host"] != typed {
+			t.Errorf("%q: %+v", typed, f)
+		}
 	}
 	// Back to the form of the server and on with another: what was typed for the first is no good for the second.
 	try, sealed := y.seal("right")
@@ -489,6 +495,20 @@ func TestConnectTypedTokenPoolAway(t *testing.T) {
 	y.settle()
 	if p := y.page(); p.State != "awaiting_completion" {
 		t.Fatalf("%+v", p)
+	}
+
+	// A number that ran out is no target any more; the page has to ask for a fresh one first.
+	y = w.typing("telegram")
+	target := func() (bool, error) {
+		_, ok, err := w.engine.Target(t.Context(), w.workspace.ID, y.s.ID, y.cookie, y.form().Try)
+		return ok, err
+	}
+	if ok, err := target(); !ok || err != nil {
+		t.Fatalf("a fresh number: %v %v", ok, err)
+	}
+	w.clock.Advance(10 * time.Minute)
+	if ok, err := target(); ok || err != nil {
+		t.Errorf("a number that ran out: %v %v", ok, err)
 	}
 
 	// Thirty minutes, whatever the person does in them.
@@ -653,7 +673,7 @@ func TestConnectTypedTokenOffers(t *testing.T) {
 func TestConnectTypedTokenIsNowhereInClear(t *testing.T) {
 	w := newConnectWorld(t)
 	w.offersTokens()
-	wrong, right := canary.New("wrong_token"), canary.New("right_token")
+	wrong, right := canary.New("wrong_token")+strings.Repeat("x", 1000), canary.New("right_token")
 	w.pool.verdicts[wrong] = "token_rejected"
 	y := w.typing("mattermost")
 	y.server("chat.example.com")
@@ -680,10 +700,20 @@ func TestConnectTypedTokenIsNowhereInClear(t *testing.T) {
 			}
 		}
 	}
+	kept := func() int {
+		return w.fix.Count(`SELECT length(transient_enc) FROM connect_sessions WHERE id = $1`, y.s.ID)
+	}
+	before := kept()
 	y.send(y.seal(wrong))
 	look("sent")
+	if with := kept(); with < before+len(wrong) {
+		t.Fatalf("%d bytes before the ciphertext and %d with it", before, with)
+	}
 	y.settle()
 	look("refused")
+	if after := kept(); after > before+len(wrong)/2 {
+		t.Errorf("the gateway keeps the ciphertext after the broker's answer: %d bytes, %d before it", after, before)
+	}
 	y.paste(right)
 	look("accepted")
 	y.finish()
