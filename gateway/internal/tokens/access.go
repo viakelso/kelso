@@ -283,9 +283,16 @@ var (
 	errAccessExpired = kelso.New(problem.AuthorizationExpired,
 		"this access has reached the end chosen for it, or the greatest age that this kelso allows; "+wayBack+
 			". Who runs kelso sets that age with KELSO_ACCESS_AGE_MAX")
-	// errNothingLeft is a lineage whose effective constraints allow nothing.
-	errNothingLeft = kelso.Wrap(problem.Unauthenticated, core.ErrNothingAllowed, "constraints allow nothing")
 )
+
+// nothingLeft refuses a lineage whose effective constraints allow nothing. The answer is the same whatever else is true of it; only
+// the cause, which no caller is told, says whether it has ended for another reason (nil: it hasn't).
+func nothingLeft(ended error) error {
+	if ended == nil {
+		ended = core.ErrNothingAllowed
+	}
+	return kelso.Wrap(problem.Unauthenticated, ended, "constraints allow nothing")
+}
 
 // rooted reports whether the chain may start where it does: at a person, or at an agent of the workspace by itself. Such an agent
 // has its own access and no app: an app acts for a person only. An app that manages the workspace vouches for the people in it,
@@ -310,6 +317,8 @@ func (l *lineage) rooted(st core.Standing) bool {
 // A family exchanged from another one of the same principal (05 Resource exchange) stands for the use of it: what ends the
 // one above alone doesn't count, so a client that renews only the exchanged token keeps its access. An agent's family has
 // another principal and doesn't stand for its parent's.
+//
+// A lineage that only reaches nothing for now is returned too, with core.ErrNothingAllowed as the cause of its refusal.
 func (s *Service) loadLineage(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, fam string, st core.Standing) (*lineage, error) {
 	return s.lineageOf(ctx, q, wsp, fam, st, false)
 }
@@ -400,20 +409,28 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 	if len(l.chain) > MaxChainLen {
 		return nil, errRevoked
 	}
+	first := rows[len(rows)-1] // the key a token was issued with counts for all that was derived from it
+	revoked, refusal := st.Check(core.ManagedSide{App: core.AppID(first.Manager), History: first.History,
+		Kid: deref(first.ManagedKid), NoUser: noUser})
 	// The intersection along the chain allows nothing (an ancestor was narrowed away from this family): the
 	// family can't do anything, so it is refused like a revoked one. One that follows bundles reaches something again once they
 	// hold something, so it lives on without a connection.
 	if l.eff.nothing(l.follows) {
-		return nil, errNothingLeft
+		switch {
+		case revoked || noUser:
+			return nil, nothingLeft(errRevoked)
+		case over != nil:
+			return nil, nothingLeft(over)
+		case disabled:
+			return nil, nothingLeft(errUserDisabled)
+		}
+		return l, nothingLeft(nil)
 	}
 	if l.root.Kind() == ids.KindAgent {
 		if err := l.withGivenMay(ctx, q); err != nil {
 			return nil, err
 		}
 	}
-	first := rows[len(rows)-1] // the key a token was issued with counts for all that was derived from it
-	revoked, refusal := st.Check(core.ManagedSide{App: core.AppID(first.Manager), History: first.History,
-		Kid: deref(first.ManagedKid), NoUser: noUser})
 	switch {
 	case revoked:
 		return nil, errRevoked
@@ -731,16 +748,26 @@ func (s *Service) Standing(ctx context.Context, wsp core.WorkspaceID, family cor
 	var p core.Principal
 	st := s.standing(ctx, wsp)
 	err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-		l, err := s.lineageOf(ctx, q, wsp, string(family), st, true)
-		if err != nil {
-			return err
-		}
-		p, err = s.standsNow(ctx, q, l, st, func(ws *store.WorkSession) error {
+		open := func(ws *store.WorkSession) error {
 			if ws != nil && ws.ClosedAt != nil {
 				return errRevoked
 			}
 			return nil
-		})
+		}
+		l, err := s.lineageOf(ctx, q, wsp, string(family), st, true)
+		if errors.Is(err, core.ErrNothingAllowed) { // whether its session was closed counts all the same
+			ws, over := s.enterSession(ctx, q, l)
+			if over == nil {
+				over = open(ws)
+			}
+			if over != nil {
+				return over
+			}
+		}
+		if err != nil {
+			return err
+		}
+		p, err = s.standsNow(ctx, q, l, st, open)
 		return err
 	})
 	if err != nil {

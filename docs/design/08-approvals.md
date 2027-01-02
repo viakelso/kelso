@@ -154,6 +154,8 @@ Declared reads retain their separate audit ids and grants. The log records actio
 agreement to this use of the account is withdrawn, the question is cancelled with the reason and its place at the broker
 is freed. This is so for both forms of question. A right, a role or a rule that changes doesn't cancel it, and neither does
 taking away a connection, even the only one: each can change back before the deadline, and counts when the answer is to be sent.
+An access that reaches nothing for now still ends its questions when its person is disabled, its time runs out or the
+agreement is withdrawn.
 
 ### A question on a live session
 

@@ -67,17 +67,13 @@ func (s *Service) withdrawn(ctx context.Context, rec record) (code, why string, 
 		_, err = s.cfg.Standing(ctx, rec.workspace(), core.FamilyID(rec.row.FamilyID))
 	}
 	switch got := kelso.CodeOf(err); {
-	case err == nil:
-	case errors.Is(err, core.ErrNothingAllowed):
-		return "", "", nil
+	case err == nil, errors.Is(err, core.ErrNothingAllowed):
+	case errors.Is(err, kelso.New(problem.UserDisabled, "")): // also as the cause of an access that reaches nothing
+		return CodeAccessEnded, "the user the call was made for is disabled", nil
 	case problem.TokenRefused(got):
 		return CodeAccessEnded, "the access of the one who made the call was removed or has ended", nil
-	case got == problem.UserDisabled:
-		return CodeAccessEnded, "the user the call was made for is disabled", nil
 	case got == problem.Internal || got == problem.Transient:
 		return "", "", err
-	default:
-		return "", "", nil
 	}
 	err = s.tx(ctx, rec.workspace(), func(q *store.Queries) error { return consents.Kept(ctx, q, rec.workspace(), rec.origin()) })
 	if no := (*kelso.Error)(nil); errors.As(err, &no) && no.Code == problem.UseNotPermitted {
