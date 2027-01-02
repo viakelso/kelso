@@ -182,17 +182,34 @@ func (s *State) chooseCap(choice capChoice) error {
 	return err
 }
 
+// keepsCeiling reports whether rec, as it is stored, keeps its ceiling when its account signs in, whatever the cap is now. One
+// that is connected does, also when its credential has expired and is replaced. So does one whose account the host named. Where
+// the credential was destroyed, the person disconnected, and what is connected next is new.
+func (s *State) keepsCeiling(tx *store.Tx, rec brokerlocal.ConnectionRecord) bool {
+	return !s.st.TakesOrders() || rec.Account != "" && (inUse(tx, rec.ID) || tx.PinIsGiven(rec.ID))
+}
+
+// CutAtSignIn reports whether the next sign-in over the gateway cuts a connection's ceiling to the creation cap.
+func (s *State) CutAtSignIn(con string) (cut bool, err error) {
+	err = s.st.View(func(tx *store.Tx) error {
+		rec, ok, err := tx.Record(con)
+		cut = err == nil && ok && !s.keepsCeiling(tx, rec)
+		return err
+	})
+	return cut, err
+}
+
 // withinCap keeps a connection that gets an account within the cap as it is now: the host can have narrowed it since the connection
-// was made. One that is connected keeps its ceiling, also when its credential has expired and is replaced. So does one whose
-// account the host named. Where the credential was destroyed, the person disconnected, and what is connected next is new.
+// was made. It goes by the stored record, so it comes before anything of the sign-in is written.
 func (s *State) withinCap(tx *store.Tx, rec brokerlocal.ConnectionRecord) (brokerlocal.ConnectionRecord, error) {
-	if !s.st.TakesOrders() {
-		return rec, nil
-	}
 	before, ok, err := tx.Record(rec.ID)
-	if err != nil || !ok || before.Account != "" && (inUse(tx, rec.ID) || tx.PinIsGiven(rec.ID)) {
+	if err != nil || !ok || s.keepsCeiling(tx, before) {
 		return rec, err
 	}
+	return s.cutToCap(tx, rec)
+}
+
+func (s *State) cutToCap(tx *store.Tx, rec brokerlocal.ConnectionRecord) (brokerlocal.ConnectionRecord, error) {
 	h, ok, err := s.settingsNow(tx)
 	if err != nil || !ok {
 		return rec, err

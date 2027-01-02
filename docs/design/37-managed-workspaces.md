@@ -1792,7 +1792,9 @@ flag new accounts are read only, and the command says so and names the flag.
 - **The host can give one store a cap of its own,** wider or narrower, which then counts whatever the app's becomes. `settings apply` in the
   store's folder does that when it changes the cap. It takes the settings as a whole, so a cap that is the same as before may only have
   been passed on: then it stays as it was whose cap counts, and `settings apply --own-cap` keeps the present one for this store.
-  `settings apply --follow-app` goes back to the app's. Each of them says which one counts now. The store keeps its own cap in its own
+  `settings apply --follow-app` goes back to the app's. Each of them says which one counts now. Settings that
+  were saved while the app was open and are applied after it was closed differ from what counts, so they give the store its own wide
+  cap. The store keeps its own cap in its own
   file, so an [older store brings back an older one](#after-a-restore).
 - **What the gateway narrows in a store's settings counts beside the app's cap,** so it can't keep open what the host closes. It can hold
   more back than was meant: narrowed while the app was read only, the store stays read only. `--follow-app` ends that too.
@@ -1804,7 +1806,8 @@ flag new accounts are read only, and the command says so and names the flag.
   again either: its [limit](#the-account-keeps-its-limit) stays. The host opens one with `ceiling apply --connection … --allow-changes` in
   the store's folder, while it is connected. A connection whose credential expired or was refused is still connected, and keeps its
   ceiling when the person signs in again. One whose credential was destroyed is not: what is connected there next is within the present
-  cap, unless the host named the account itself (`connection set --account`).
+  cap, unless the host named the account itself (`connection set --account`). Naming an account again that kelso already knows by its
+  stable id doesn't count as that.
 - **Closing it counts at once for new accounts,** also for a connection that waits for its sign-in and for a sign-in that is under way: it
   goes through and ends with a connection within the present cap.
   An account that is connected goes on as it is until it is disconnected, or until the host narrows it.

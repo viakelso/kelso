@@ -129,9 +129,12 @@ func ceilingApplied(a *app, rec brokerlocal.ConnectionRecord, noMax bool) ceilin
 	}
 	hosts, notes := fileHostsOf(a, rec)
 	if noMax {
-		notes = append(notes, "max_file_bytes is absent, so the manifest's files.max_bytes applies; that is wider than "+
-			"the creation cap's, and the gateway can't put a credential to this connection over the tunnel "+
-			"(widening_requires_local) until max_file_bytes is set at most to the cap's")
+		note := "max_file_bytes is absent, so the manifest's files.max_bytes applies; that is wider than the creation cap's"
+		if !a.state.Store().TakesOrders() {
+			note += ", and the gateway can't put a credential to this connection over the tunnel " +
+				"(widening_requires_local) until max_file_bytes is set at most to the cap's"
+		}
+		notes = append(notes, note)
 	}
 	out.FileHostsAccepted, out.Notice = hosts, strings.Join(notes, ". ")
 	return out
@@ -139,7 +142,8 @@ func ceilingApplied(a *app, rec brokerlocal.ConnectionRecord, noMax bool) ceilin
 
 // changesAllowed is the answer of `ceiling apply --allow-changes`: as ceilingApplied, and that uploads stay off where the
 // ceiling leaves no second slot for them. A connection without an account that is wider than the creation cap gets its first
-// one on this host only (06), so the answer says that before a sign-in in the browser fails.
+// one on this host only (06), so the answer says that before a sign-in in the browser fails. In a managing app's store the sign-in
+// goes through and cuts the connection to the cap (37), also one that was disconnected.
 func changesAllowed(a *app, rec brokerlocal.ConnectionRecord) ceilingAppliedJSON {
 	st, err := a.state.Settings()
 	out := ceilingApplied(a, rec, err == nil && rec.Ceiling.MaxFileBytes == nil && st.CreationCap.MaxFileBytes != nil)
@@ -160,10 +164,21 @@ func changesAllowed(a *app, rec brokerlocal.ConnectionRecord) ceilingAppliedJSON
 	if m, ok := a.state.Manifests().Get(rec.Connector, rec.Major); ok {
 		most = m.Manifest.FileMaxBytes()
 	}
-	if err == nil && rec.Account == "" && brokerlocal.WiderThanCap(st.CreationCap, rec.Ceiling, most) {
-		notes := []string{"no account is connected yet, and this connection may now do more than a new one here, so the browser can't " +
-			"connect its first account. Connect it on this host: kelso-broker credential set --connection " + rec.ID +
-			" --slot default, or kelso-broker oauth start --connection " + rec.ID + ". Or make it read only again in the browser"}
+	managed := a.state.Store().TakesOrders()
+	signsIn := rec.Account == ""
+	if managed {
+		if cut, cerr := a.state.CutAtSignIn(rec.ID); cerr == nil {
+			signsIn = cut
+		}
+	}
+	if err == nil && signsIn && brokerlocal.WiderThanCap(st.CreationCap, rec.Ceiling, most) {
+		notes := []string{"no account is connected now, and this connection may do more than a new one here. The next sign-in cuts it to the " +
+			"creation cap. To open it, run this again once the account is connected: kelso-broker ceiling apply --connection " + rec.ID + " --allow-changes"}
+		if !managed {
+			notes = []string{"no account is connected yet, and this connection may now do more than a new one here, so the browser can't " +
+				"connect its first account. Connect it on this host: kelso-broker credential set --connection " + rec.ID +
+				" --slot default, or kelso-broker oauth start --connection " + rec.ID + ". Or make it read only again in the browser"}
+		}
 		if out.Notice != "" {
 			notes = append(notes, out.Notice)
 		}

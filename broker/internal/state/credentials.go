@@ -337,6 +337,8 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 		}
 		next := cur
 		if id != "" {
+			// Asked first: what follows forgets that the host named the account.
+			cut := pool && c.Source != SourceLocal && !s.keepsCeiling(tx, cur)
 			switch cur.Account {
 			case "", id:
 			case acct.Earlier:
@@ -405,8 +407,8 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 				if err != nil {
 					return err
 				}
-				if c.Source != SourceLocal {
-					if next, err = s.withinCap(tx, next); err != nil {
+				if cut {
+					if next, err = s.cutToCap(tx, next); err != nil {
 						return err
 					}
 				}

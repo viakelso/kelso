@@ -228,3 +228,22 @@ func TestASignInEndsWithinThePresentCap(t *testing.T) {
 		}
 	}
 }
+
+// The service's answer moves a pin to the account's stable id, and the host's word about the account goes along.
+func TestAnAccountTheHostNamedKeepsTheCeilingWhenItsIDMoves(t *testing.T) {
+	p := newPool(t)
+	con, account := p.add(nil), theAccount
+	if _, err := p.st.LocalEditConnection(context.Background(), con, state.LocalEdit{Account: &account}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.st.LocalEditSettings(context.Background(), func(st *brokerlocal.BrokerSettings) bool {
+		st.CreationCap = brokerlocal.DefaultCreationCap()
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.steady()
+	p.mustSignIn(con)
+	p.wantPin(con, steadyAccount)
+	p.want(con, brokerlocal.AccessReadWrite, "named by the host")
+}

@@ -3,6 +3,7 @@ package outbound_test
 import (
 	"crypto/sha256"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -46,6 +47,39 @@ func (w *hostWorld) connectStaged(con, session string) *brokerv1.StagingResult {
 	return stagedResult(w.t, w.stagingCall(nextStageAction(a, grant.OpStagingActivate)), "activated")
 }
 
+// connectAtOnce signs in over the tunnel without staging.
+func (w *hostWorld) connectAtOnce(con string) {
+	w.t.Helper()
+	begun := w.credential(w.t, con, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthBegin, Slot: "default"}, nil)
+	if begun.Status != brokerv1.ExecResult_OK {
+		w.t.Fatalf("begin: %s", begun)
+	}
+	code, st := w.consent(begun.GetCredential().AuthorizeUrl)
+	sh := sha256.Sum256([]byte(st))
+	if r := w.credential(w.t, con, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthComplete, Slot: "default", OauthState: st, OauthCode: code}, sh[:]); r.Status != brokerv1.ExecResult_OK {
+		w.t.Fatalf("complete: %s", r)
+	}
+}
+
+// Who the host named may have what the host gave the connection, whatever the cap is, by either way to sign in.
+func TestAnAccountTheHostNamedKeepsTheCeiling(t *testing.T) {
+	for _, way := range []string{"staged", "at once"} {
+		t.Run(way, func(t *testing.T) {
+			w := stagingWorld(t)
+			con := w.writable()
+			account := strconv.Itoa(fakes.GitHubUserID)
+			_, err := w.state.LocalEditConnection(w.ctx, con, state.LocalEdit{Account: &account})
+			must(t, err)
+			if way == "staged" {
+				w.connectStaged(con, "cse_named")
+			} else {
+				w.connectAtOnce(con)
+			}
+			w.has(con, brokerlocal.AccessReadWrite)
+		})
+	}
+}
+
 // The host closes writing between the connection's creation and its sign-in, or during the sign-in. Either way it goes through and
 // ends within the cap, and says so.
 func TestASignInAfterTheCapWasNarrowed(t *testing.T) {
@@ -87,15 +121,7 @@ func TestADestroyedConnectionComesBackWithinTheCap(t *testing.T) {
 					t.Error("the result doesn't say that it is limited")
 				}
 			} else {
-				begun := w.credential(t, con, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthBegin, Slot: "default"}, nil)
-				if begun.Status != brokerv1.ExecResult_OK {
-					t.Fatalf("begin: %s", begun)
-				}
-				code, st := w.consent(begun.GetCredential().AuthorizeUrl)
-				sh := sha256.Sum256([]byte(st))
-				if r := w.credential(t, con, usrA, &brokerv1.CredentialAction{Op: state.OpOAuthComplete, Slot: "default", OauthState: st, OauthCode: code}, sh[:]); r.Status != brokerv1.ExecResult_OK {
-					t.Fatalf("complete: %s", r)
-				}
+				w.connectAtOnce(con)
 			}
 			w.has(con, brokerlocal.AccessRead)
 		})
