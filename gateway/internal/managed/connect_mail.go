@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"viakelso.com/kelso/pkg/mailwire"
 )
 
 // MailProvider is what the pool's broker says of a provider of mailboxes (api/manifests/mail/providers.json): hints for the
@@ -29,16 +31,16 @@ const (
 	inputLoginInvalid    = "login_invalid"        // or no login name
 	inputPortInvalid     = "port_invalid"         // or no port
 	inputServersNeeded   = "servers_needed"       // nobody knows the address's servers, so the person names them
+	inputSenderInvalid   = "sender_invalid"       // what was typed as the address to send from is none
+	inputSenderNeeded    = "sender_needed"        // the login is no address, so nobody knows which one to send from
 	inputPasswordRefused = "password_unavailable" // the provider takes no passwords
 )
 
-// Microsoft takes no password over IMAP any more, and no app password: https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online
-// for Microsoft 365, and the source of the providers' row microsoft-personal for the rest. An organisation's address doesn't
-// show that its mail is there, so its server does.
-var (
-	microsoftMail    = []string{".office365.com", ".outlook.com", ".office.com"}
-	microsoftTenants = ".onmicrosoft.com"
-)
+// noPasswordsAt says that mail at a host is Microsoft's. Microsoft takes no password over IMAP any more, and no app password:
+// https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online
+// for Microsoft 365, and the source of the providers' row microsoft-personal for the rest. An organisation's address doesn't show
+// that its mail is there, so its server does.
+func noPasswordsAt(host string) bool { return mailwire.Microsoft(host) }
 
 const maxMailLogin = 320 // 64 before the @ and 255 behind it (RFC 5321)
 
@@ -54,7 +56,7 @@ func mailConfig(typed map[string]string, providers []MailProvider) (config map[s
 		config = map[string]string{"login": login}
 		i := slices.IndexFunc(providers, func(p MailProvider) bool { return slices.Contains(p.Domains, domain) })
 		switch {
-		case i >= 0 && providers[i].NoPasswords || strings.HasSuffix(domain, microsoftTenants):
+		case i >= 0 && providers[i].NoPasswords || noPasswordsAt(domain):
 			return config, inputPasswordRefused, ""
 		case i < 0:
 			return config, inputServersNeeded, ""
@@ -99,7 +101,18 @@ func mailConfig(typed map[string]string, providers []MailProvider) (config map[s
 	}
 	server("imap", "reading", "993", "143")
 	server("smtp", "sending", "465", "587")
-	if slices.ContainsFunc(microsoftMail, func(s string) bool { return strings.HasSuffix(config["imap_host"], s) }) {
+	domain, address := mailDomain(login)
+	if from := strings.TrimSpace(typed["from"]); strings.TrimSpace(typed["smtp_host"]) != "" {
+		switch _, ok := mailDomain(from); {
+		case from == "" && !address && config["login"] != "":
+			wrong(inputSenderNeeded, "sending")
+		case from != "" && (!ok || mailwire.CheckAddress(from) != nil):
+			wrong(inputSenderInvalid, "sending")
+		case from != "" && !strings.EqualFold(from, login):
+			config["from"] = from
+		}
+	}
+	if noPasswordsAt(config["imap_host"]) || address && noPasswordsAt(domain) {
 		wrong(inputPasswordRefused, "")
 	}
 	return config, code, part

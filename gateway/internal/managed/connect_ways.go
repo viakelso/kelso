@@ -93,7 +93,8 @@ var connectWays = map[string][]SignInWay{
 			{Key: "imap_tls", Label: "Encryption for reading"},
 			{Key: "smtp_host", Label: "Server for sending (SMTP)", Hint: "Its name, such as smtp.example.com. Leave it empty to connect the mailbox without sending."},
 			{Key: "smtp_port", Label: "Port for sending", Hint: "Leave it empty for the usual one: 465, or 587 with STARTTLS"},
-			{Key: "smtp_tls", Label: "Encryption for sending"}},
+			{Key: "smtp_tls", Label: "Encryption for sending"},
+			{Key: "from", Label: "Address to send from", Hint: "Leave it empty if your login is that address."}},
 			Secret: SignInField{Label: "Password or app password"}, Rights: "Everything that your password allows in this mailbox"}}},
 	"mattermost": {{ID: "token", Description: "With an access token", AsksFor: []string{
 		"Read and change everything that the token's account can in Mattermost, such as messages, files and channels, private ones included",

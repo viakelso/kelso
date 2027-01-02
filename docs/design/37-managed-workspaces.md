@@ -802,7 +802,9 @@ IMAP and, if the person wants it, sending by SMTP with the same login and passwo
   wants it, the page asks for the servers, ports and encryption.
 - **Microsoft's mail doesn't work:** Outlook.com, Hotmail, Live and Microsoft 365 take no passwords over IMAP any more, not even app passwords. The page
   says so from the start, and again for such an address or server before anybody can type a password.
-- **Without a server for sending** the connection can only read and sort mail; a send is refused.
+- **Without a server for sending** the connection can read, sort and delete mail; a send is refused.
+- **A login that isn't an address** can send only with an address to send from, which the page then asks for.
+- **The product learns the address,** as `account_label`. The first page says so.
 - **A password has all rights of the mailbox**, and kelso's own limits hold as for a token.
 - **The pool's host admits mail servers** too, with the service `mail`; until then `not_offered` is `needs_operator`.
 
@@ -1155,7 +1157,8 @@ OAuth's product/shared app and `no_oauth_app`/`app_needs_servers` reasons retain
 Mail's sealed `password` method uses one login and password for IMAP and optional SMTP. Reading alone leaves
 `smtp_host` absent. A form must say: “Sending uses the same login and password as reading. A separate SMTP login
 or password is not supported yet.” Each try's config contains only `imap_host`, `imap_port`, `imap_tls`, `smtp_host`,
-`smtp_port`, `smtp_tls` and `login`. The broker resolves and validates a private candidate record/fence; preparation
+`smtp_port`, `smtp_tls`, `login` and `from`, one address, which may be absent. Without it the sender is the login, and the
+connection's own `from` stays. An explicit reconnect can't change it. The broker resolves and validates a private candidate record/fence; preparation
 and staging do not change the live connection. Activation copies only these form fields to the canonical connection,
 keeping its other settings, owner and ceiling. A changed live starting point or reconnect's server/login/TLS pin is
 refused; a retry uses a new try id to correct the server as well as the password. Reusing an id with different config
@@ -1192,8 +1195,8 @@ non-secret server/port/TLS `config`, primary-documentation `source`, optional `p
 `password_unavailable`, and `setup_help_url`/`imap_must_be_enabled`. The gateway matches the lower-case domain itself,
 prefills full-address login and editable servers, and shows the destination before sealing. Suggestions never grant
 admission. The table covers Gmail, Fastmail, iCloud, Yahoo, GMX, WEB.DE and Microsoft personal addresses. Microsoft
-personal password sign-in is unavailable: that row has no servers and warns before password entry; manual server
-entry remains possible. GMX and WEB.DE need IMAP enabled first. Sources and help links ship with the broker.
+personal password sign-in is unavailable: that row has no servers and warns before password entry, and the page refuses
+the servers too. GMX and WEB.DE need IMAP enabled first. Sources and help links ship with the broker.
 
 `StagingInputResult.mail_provider` names a row only when the login domain and actual IMAP and optional SMTP settings
 match its defaults; custom servers have no provider association there. The gateway's page goes by the server for reading, so that an
@@ -2532,7 +2535,7 @@ wrong field. Only such a slip brings a token to the gateway in clear, and the pa
 
 | Limit | Value | Protects | Who can change it |
 |---|---|---|---|
-| tokens or passwords that reach the service | 5 a session | accounts from guessing | nobody; it is the broker's |
+| tokens or passwords that reach the service | 5 a session | accounts from guessing, within that session only | nobody; it is the broker's |
 | questions to the broker about a server or a number | 40 a session, then `tries_exhausted` | kelso's host, from being used to search for other servers | nobody yet |
 | time | 30 minutes from the click | the staged attempt | nobody; the broker counts its own |
 | length of a token or password | 4 KiB | kelso's host, from storing more for a session | nobody yet |
@@ -2540,23 +2543,29 @@ wrong field. Only such a slip brings a token to the gateway in clear, and the pa
 These hold beside the page's limit for strangers and the host's admission of servers. The two marked "yet" protect only whoever
 runs kelso, so each is one constant that a host's setting can replace later.
 
-**Open:** nothing limits how many sessions one person starts, so the 40 questions hold for a session, not for a person. What could be
-found out so is [in the threat model](04-threat-model.md#an-app-that-runs-managed-workspaces).
+**Open:** nothing limits how many sessions one person starts, so the 40 questions and the 5 tries hold for a session, not for a
+person. Nobody guesses a token, but a mail password can be guessed, and the person types any address: with many sessions somebody
+can try known passwords on the mailboxes of others. Until kelso limits that across sessions, only the mail provider does, and it would block the
+pool's host. What else could be found out so is [in the threat model](04-threat-model.md#an-app-that-runs-managed-workspaces).
 
 #### The form for a mailbox
 
 It is the same form with the same script, limits and rules. What differs:
 
-- **`do=server` has `login` alone, or also** `imap_host`, `imap_port`, `imap_tls`, `smtp_host`, `smtp_port` and `smtp_tls`. With the login
+- **`do=server` has `login` alone, or also** `imap_host`, `imap_port`, `imap_tls`, `smtp_host`, `smtp_port`, `smtp_tls` and `from`. With the login
   alone the gateway looks for its domain among the providers that the pool reported. No other server is asked, and none learns the
   address: there is no lookup of autoconfiguration, MX records or the like, and kelso doesn't guess names from the domain.
 - **What the gateway checks itself:** a mail address where there are no servers, else any login of one line that doesn't look like a password; a server's name; a port
   from 1 to 65535, where empty means the usual one; and `starttls` or TLS from the start, never without. A field that isn't valid
   is not kept or shown again. Whether a server may be used is for the broker, which looks at its name, port and protocol.
   A login looks like a password if it is no address and has blanks, or is four groups of four letters with hyphens. Sixteen letters in
-  one piece pass, since they can be a name.
-- **Microsoft's servers for reading** are refused here, before the broker is asked, since an organisation's address doesn't show that its
-  mail is there ([Microsoft's announcement](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online)).
+  one piece pass, since they can be a name. **Another password in the wrong field gets through:** typed as the login it is kept for the session and
+  shown, and one with a dot, such as `hunter.two`, can pass as a server, whose name the pool's host then looks up in DNS, in clear. The page warns at both fields.
+- **Who sends:** the login, if it is an address. If it isn't and there is a server for sending, `from` is needed: the page asks for it, shows it
+  before and after the password, and the broker writes it into the connection. Whether the mailbox may send from it is for its provider.
+- **Microsoft's addresses and servers** are refused here, before the broker is asked: `outlook`, `hotmail` and `live` directly under a public suffix, such
+  as `hotmail.de` and `live.co.uk` but not `live.example.org`, and `msn.com`, `office.com`, `office365.com` and `onmicrosoft.com`, each with what
+  is below it. An organisation's own address doesn't show that its mail is there, but its server for reading does ([Microsoft's announcement](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online)).
 - **The password is taken as it was typed:** blanks at either end and letters of every language belong to it. Only a line break, a
   zero byte and more than 4 KiB of UTF-8 are refused. It is tried for reading first and then for sending, and the page says which of the two failed.
 - **The page shows the login, and each server with its port**, before the password can be typed, as the broker named them. The script

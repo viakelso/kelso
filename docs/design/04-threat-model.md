@@ -316,6 +316,11 @@ but nothing limits how many sessions a person starts. For mail
 these questions name a port too. Public admission covers only the usual ports of mail, so that strangers can't use the pool's host to
 find the open ports of others.
 
+**Mail passwords can be guessed,** unlike tokens. Whoever can connect an account in a product can type any address, and the five
+tries count for one session. With many sessions they can try leaked or common passwords on the mailboxes of others, from the address of the pool's host.
+Only the provider's own limits stand against that today, and it would block the pool's host. A limit across sessions is open
+([37](37-managed-workspaces.md#the-form-for-a-token)).
+
 To find a mailbox's servers the gateway looks only at the domain of its address, in a table of its own, and asks nobody.
 
 ### A gateway that serves several workspaces

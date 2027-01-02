@@ -82,6 +82,12 @@ func TestMailReconnectPreservesTheOldCredentialAndCanonicalSettings(t *testing.T
 				if got := w.stagingCall(changed); got.Refusal != grant.RefusalBindingMismatch {
 					t.Fatalf("reconnect moved a server: %s", got.Refusal)
 				}
+				changed = w.action(t, "cse_mail_wrong_sender", false)
+				changed.StagingBegin.Reconnect = rec.ID
+				changed.StagingInput.Config["from"] = "other@example.test"
+				if got := w.stagingCall(changed); got.Refusal != grant.RefusalBindingMismatch {
+					t.Fatalf("reconnect moved the sender: %s", got.Refusal)
+				}
 			}
 			newer := sealInput(t, w.hostWorld, w.key, next, entry, w.srv.Password)
 			stagedResult(t, w.stagingCall(newer), "staged")

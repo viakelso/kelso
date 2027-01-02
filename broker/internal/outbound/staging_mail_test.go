@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -55,7 +56,10 @@ func stagedMailWorldOptions(t *testing.T, options fakes.MailOptions, now func() 
 	t.Helper()
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	must(t, err)
-	srv, err := fakes.NewMailServer(func() fakes.MailOptions { options.Password = canary.New("staged-mail"); return options }())
+	srv, err := fakes.NewMailServer(func() fakes.MailOptions {
+		options.Password = " " + canary.New("staged pässword") + " "
+		return options
+	}())
 	must(t, err)
 	t.Cleanup(srv.Close)
 	// The usual ports, which lead to the test server's.
@@ -222,8 +226,18 @@ func TestMailServersAreChosenWithTheStagedPassword(t *testing.T) {
 	}
 	a := w.action(t, "cse_later", false)
 	a.Staging.Connection = id
+	a.StagingInput.Config["from"] = "anna@example.test, not an address"
+	if r := w.stagingCall(a); r.GetRefusal() != "input_invalid" {
+		t.Fatalf("a sender that is no address: %s", r)
+	}
+	a.StagingInput.TryId, a.StagingInput.Config["from"] = "second", "anna@example.test"
 	submit := sealInput(t, w.hostWorld, w.key, a, stagedResult(t, w.stagingCall(a), "begun"), w.srv.Password)
 	stagedResult(t, w.stagingCall(submit), "staged")
 	stagedResult(t, w.stagingCall(inputNext(submit, grant.OpStagingActivate)), "activated")
 	must(t, w.list(t, id))
+	rec, _, err := w.state.Record(id)
+	must(t, err)
+	if got := mailwire.Senders(rec.Config); !slices.Equal(got, []string{"anna@example.test"}) {
+		t.Errorf("sends from %q", got)
+	}
 }

@@ -383,7 +383,7 @@ func TestSignInOffersIncludeOnlyImplementedSealedMethodsForTheEnrolledProduct(t 
 			t.Fatal(err)
 		}
 		row := offers.Offers[0]
-		if row.Connector != "mail" || row.Authorization != "password" || row.Method != "sealed" || row.Reason != policy.want || len(row.MailProviders) != 7 {
+		if row.Connector != "mail" || row.Authorization != "password" || row.Method != "sealed" || row.Reason != policy.want || len(row.MailProviders) != 8 {
 			t.Fatalf("mail offer: %s", row)
 		}
 	}

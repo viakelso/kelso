@@ -21,7 +21,7 @@ const (
 	connectOneLogin  = "Sending uses the same login and password as reading. A separate SMTP login or password is not supported yet."
 )
 
-var connectMailNames = map[string]string{"gmail": "Google", "fastmail": "Fastmail", "icloud": "iCloud", "yahoo": "Yahoo", "gmx": "GMX", "web-de": "WEB.DE"}
+var connectMailNames = map[string]string{"gmail": "Google", "fastmail": "Fastmail", "icloud": "iCloud", "yahoo": "Yahoo", "gmx": "GMX", "gmx-com": "GMX", "web-de": "WEB.DE"}
 
 // connectService is the service in the middle of a sentence; for a mailbox that is its provider, whoever it is.
 func connectService(p managed.ConnectPage) string {
@@ -43,7 +43,7 @@ func connectYours(p managed.ConnectPage) string {
 func connectFirstMail(p managed.ConnectPage, out connectPage, name string) connectPage {
 	out.Text = []string{
 		connectKelso(name),
-		"You'll type your mail address and then the password of your mailbox, or an app password. Your browser encrypts the password before it is sent, and " + name + " never gets it.",
+		"You'll type your mail address and then the password of your mailbox, or an app password. Your browser encrypts the password before it is sent, and " + name + " never gets it. " + name + " learns the mail address.",
 		"Only continue if you came here from " + name + " yourself.",
 		connectMicrosoft,
 	}
@@ -74,6 +74,8 @@ func connectMailFields(p managed.ConnectPage, out connectPage, view string) conn
 			c.Options = []connectOption{{"implicit", "TLS from the start", c.Value != "starttls"}, {"starttls", "STARTTLS", c.Value == "starttls"}}
 		case "smtp_host":
 			c.Required = false
+		case "from":
+			c.Mode, c.Required = "email", false
 		}
 		out.Fields = append(out.Fields, c)
 		if !all {
@@ -114,6 +116,13 @@ func connectMailPassword(p managed.ConnectPage, out connectPage) connectPage {
 	if x := f.Provider; x != nil {
 		who := connectMailName(f)
 		switch {
+		case x.ID == "fastmail" && x.PasswordHelp != "":
+			out.Secret.Hint = "Fastmail doesn't take your usual password here. Make an app password for kelso and paste that. Its Basic plan has no access by IMAP."
+			out.Secret.Link, out.Secret.LinkLabel = x.PasswordHelp, "How to make one"
+		case x.AppPassword && x.PasswordHelp != "" && x.IMAPMustBeEnabled && x.SetupHelp != "":
+			out.Secret.Hint = "In the settings of your mailbox at " + who + ", access by IMAP has to be turned on first. " + who + " also has app passwords: use one, because you can take it back there without changing your own password."
+			out.Secret.Link, out.Secret.LinkLabel = x.SetupHelp, "How to turn it on"
+			out.Secret.More, out.Secret.MoreLabel = x.PasswordHelp, "How to make an app password"
 		case x.AppPassword && x.PasswordHelp != "":
 			out.Secret.Hint = who + " may refuse your usual password here. Then make an app password for kelso and paste that."
 			out.Secret.Link, out.Secret.LinkLabel = x.PasswordHelp, "How to make one"
@@ -147,6 +156,9 @@ func connectMailFacts(p managed.ConnectPage) []connectFact {
 		}
 		out = append(out, connectFact{what, u.Hostname() + ", port " + u.Port()})
 	}
+	if from := p.Form.Config["from"]; sends && from != "" {
+		out = append(out, connectFact{"Sends from", from})
+	}
 	if !sends {
 		out = append(out, connectFact{"Server for sending", "None, so no mail can be sent"})
 	}
@@ -173,11 +185,11 @@ func connectMailWhy(p managed.ConnectPage, name string) string {
 		app = " " + connectMailName(f) + " may want an app password instead of your usual one."
 	}
 	if f.Provider != nil && f.Provider.IMAPMustBeEnabled {
-		app = " Check too that access by IMAP is turned on in your mailbox's settings."
+		app += " Check too that access by IMAP is turned on in your mailbox's settings."
 	}
 	refused := "Check the login, and that you copied or typed all of the password, with no blank before or after it." + app
 	if f.Part == "sending" {
-		refused = "Reading worked. " + connectOneLogin + " If yours has one, you can leave the server for sending empty and connect the mailbox only to read."
+		refused = "Reading worked. " + connectOneLogin + " If yours has one, you can leave the server for sending empty and connect the mailbox without sending."
 	}
 	// What to do about the servers, or where the person can't choose them, later.
 	gone, odd := "Check the server's name and its port. It has to answer over the internet.", "Check the server's name, its port and the encryption, and try again."
@@ -193,6 +205,8 @@ func connectMailWhy(p managed.ConnectPage, name string) string {
 	return map[string]string{
 		"address_invalid":          "That isn't a mail address. Type all of it, such as name@example.com.",
 		"login_invalid":            "That isn't a mail address or login name. Type one of them here; a password comes on the next page.",
+		"sender_needed":            "Your login isn't a mail address, so kelso has to know which address your mail is sent from. Type it at the end, or leave the server for sending empty to connect the mailbox without sending.",
+		"sender_invalid":           "The address to send from isn't a mail address. Type all of it, such as name@example.com.",
 		"server_invalid":           "The server" + field + " isn't a server's name. Type only its name, such as mail.example.com, without a port.",
 		"port_invalid":             "The port" + field + " isn't a port. Type a number up to 65535, or leave it empty for the usual one.",
 		"servers_needed":           "kelso doesn't know the servers of this address. Please type them here.",

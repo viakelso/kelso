@@ -52,6 +52,7 @@ type connectOption struct {
 // connectSecret is the field of a secret. It has no name in the page and no value, so no form sends it and no answer holds it.
 type connectSecret struct {
 	Label, Hint, Link, LinkLabel string
+	More, MoreLabel              string // a second link
 	Try                          string
 	Servers                      string // JSON, for the script to compare with the target's
 	What                         string // token or password, in the script's sentences

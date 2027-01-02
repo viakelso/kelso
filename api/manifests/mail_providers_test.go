@@ -13,7 +13,7 @@ func TestMailDefaultsKeepPasswordsOutOfUnsupportedProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 7 {
+	if len(rows) != 8 {
 		t.Fatalf("unexpected provider table size: %d", len(rows))
 	}
 	m, err := Get("mail", 1)
@@ -68,7 +68,7 @@ func TestMailDefaultsKeepPasswordsOutOfUnsupportedProviders(t *testing.T) {
 		if row.AppPassword && row.PasswordHelpURL == "" {
 			t.Errorf("app password has no help: %s", row.ID)
 		}
-		if row.ID == "gmx" || row.ID == "web-de" {
+		if row.ID == "gmx" || row.ID == "gmx-com" || row.ID == "web-de" {
 			if !row.IMAPMustBeEnabled || row.SetupHelpURL == "" {
 				t.Errorf("missing enable-IMAP notice for %s", row.ID)
 			}

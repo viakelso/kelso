@@ -156,12 +156,12 @@ func TestConnectPortKeepsTheServer(t *testing.T) {
 		t.Errorf("again: %v %v", fixed, err)
 	}
 	// A mailbox keeps its login too, and nothing that the page doesn't ask for is shown to it.
-	if err := storetest.Exec(t, w.db, `UPDATE connections SET config = '{"login":"anna","imap_host":"imap.example.com","imap_port":"1993","folders":"INBOX"}' WHERE workspace_id = $1 AND id = $2`, string(w.wsp), string(w.binding.Connection)); err != nil {
+	if err := storetest.Exec(t, w.db, `UPDATE connections SET config = '{"login":"anna","imap_host":"imap.example.com","imap_port":"1993","from":"anna@example.com","folders":"INBOX"}' WHERE workspace_id = $1 AND id = $2`, string(w.wsp), string(w.binding.Connection)); err != nil {
 		t.Fatal(err)
 	}
 	mailbox := again
 	mailbox.Connector, mailbox.Authorization = "mail", "password"
-	if fixed, err := prepare(mailbox); err != nil || !reflect.DeepEqual(fixed, map[string]string{"login": "anna", "imap_host": "imap.example.com", "imap_port": "1993"}) {
+	if fixed, err := prepare(mailbox); err != nil || !reflect.DeepEqual(fixed, map[string]string{"login": "anna", "imap_host": "imap.example.com", "imap_port": "1993", "from": "anna@example.com"}) {
 		t.Errorf("a mailbox again: %v %v", fixed, err)
 	}
 	again.Reconnect = core.ConnectionID(ids.New(ids.PrefixConnection))

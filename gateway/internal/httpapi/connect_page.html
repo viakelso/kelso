@@ -71,7 +71,7 @@
 <label for="secret">{{.Label}}</label>
 <input id="secret" type="password" required disabled autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="fault hint-secret">
 <p class="fault" id="fault" role="alert"></p>
-<p class="hint" id="hint-secret">{{.Hint}}{{if .Link}} <a href="{{.Link}}" target="_blank" rel="noreferrer">{{.LinkLabel}}</a>{{end}}</p>
+<p class="hint" id="hint-secret">{{.Hint}}{{if .Link}} <a href="{{.Link}}" target="_blank" rel="noreferrer">{{.LinkLabel}}</a>{{end}}{{if .More}} · <a href="{{.More}}" target="_blank" rel="noreferrer">{{.MoreLabel}}</a>{{end}}</p>
 </div>
 <button class="primary" disabled>Connect</button>
 </form>

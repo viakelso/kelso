@@ -446,7 +446,9 @@ In your product:
 - **Gmail, Fastmail, iCloud, Yahoo, GMX and WEB.DE need only the address.** For others your customer types the servers, so a
   link to your own help page is useful. Outlook.com, Hotmail and Microsoft 365 can't be connected in this way.
 - **Advise an app password** where the provider has them: your customer can take it back without changing their own.
-- **A mailbox without a server for sending only reads.** `mail.message.send` is then refused.
+- **A mailbox without a server for sending is connected without sending:** `mail.message.send` is then refused. Moving, marking
+  and deleting mail still work, as far as you allow them.
+- **Your product learns the mail address,** as the connection's `account_label`. kelso's page says so.
 - **The public mode admits only the usual ports:** 993 and 143 for reading, 465 and 587 for sending. Add a server with another port to
   `servers`. To allow only some servers, list them, such as
   `"mode": "list", "servers": ["imap://imap.example.com:993", "submission://smtp.example.com:465"]`.

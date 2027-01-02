@@ -1,5 +1,5 @@
 {
-  "checked_on": "2027-01-01",
+  "checked_on": "2027-01-02",
   "providers": [
     {
       "id": "gmail",
@@ -81,7 +81,9 @@
       "id": "gmx",
       "domains": [
         "gmx.de",
-        "gmx.net"
+        "gmx.net",
+        "gmx.at",
+        "gmx.ch"
       ],
       "config": {
         "imap_host": "imap.gmx.net",
@@ -92,7 +94,28 @@
         "smtp_tls": "starttls"
       },
       "source": "https://hilfe.gmx.net/pop-imap/imap/imap-serverdaten.html",
+      "password_help_url": "https://hilfe.gmx.net/sicherheit/2fa/anwendungsspezifisches-passwort.html",
+      "app_password": true,
       "setup_help_url": "https://hilfe.gmx.net/pop-imap/einschalten.html",
+      "imap_must_be_enabled": true
+    },
+    {
+      "id": "gmx-com",
+      "domains": [
+        "gmx.com"
+      ],
+      "config": {
+        "imap_host": "imap.gmx.com",
+        "imap_port": "993",
+        "imap_tls": "implicit",
+        "smtp_host": "mail.gmx.com",
+        "smtp_port": "587",
+        "smtp_tls": "starttls"
+      },
+      "source": "https://support.gmx.com/pop-imap/imap/server.html",
+      "password_help_url": "https://support.gmx.com/security/2fa/application-specific-passwords.html",
+      "app_password": true,
+      "setup_help_url": "https://support.gmx.com/pop-imap/toggle.html",
       "imap_must_be_enabled": true
     },
     {
@@ -109,6 +132,8 @@
         "smtp_tls": "starttls"
       },
       "source": "https://hilfe.web.de/pop-imap/imap/imap-serverdaten.html",
+      "password_help_url": "https://hilfe.web.de/sicherheit/2fa/anwendungsspezifisches-passwort.html",
+      "app_password": true,
       "setup_help_url": "https://hilfe.web.de/pop-imap/einschalten.html",
       "imap_must_be_enabled": true
     },
