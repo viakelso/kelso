@@ -349,8 +349,8 @@ message ServiceQuestionEnd {
   Reason reason = 2;
 }
 
-// A live question this session's broker run asked and the gateway gave up. Best effort, sent once; the broker frees what
-// it holds for it and sends no ServiceQuestionEnd. One that isn't waiting changes nothing.
+// A question the gateway gave up: a live one goes only to the broker run that asked it. Best effort, sent once; the broker frees
+// what it holds for it and sends no ServiceQuestionEnd. One that isn't waiting changes nothing.
 message ServiceQuestionDrop {
   string continuation = 1;
 }

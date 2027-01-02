@@ -94,7 +94,7 @@ type Config struct {
 	// ServiceQuestions is enabled only by a gateway with the complete person-answering path.
 	ServiceQuestions    func(version uint32, retention time.Duration)
 	ServiceQuestionEnds <-chan *brokerv1.ServiceQuestionEnd
-	// DropServiceQuestion, when set, is told of a live question the gateway gave up.
+	// DropServiceQuestion, when set, is told of a question the gateway gave up.
 	DropServiceQuestion func(continuation string)
 	// OAuthCallback, when set, is told the Welcome.oauth_callback of every session that names one: the gateway's
 	// OAuth callback URL, the redirect URI its connectors' OAuth apps register.
