@@ -147,10 +147,12 @@ type Config struct {
 	Policy           core.PolicyEngine
 	Approvals        core.ApprovalService
 	ServiceQuestions ServiceQuestions // optional until the complete person-answering path is configured
-	Filter           core.ContentFilter
-	FieldMaps        FieldMaps     // optional: no field map means every long string is free text
-	Filters          FilterConfigs // optional: default filter configuration
-	Withheld         WithheldStore // optional: withheld values are then dropped (core.WithheldStore implements it)
+	// DropQuestion, when set, tells a broker run that nobody will answer its live question. Best effort.
+	DropQuestion func(wsp core.WorkspaceID, broker core.BrokerID, run int64, continuation string)
+	Filter       core.ContentFilter
+	FieldMaps    FieldMaps     // optional: no field map means every long string is free text
+	Filters      FilterConfigs // optional: default filter configuration
+	Withheld     WithheldStore // optional: withheld values are then dropped (core.WithheldStore implements it)
 	// Optional hooks: FilterConfig configures the content filter per connection when Filters is nil; Taints observes
 	// every screening; Delimiter wraps the screened result.
 	FilterConfig core.FilterConfig
@@ -1082,7 +1084,14 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 			return held, nil
 		}
 		if err = serviceRunError(holdErr); res.ServiceQuestion.Pending.Live {
+			r.p.dropQuestion(r.desc.Workspace, res.ServiceQuestion.Broker, res.ServiceQuestion.Run, res.ServiceQuestion.Pending.Continuation)
 			err = core.UnansweredLive(err)
+		}
+	}
+	if r.service != nil && r.service.claim != nil && r.service.claim.Recover && err != nil {
+		// Only a refusal the service itself gave is one: kelso's own says nothing of the answer that may have been sent.
+		if known, ok := errors.AsType[*kelso.Error](err); !ok || !known.Sent {
+			err = recovered(err)
 		}
 	}
 	err = serviceRunError(err)

@@ -112,7 +112,8 @@ func (s *Service) holdService(ctx context.Context, q *store.Queries, wsp core.Wo
 		return invalid("service question origin")
 	}
 	if service.Question.Pending.Live {
-		brokers, err := q.BrokerGet(ctx, string(wsp), string(service.Question.Broker))
+		// Held until the commit: a new run counted in between would look for its old questions and miss this one.
+		brokers, err := q.BrokerLockShare(ctx, string(wsp), string(service.Question.Broker))
 		if err != nil {
 			return internal("service question broker run", err)
 		}

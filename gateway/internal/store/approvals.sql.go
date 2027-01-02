@@ -1330,18 +1330,19 @@ SELECT s.approval_id FROM service_questions s
 JOIN approvals a ON a.workspace_id = s.workspace_id AND a.id = s.approval_id
 JOIN service_question_calls c ON c.workspace_id = s.workspace_id AND c.call_id = s.call_id AND c.active_approval = s.approval_id
 WHERE s.workspace_id = $1
-  AND ($2::text = '' OR s.approval_id = $2)
+  AND ($2::text = '' OR s.approval_id = $2) AND s.approval_id > $3::text
   AND c.status = 'pending' AND a.status IN ('pending', 'approved')
-  AND s.broker_id = $3 AND EXISTS (
-    SELECT 1 FROM brokers b WHERE b.workspace_id = s.workspace_id AND b.id = s.broker_id AND b.runs = $4::bigint)
-  AND CASE WHEN $5::text = '' THEN (a.context->>'service_broker_run')::bigint < $4
-    ELSE s.continuation = $5 AND (a.context->>'service_broker_run')::bigint = $4 END
-ORDER BY s.approval_id LIMIT $6
+  AND s.broker_id = $4 AND EXISTS (
+    SELECT 1 FROM brokers b WHERE b.workspace_id = s.workspace_id AND b.id = s.broker_id AND b.runs = $5::bigint)
+  AND CASE WHEN $6::text = '' THEN (a.context->>'service_broker_run')::bigint < $5
+    ELSE s.continuation = $6 AND (a.context->>'service_broker_run')::bigint = $5 END
+ORDER BY s.approval_id LIMIT $7
 `
 
 type ServiceQuestionEndedWorkParams struct {
 	WorkspaceID  string
 	ApprovalID   string
+	After        string
 	BrokerID     string
 	Run          int64
 	Continuation string
@@ -1355,6 +1356,7 @@ func (q *Queries) ServiceQuestionEndedWork(ctx context.Context, arg ServiceQuest
 	rows, err := q.db.Query(ctx, serviceQuestionEndedWork,
 		arg.WorkspaceID,
 		arg.ApprovalID,
+		arg.After,
 		arg.BrokerID,
 		arg.Run,
 		arg.Continuation,

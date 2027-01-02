@@ -896,9 +896,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Used: tok.Used, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
-		ServiceQuestions: apr,
-		Filter:           tg.Filter(filter.New()),
-		Taints:           g.taint, Delimiter: tg.Delimiter(),
+		ServiceQuestions: apr, DropQuestion: hub.DropServiceQuestion,
+		Filter: tg.Filter(filter.New()),
+		Taints: g.taint, Delimiter: tg.Delimiter(),
 		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), limiter.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,

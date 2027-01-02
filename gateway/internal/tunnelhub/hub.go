@@ -624,6 +624,19 @@ func (h *Hub) RenewSource(ctx context.Context, wsp core.WorkspaceID, brk core.Br
 	return s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_SourceRenew{SourceRenew: r}})
 }
 
+// DropServiceQuestion tells the broker run that asked a live question that nobody will answer it. Best effort: another run
+// has no such question, and a broker that isn't connected or is busy keeps its place until the deadline.
+func (h *Hub) DropServiceQuestion(wsp core.WorkspaceID, brk core.BrokerID, run int64, continuation string) {
+	s := h.live(wsp, brk)
+	if s == nil || run <= 0 || s.run != run || continuation == "" {
+		return
+	}
+	select {
+	case s.send <- &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_ServiceQuestionDrop{ServiceQuestionDrop: &brokerv1.ServiceQuestionDrop{Continuation: continuation}}}:
+	default:
+	}
+}
+
 // Offer sends a change proposal without waiting for its outcome: a CREDENTIAL proposal is held by the broker until
 // the grant naming its change id arrives (06 Putting a credential in), and its outcome follows that execution.
 func (h *Hub) Offer(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, p *brokerv1.ChangeProposal) error {

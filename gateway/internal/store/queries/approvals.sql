@@ -282,7 +282,7 @@ SELECT s.approval_id FROM service_questions s
 JOIN approvals a ON a.workspace_id = s.workspace_id AND a.id = s.approval_id
 JOIN service_question_calls c ON c.workspace_id = s.workspace_id AND c.call_id = s.call_id AND c.active_approval = s.approval_id
 WHERE s.workspace_id = @workspace_id
-  AND (@approval_id::text = '' OR s.approval_id = @approval_id)
+  AND (@approval_id::text = '' OR s.approval_id = @approval_id) AND s.approval_id > @after::text
   AND c.status = 'pending' AND a.status IN ('pending', 'approved')
   AND s.broker_id = @broker_id AND EXISTS (
     SELECT 1 FROM brokers b WHERE b.workspace_id = s.workspace_id AND b.id = s.broker_id AND b.runs = @run::bigint)

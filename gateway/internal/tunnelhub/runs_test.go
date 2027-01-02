@@ -411,3 +411,28 @@ func TestALiveEndReportCarriesItsAuthenticatedTunnelRun(t *testing.T) {
 		}
 	}
 }
+
+// The broker run that asked is told that nobody will answer. Another run, broker or workspace has no such question.
+func TestADroppedQuestionGoesOnlyToTheRunThatAsked(t *testing.T) {
+	w := newWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	b.run = "first"
+	session := w.session(b)
+	w.hub.DropServiceQuestion(w.wsp, b.id, 2, "another run's")
+	w.hub.DropServiceQuestion(w.wsp, "brk_other", 1, "another broker's")
+	w.hub.DropServiceQuestion("wsp_other", b.id, 1, "another workspace's")
+	w.hub.DropServiceQuestion(w.wsp, b.id, 1, "asked")
+	for {
+		f, err := receive(t, session, "the drop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if drop := f.GetServiceQuestionDrop(); drop != nil {
+			if drop.GetContinuation() != "asked" {
+				t.Fatal("the broker was told to drop", drop.GetContinuation())
+			}
+			return
+		}
+	}
+}

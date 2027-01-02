@@ -360,6 +360,9 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		s.emit(ctx, wsp, out.audience(), SystemRequested, id, map[string]any{"op": op, "connection": string(d.Connection.ID),
 			"call": string(h.Call)})
 	}
+	if h.Service != nil {
+		s.endIfNoticed(ctx, wsp, h.Service.Question)
+	}
 	// The requester's view: never the preview, which on a join belongs to another leaf's request (08 Delivery).
 	return out.view(nil, false), nil
 }

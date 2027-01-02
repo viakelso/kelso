@@ -102,7 +102,7 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 		if e != nil || len(qs) != 1 {
 			return internal("service question recovery", errBadRecord)
 		}
-		out.Broker = core.BrokerID(qs[0].BrokerID)
+		out.Broker, out.Run, out.Continuation = core.BrokerID(qs[0].BrokerID), rec.ctx.ServiceBrokerRun, qs[0].Continuation
 		if recovery {
 			answers, e := q.ServiceQuestionAnswerGet(ctx, string(wsp), string(id), qs[0].DecisionNonce)
 			if e != nil || len(answers) != 1 {

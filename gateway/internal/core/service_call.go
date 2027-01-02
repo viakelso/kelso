@@ -133,6 +133,9 @@ type ServiceClaim struct {
 	Refusal error // current authorization refused; the trusted executor records that end without dispatch
 	Broker  BrokerID
 	Origin  Origin
+	// Run and Continuation name a live question at its broker.
+	Run          int64
+	Continuation string
 	Claimed
 	Payload          []byte
 	Reply            []byte

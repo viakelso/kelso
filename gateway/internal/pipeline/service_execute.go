@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
@@ -24,8 +25,37 @@ func (p *Pipeline) executeService(ctx context.Context, wsp core.WorkspaceID, id 
 	return p.runService(ctx, wsp, id, cl)
 }
 
-func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, cl core.ServiceClaim) (CallResponse, error) {
+func (p *Pipeline) dropQuestion(wsp core.WorkspaceID, broker core.BrokerID, run int64, continuation string) {
+	if p.cfg.DropQuestion != nil {
+		p.cfg.DropQuestion(wsp, broker, run, continuation)
+	}
+}
+
+// recovered is how a call ends whose executor stopped while an answer may have been on its way: whatever keeps its result
+// from being read, nobody knows whether the answer arrived.
+func recovered(err error) error {
+	if known := serviceRunError(err); kelso.CodeOf(known) == problem.UnknownOutcome {
+		return known
+	}
+	ke := &kelso.Error{}
+	if !errors.Is(err, core.ErrJournalChanged) && !errors.Is(err, core.ErrJournalLimit) && !errors.Is(err, core.ErrJournalParallel) {
+		_ = errors.As(err, &ke) // the journal's own reasons tell nobody anything
+	}
+	detail := "the interrupted call's outcome is unknown; do not repeat it"
+	if reason := strings.TrimSuffix(strings.TrimSpace(ke.Detail), "."); reason != "" {
+		detail = "the service response's outcome is unknown; do not repeat the call. Its result could not be read: " + reason
+	}
+	return &kelso.Error{Code: problem.UnknownOutcome, Sent: true, Reached: kelso.ReachedUnknown, Refusal: ke.Refusal, Detail: detail}
+}
+
+func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, cl core.ServiceClaim) (_ CallResponse, runErr error) {
 	ended, published := false, false
+	defer func() {
+		// Its answer may have been sent: then the broker no longer has it waiting, and this changes nothing.
+		if runErr != nil && cl.Live {
+			p.dropQuestion(wsp, cl.Broker, cl.Run, cl.Continuation)
+		}
+	}()
 	defer func() {
 		if !ended && !published {
 			_ = p.cfg.ServiceQuestions.ReleaseServiceCall(context.WithoutCancel(ctx), wsp, cl.Approval.Call, cl.Version, cl.Executor)
@@ -36,6 +66,9 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 	var err error
 	var saved serviceCall
 	if json.Unmarshal(cl.Payload, &saved) != nil || saved.V != 1 || saved.Parent != cl.OriginalApproval || len(saved.Journal) == 0 {
+		if cl.Recover {
+			return CallResponse{}, recovered(nil)
+		}
 		return CallResponse{}, kelso.New(problem.Internal, "the interrupted call cannot be opened; no response was sent")
 	}
 	r := &run{p: p, call: cl.Approval.Call, pr: cl.Descriptor.Principal, input: cl.Input, approval: cl.OriginalApproval,
@@ -106,8 +139,9 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 		}
 	}()
 	fail := func(err error) (CallResponse, error) {
-		err = serviceRunError(err)
-		if cl.Live {
+		if cl.Recover {
+			err = recovered(err)
+		} else if err = serviceRunError(err); cl.Live {
 			err = core.UnansweredLive(err)
 		}
 		return CallResponse{}, r.refuseAfterSend(ctx, err, saved.Prefix)

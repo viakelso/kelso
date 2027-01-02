@@ -368,7 +368,11 @@ func unknownMCP(r *brokerv1.ExecResult) error {
 			detail = "The service no longer waits for this answer. No response to this question was sent. The call's outcome is unknown; do not repeat it."
 		}
 	case grant.RefusalServiceQuestionUnsupported:
-		detail = "the service asked for more than a choice between given answers, which is not supported; the call's outcome is unknown, so do not repeat it"
+		detail = "the service asked a question that could not be shown to a person; the call's outcome is unknown, so do not repeat it"
+		switch r.GetRefusalDetail() { // the broker's reader: a form with more than one choice, or a page to open
+		case "confirmation schema is not supported", "elicitation kind is not supported":
+			detail = "the service asked for more than a choice between given answers, which is not supported; the call's outcome is unknown, so do not repeat it"
+		}
 	case grant.RefusalServiceQuestionLimit:
 		switch r.GetRefusalDetail() {
 		case "mcp_live_sessions", "mcp_continuations_per_connection", "mcp_continuation_max_bytes", "mcp_question_max_bytes", "mcp_question_max_questions", "mcp_question_max_choices", "mcp_question_max_rounds":
