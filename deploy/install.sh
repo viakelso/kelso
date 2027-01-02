@@ -1003,9 +1003,9 @@ check_port() {
 	die "another program, maybe another kelso, uses port $_p of this computer; nothing was written. Run the installer again with an address on another port, for example --origin $(other_origin)"
 }
 
-# start_over: how to take another address after all, while the installation holds nothing yet: its broker never joined, so
-# it has no connection. Only for a Compose project whose containers are all from this folder: down -v removes the data of
-# everybody who shares the name.
+# start_over: how to take another address after all, while the installation holds nothing yet. Only for a Compose project
+# whose containers are all from this folder: down -v removes the data of everybody who shares the name. And only if its
+# database says so: the line "broker joined" in STATE is from the installer's own join, so that it is missing proves nothing.
 start_over() {
 	if [ "$MODE" != compose ] || [ -n "$(awk '$1 == "broker" { print $2 }' "$DIR/installed" 2>/dev/null)" ]; then return 0; fi
 	_name=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$DIR/.env" 2>/dev/null | head -n1)
@@ -1016,15 +1016,86 @@ start_over() {
 		[ -n "$_f" ] && same_folder "$_f" || exit 1
 	done || return 0
 	_d=$(quoted "$DIR")
-	say "This installation in $DIR was never finished: no broker joined it, so it holds no connection. To take another"
-	say "address, remove it with these commands, one after the other, then run the installer with the new --origin. A passkey"
-	say "somebody enrolled there is void then."
+	_compose="env -u COMPOSE_PROJECT_NAME docker compose --project-directory $_d -f $(quoted "$DIR/compose.yaml")"
+	case $(in_use) in
+	no) ;;
+	yes) return 0 ;;
+	*)
+		say "The installer can't tell whether the installation in $DIR is in use: its database doesn't answer. Look first:"
+		say "if somebody enrolled there or a broker joined, also one on another computer, then removing it loses the passkeys,"
+		say "the connections, the permission settings and the activity."
+		copy_block "Start its database, then run the installer again as you did now. If the installation holds nothing, it says how to remove it:" "$_compose up -d postgres"
+		return 0
+		;;
+	esac
+	say "The installation in $DIR was never finished. Its database says that nobody enrolled and no broker joined, so it"
+	say "holds nothing. To take another address, remove it with these commands, one after the other, then run the installer"
+	say "with the new --origin."
 	for _f in "$DIR"/ca/trusted/*/cert.pem; do
 		[ ! -f "$_f" ] || { copy_block "Take back the trust in its certificate, in the folder with the installer:" "sh deploy/install.sh --untrust-ca --mode compose --dir $_d"; break; }
 	done
-	copy_block "Remove its containers and data:" "env -u COMPOSE_PROJECT_NAME docker compose --project-directory $_d -f $(quoted "$DIR/compose.yaml") down -v"
-	copy_block "Remove its folder:" "rm -r $_d"
+	copy_block "Remove its containers and data:" "$_compose down -v"
+	if _own=$(installer_files); then
+		copy_block "Remove its folder:" "rm -r $_d"
+	else
+		copy_block "Remove its files. $DIR holds others too, which stay:" "cd $_d && rm -r $(printf '%s' "$_own" | tr '\n' ' ')"
+	fi
 }
+
+# in_use: yes if somebody enrolled in this installation or a broker or a pool joined it, no if its database holds none of
+# that, nothing if the database can't say. A broker that waits for approval hasn't joined: the installer itself registers
+# one before the owner enrols.
+in_use() {
+	_tables="public.brokers public.oidc_links public_identity.account_passkeys public_identity.broker_pools"
+	case $(ask_database "SELECT count(to_regclass(t)) FROM unnest(string_to_array('$_tables', ' ')) t") in
+	0) echo no ;;
+	4)
+		case $(ask_database "SELECT EXISTS (SELECT FROM public.brokers WHERE status <> 'pending')
+			OR EXISTS (SELECT FROM public.oidc_links) OR EXISTS (SELECT FROM public_identity.account_passkeys)
+			OR EXISTS (SELECT FROM public_identity.broker_pools WHERE status NOT IN ('invited', 'pending'))") in
+		f) echo no ;;
+		t) echo yes ;;
+		esac
+		;;
+	esac
+}
+ask_database() { dc exec -T postgres psql -X -U postgres -d kelso -Atc "$1" </dev/null 2>/dev/null || true; }
+
+# installer_files: what the installer put into the install folder, as paths in it, one a line: a folder as a whole when
+# nothing else is in it. Fails when the install folder holds anything else.
+installer_files() (
+	cd "$DIR" || exit 1
+	_else=0
+	for _e in .[!.]* ..?* *; do
+		[ -e "$_e" ] || [ -L "$_e" ] || continue
+		_inside=
+		case $_e in
+		.env | .kelso.new | compose.yaml | gateway.env | broker.env | installed | installed.new | kelso | kelso-gateway | \
+			kelso-gateway.new | kelso-broker | kelso-broker.new) ;;
+		.gitignore) [ "$(head -n1 "$_e" 2>/dev/null)" = "# Written by kelso: this folder holds secrets." ] || { _else=1; continue; } ;;
+		secrets) _inside="pg_superuser pg_owner pg_app pg_identity tls_cert.pem tls_key.pem ca.pem upstream_ca.pem database_url identity_database_url migrate_database_url join_token upstream_client_secret" ;;
+		initdb) _inside=10-kelso-roles.sh ;;
+		downloads) _inside="cli cli.new" ;;
+		ca) _inside="kelso-ca.pem kelso-ca.key host leaf.csr leaf.ext trusted" ;;
+		*) _else=1; continue ;;
+		esac
+		if [ -L "$_e" ] || { [ -z "$_inside" ] && [ ! -f "$_e" ]; } || { [ -n "$_inside" ] && [ ! -d "$_e" ]; }; then _else=1; continue; fi
+		[ -n "$_inside" ] || { printf '%s\n' "$_e"; continue; }
+		_found='' _mixed=0
+		for _f in "$_e"/.[!.]* "$_e"/..?* "$_e"/*; do
+			[ -e "$_f" ] || [ -L "$_f" ] || continue
+			case "$_e/ $_inside " in
+			*" ${_f#"$_e"/} "*) _found="$_found$_f
+" ;;
+			ca/*) case $_f in ca/review.*) _found="$_found$_f
+" ;; *) _mixed=1 ;; esac ;;
+			*) _mixed=1 ;;
+			esac
+		done
+		if [ "$_mixed" = 0 ]; then printf '%s\n' "$_e"; else _else=1; printf '%s' "$_found"; fi
+	done
+	exit "$_else"
+)
 
 # valid_listen ADDR: [host]:port with an IPv4 address, a bracketed IPv6 address, a host name or nothing as host.
 # A host of digits and dots must be an IPv4 address with every octet at most 255 and no leading zero (Go's address
@@ -2883,6 +2954,7 @@ finish() {
 	[ "$MODE" != compose ] || note "Where a page or a message names kelso-gateway or kelso-broker, run $DIR/kelso-gateway or $DIR/kelso-broker."
 	note "Settings of this host, backup and removal: https://github.com/viakelso/kelso/blob/main/deploy/README.md"
 	half_made
+	cut_off
 	section "Done"
 	copy_block "Open kelso:" "$ORIGIN"
 	[ "$UPGRADE" = 1 ] ||
@@ -2899,6 +2971,51 @@ half_made() {
 			say "The $_con connection $_id has no account yet. Go on at $ORIGIN/connections/$_id: adopt it if the page says so, then connect the account."
 			say "To drop it instead: $(br_host_command) connection delete --connection $_id"
 		done
+}
+
+# cut_off names the services that somebody added to this Compose project and that live in the network of a container which
+# is gone, as a broker pool from when the broker shared the gateway's network does once the gateway's container was made anew.
+# Docker can't start such a container again. They aren't the installer's, so it only says how to make them anew. Compose
+# notes on each container which files it was made from.
+cut_off() {
+	[ "$MODE" = compose ] || return 0
+	_there=$(docker ps -a -q --no-trunc </dev/null 2>/dev/null) || return 0
+	_ids=$(docker ps -a -q --no-trunc --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.oneoff=False </dev/null 2>/dev/null) || return 0
+	[ -n "$_ids" ] || return 0
+	# shellcheck disable=SC2086 # container ids, one argument each
+	docker inspect --format '{{.HostConfig.NetworkMode}}{{"\t"}}{{index .Config.Labels "com.docker.compose.service"}}{{"\t"}}{{index .Config.Labels "com.docker.compose.project.config_files"}}' $_ids </dev/null 2>/dev/null |
+		sort -u | while IFS='	' read -r _net _service _files; do
+		case $_net in container:*) ;; *) continue ;; esac
+		case $_service in '' | postgres | gateway | broker) continue ;; esac
+		case "
+$_there
+" in *"
+${_net#container:}
+"*) continue ;; esac
+		printf '%s\t%s\n' "$_service" "$_files"
+	done >"$TMP/cut_off"
+	[ -s "$TMP/cut_off" ] || return 0
+	section "Needs your hand"
+	while IFS='	' read -r _service _files; do
+		say "The service $_service, which you added to this Compose project, has lost its network: it shared that of a container"
+		say "which is gone. Restarting it doesn't help, it has to be made anew. Its volumes stay."
+		if _with=$(compose_files "$_files"); then
+			copy_block "Make it anew:" "env -u COMPOSE_PROJECT_NAME docker compose --project-directory $(quoted "$DIR")$_with up -d $_service"
+		else
+			say "Make it anew with the docker compose command you started it with: … up -d $_service"
+			say ""
+		fi
+	done <"$TMP/cut_off"
+}
+
+# compose_files LIST: the -f arguments for a container's list of Compose files, which has commas between them. Fails when
+# one isn't there, as after a move of the folder, or when the list is empty.
+compose_files() {
+	[ -n "$1" ] || return 1
+	printf '%s\n' "$1" | tr ',' '\n' | while read -r _f; do
+		[ -f "$_f" ] || exit 1
+		printf ' -f %s' "$(quoted "$_f")"
+	done
 }
 
 # print_invites prints the command that invites someone for each --invite: an owner or admin runs it once signed in

@@ -22,7 +22,8 @@ The [operations design](../docs/design/16-operations.md#install) describes the d
   leads to this host's loopback (`https://localhost:8443` is the default), the broker goes to the gateway's container
   instead, which `KELSO_BROKER_GATEWAY_HOST` in `compose.yaml` names; what it checks about the gateway is the same. After
   a restart of the gateway, of its container or of the computer the broker connects again by itself. An installation from
-  before shared the gateway's network there and lost it at each restart: run the installer again, once.
+  before shared the gateway's network there and lost it at each restart: run the installer again, once. A broker pool that
+  you put beside such an installation has to be made anew then; the installer names it and prints the command.
   Settings of your own (limits, timeouts, retention: the
   [gateway's variables](../gateway/cmd/kelso-gateway/README.md#environment) and the broker's `KELSO_BROKER_*`) go into
   `gateway.env` and `broker.env` there, a `NAME=value` a line. The installer makes both files once and never rewrites
@@ -155,8 +156,10 @@ Use `--interactive` for the configuration questions on a new install. **Who will
 default), or others too, then the full DNS address they open it at. Passkeys belong to that address, which is kept for
 good. `--origin` supplies it directly. Others need an address of kelso's own, chosen at installation; today moving an
 existing installation needs a fresh installation. If another program uses the port, the installer stops before it writes
-anything and names an address with a free one. An installation that stopped before its broker joined holds no connection
-yet: for another address the installer prints the commands that remove it. Invites remain available at localhost.
+anything and names an address with a free one. For an installation that was never finished the installer prints the
+commands that remove it, so that you can take another address. It first asks the installation's database: if somebody
+enrolled or a broker joined, on whatever computer, it prints none, and if the database doesn't answer, it says to look
+first. Files in the folder that aren't the installer's stay. Invites remain available at localhost.
 
 Interactive setup, an address for other computers, and sign-in without passkey confirmations keep the host's
 question: **May connections added in the browser also change things?** Yes raises the broker's creation limit for

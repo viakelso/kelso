@@ -10,11 +10,14 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   Before, an installation on `localhost` lost its broker then: searches worked, calls didn't, until the broker's
   container was made anew. Run the installer again once to get this; data, connections and logins stay. The broker's
   container no longer shares the gateway's network, and can't reach Postgres now. `KELSO_BROKER_NETWORK` in `.env` is
-  gone.
+  gone. If you put a broker pool of your own beside an installation on `localhost`, make its container anew after that,
+  since it shared the gateway's network too: the installer names it and prints the command. Its volume stays.
 
 - The installer checks the gateway's port before it writes anything. If another program uses it, the installer names an
   address with a free port. Before, it stopped half-way with Docker's message and left a folder, containers and volumes
-  behind. An installation keeps its address; for one that was never finished the installer now prints how to remove it.
+  behind. An installation keeps its address; for one that was never finished the installer now prints how to remove it,
+  once its database says that nobody enrolled and no broker joined. If the database doesn't answer, the installer says
+  to look first.
 
 - `kelso agent pair` adds kelso to Claude Code for every folder of yours (`--scope user`), as it did for codex, and
   replaces an entry from an earlier pairing. Before, Claude Code knew kelso only in the folder where the pairing ran.

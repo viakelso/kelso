@@ -101,9 +101,19 @@ harms nothing, and a home folder may be one. So that the repository doesn't take
 **The port.** Before it writes anything the installer looks whether a program answers where the gateway would listen. A
 new installation is refused then, with a free address named. One that is there already goes on if its own gateway runs,
 and is otherwise told to free the port. Its address never changes: the identity schema's instance record, the passkeys,
-the gateway identity's binding, the issuer in every token and the broker's join all name it. While no broker has joined,
-the installation holds no connection, so the installer prints how to remove it and start again, but only if all
-containers of its Compose project are from its folder.
+the gateway identity's binding, the issuer in every token and the broker's join all name it. For an
+installation that holds nothing yet the installer prints how to remove it and start again. It does so only if all
+containers of its Compose project are from its folder and the installation's database has no passkey, no link at an
+identity provider, no broker and no pool but ones that wait for approval. The installer's own notes don't count: they
+know nothing of a broker joined by hand or on another computer. If the database can't be asked, the installer says so,
+what a removal would lose, and how to start the database to look. It names the whole folder for removal only if nothing
+but its own files is in it, and these files one by one otherwise, since `--dir` may be a folder from before.
+
+**Services added to the project.** Somebody may run services of their own in the installation's Compose project, such as a
+[broker pool](../setup/product.md#5-put-a-broker-pool-beside-the-gateway). The installer makes only its own containers
+anew. One that shares the network of a container that is gone, as a pool from before the broker had a network of its own,
+can't start again; the installer's end names it, with the command that makes it anew from the files that Compose noted
+on it. It doesn't run that command.
 
 **The broker's way to the gateway.** With compose the broker's container is on the `edge` network alone, away from
 Postgres, whatever the origin. An origin that leads to loopback (`https://localhost:8443`, the default) would lead to the

@@ -62,7 +62,7 @@ case $mode in
   if [ -f "$db/added.name" ]; then printf '%s    C,,\n' "$(cat "$db/added.name")"; fi
   if [ -f "$db/newer.pem" ]; then printf 'kelso local CA of another installation    C,,\n'; fi
  fi ;;
--D) printf 'NSS remove\n' >> "$CA_CALLS"; rm -f "$db/added.pem" "$db/added.name" ;;
+-D) printf 'NSS remove\n' >> "$CA_CALLS"; [ -z "${CA_NSS_KEEPS:-}" ] || exit 0; rm -f "$db/added.pem" "$db/added.name" ;;
 *) exit 95 ;;
 esac
 `,
@@ -381,6 +381,23 @@ func TestInstallerCASharedSubject(t *testing.T) {
 	}
 	if _, err := os.Stat(newer); err != nil {
 		t.Fatalf("the other installation's certificate: %v", err)
+	}
+}
+
+// TestInstallerCANSSRemovalIsChecked: certutil says that it removed the certificate while the store still has it. The
+// removal isn't reported as done, and the record stays, so that it can be tried again.
+func TestInstallerCANSSRemovalIsChecked(t *testing.T) {
+	f := newCAFixture(t)
+	if out, err := f.run(t, "TRUST_CA=1", `ca_operation add "$CA_CERT"`); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	out, err := f.run(t, "CA_HAS_TTY=1 CA_ANSWER=yes CA_NSS_KEEPS=1; export CA_NSS_KEEPS", "untrust_ca")
+	if strings.Contains(out, "Certificate trust removed.") || !strings.Contains(out, "NSS still holds this CA") {
+		t.Fatalf("a removal that removed nothing: %v\n%s", err, out)
+	}
+	out, err = f.run(t, "CA_HAS_TTY=1 CA_ANSWER=yes", "untrust_ca")
+	if err != nil || !strings.Contains(out, "Certificate trust removed.") || strings.Count(f.log(), "NSS remove") != 2 {
+		t.Fatalf("tried again: %v\n%s\n%s", err, out, f.log())
 	}
 }
 
