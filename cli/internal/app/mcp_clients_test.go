@@ -110,7 +110,7 @@ func TestPairingClientSetupSaysWhatItRemoved(t *testing.T) {
 		inv := &invocation{env: Env{Stdin: strings.NewReader("yes\n"), Stderr: &out, StdinTTY: true, mcpClients: machine}, res: &argv.Result{}}
 		inv.offerAgentMCPClients(t.Context(), "/agent")
 		if got := out.String(); strings.Contains(got, "Added kelso to claude") || strings.Contains(got, "It was removed to make room") != had ||
-			strings.Contains(got, "To get the earlier entry back") != had || strings.Contains(got, "did not finish") == had {
+			strings.Contains(got, "you can get it back instead") != had || strings.Contains(got, "did not finish") == had {
 			t.Errorf("an entry from before: %v\n%s", had, got)
 		}
 	}

@@ -1021,7 +1021,8 @@ start_over() {
 	no) ;;
 	yes) return 0 ;;
 	*)
-		say "The installer can't tell whether the installation in $DIR is in use: its database doesn't answer. Look first:"
+		say "The installer can't tell whether the installation in $DIR is in use: its database doesn't answer, or"
+		say "is from an older version. Look first:"
 		say "if somebody enrolled there or a broker joined, also one on another computer, then removing it loses the passkeys,"
 		say "the connections, the permission settings and the activity."
 		copy_block "Start its database, then run the installer again as you did now. If the installation holds nothing, it says how to remove it:" "$_compose up -d postgres"
@@ -2998,7 +2999,7 @@ ${_net#container:}
 	section "Needs your hand"
 	while IFS='	' read -r _service _files; do
 		say "The service $_service, which you added to this Compose project, has lost its network: it shared that of a container"
-		say "which is gone. Restarting it doesn't help, it has to be made anew. Its volumes stay."
+		say "which is gone. Restarting it doesn't help, it has to be made anew. Its volumes stay. If you stopped it on purpose, leave it."
 		if _with=$(compose_files "$_files"); then
 			copy_block "Make it anew:" "env -u COMPOSE_PROJECT_NAME docker compose --project-directory $(quoted "$DIR")$_with up -d $_service"
 		else

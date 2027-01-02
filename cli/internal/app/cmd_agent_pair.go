@@ -198,7 +198,7 @@ func (inv *invocation) offerAgentMCPClients(ctx context.Context, dir string) {
 		client := filepath.Base(command[0])
 		if err := registerMCPClient(ctx, machine, command); err != nil {
 			if errors.Is(err, errMCPEntryGone) {
-				inv.note("%s had an entry named kelso. It was removed to make room, and then the new one couldn't be added, so kelso is not in %s now. Run its printed command yourself. To get the earlier entry back instead, run that command with the directory of the earlier agent (its --out) after KELSO_CONFIG_DIR=; that agent is still paired.", client, client)
+				inv.note("%s had an entry named kelso. It was removed to make room, and then the new one couldn't be added, so kelso is not in %s now. Run its printed command yourself. If the earlier entry came from kelso agent pair, you can get it back instead: run that command with the directory of the earlier agent (its --out) after KELSO_CONFIG_DIR=; that agent is still paired.", client, client)
 				continue
 			}
 			inv.note("Client setup did not finish for %s; use its printed command, with another entry name if needed.", client)

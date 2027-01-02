@@ -1647,7 +1647,7 @@ esac
 		})
 	}
 	// The flow reaches it: every run ends with finish.
-	if body := installerFunc(t, "finish"); strings.Index(body, "cut_off") < 0 || strings.Index(body, "cut_off") > strings.Index(body, `section "Done"`) {
+	if body := installerFunc(t, "finish"); !strings.Contains(body, "cut_off") || strings.Index(body, "cut_off") > strings.Index(body, `section "Done"`) {
 		t.Error("finish doesn't name the services that were cut off before its last lines")
 	}
 }
