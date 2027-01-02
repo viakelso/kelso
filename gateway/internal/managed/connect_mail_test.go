@@ -44,9 +44,10 @@ var gmailServers = map[string]string{"imap_host": "imap.gmail.com", "imap_port":
 // with is m with more, and without what more has empty.
 func with(m map[string]string, more ...string) map[string]string {
 	out := maps.Clone(m)
-	for i := 0; i < len(more); i += 2 {
-		if out[more[i]] = more[i+1]; more[i+1] == "-" {
-			delete(out, more[i])
+	for pair := range slices.Chunk(more, 2) {
+		out[pair[0]] = pair[1]
+		if pair[1] == "-" {
+			delete(out, pair[0])
 		}
 	}
 	return out
