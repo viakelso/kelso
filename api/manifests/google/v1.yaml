@@ -7,6 +7,8 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.31.0 Changes of events by the tools of Google's Calendar MCP server too: create, update, respond and delete. They can't be tied to
+#          the version that was read, which the previews say. Brokers first: an older one refuses these calls.
 #   1.30.0 Sending mail, and saving, changing and sending drafts by the tools of Google's Gmail MCP server too. A saved draft may lack
 #          its version; a sent mail's labels are unknown, and draft_kept says that a draft sent this way is still there. Brokers
 #          first: an older one refuses these calls.
@@ -80,7 +82,7 @@
 # it. The account is Google's stable id from OIDC userinfo, which needs the openid and email scopes; its address,
 # lower-cased, is what rules and the ops name it by (06 Identity probe).
 id: google
-version: 1.30.0
+version: 1.31.0
 contract: 1
 title: "Google (Gmail, Calendar and Drive)"
 end_access:
@@ -961,6 +963,11 @@ ops:
     bind: [calendar, attendees]
     routes:
       - { method: POST, path: "/calendars/{calendar}/events", base: "https://www.googleapis.com/calendar/v3/" }
+      - tool:
+          name: calendar/create_event
+          returns: { "id": string, "status": string, "summary": string, "description": string, "location": string, "start.dateTime": string, "start.date": string, "start.timeZone": string, "end.dateTime": string, "end.date": string, "end.timeZone": string, "organizer.email": string, "organizer.displayName": string, "attendees[*].email": string, "attendees[*].displayName": string, "attendees[*].responseStatus": string, "recurringEventId": string, "recurrence[*]": string, "conferenceData.videoEntryPoint.uri": string, "htmlLink": string, "created": string, "updated": string, "organizer.self": boolean, "attendees[*].self": boolean, "attendees[*].optionalAttendee": boolean }
+          hints: { readOnlyHint: false, destructiveHint: false }
+        rate_group: calendar_tools
   # Update and answer read the event first through google.calendar.event.get (reads, declared reads): the preview as
   # that op, screened, for the Before view; Run for its checks (who the change mails, that the account is invited
   # and the organizer is the one the input names). The PATCH is each op's only route, so it is the plan an approver
@@ -983,6 +990,11 @@ ops:
     reads: [google.calendar.event.get]
     routes:
       - { method: PATCH, path: "/calendars/{calendar}/events/{event}", base: "https://www.googleapis.com/calendar/v3/" }
+      - tool:
+          name: calendar/update_event
+          returns: { "id": string, "status": string, "summary": string, "description": string, "location": string, "start.dateTime": string, "start.date": string, "start.timeZone": string, "end.dateTime": string, "end.date": string, "end.timeZone": string, "organizer.email": string, "organizer.displayName": string, "attendees[*].email": string, "attendees[*].displayName": string, "attendees[*].responseStatus": string, "recurringEventId": string, "recurrence[*]": string, "conferenceData.videoEntryPoint.uri": string, "htmlLink": string, "created": string, "updated": string, "organizer.self": boolean, "attendees[*].self": boolean, "attendees[*].optionalAttendee": boolean }
+          hints: { readOnlyHint: false, destructiveHint: false }
+        rate_group: calendar_tools
   - id: google.calendar.event.respond
     version: 1
     rate_group: calendar
@@ -998,6 +1010,11 @@ ops:
     reads: [google.calendar.event.get]
     routes:
       - { method: PATCH, path: "/calendars/{calendar}/events/{event}", base: "https://www.googleapis.com/calendar/v3/" }
+      - tool:
+          name: calendar/respond_to_event
+          returns: { "id": string, "status": string, "summary": string, "description": string, "location": string, "start.dateTime": string, "start.date": string, "start.timeZone": string, "end.dateTime": string, "end.date": string, "end.timeZone": string, "organizer.email": string, "organizer.displayName": string, "attendees[*].email": string, "attendees[*].displayName": string, "attendees[*].responseStatus": string, "recurringEventId": string, "recurrence[*]": string, "conferenceData.videoEntryPoint.uri": string, "htmlLink": string, "created": string, "updated": string, "organizer.self": boolean, "attendees[*].self": boolean, "attendees[*].optionalAttendee": boolean }
+          hints: { readOnlyHint: false, destructiveHint: false }
+        rate_group: calendar_tools
   # --- 1.6.0: trash, drafts, event delete ---
   # Trash and untrash move a message under other label-scoped data rules (TRASH), as a label change does (whose op
   # refuses TRASH): risk 3, covering google.message.get, the preview read as that op (reads). Gmail keeps trashed
@@ -1283,6 +1300,10 @@ ops:
     reads: [google.calendar.event.get]
     routes:
       - { method: DELETE, path: "/calendars/{calendar}/events/{event}", base: "https://www.googleapis.com/calendar/v3/" }
+      - tool:
+          name: calendar/delete_event
+          hints: { readOnlyHint: false }
+        rate_group: calendar_tools
 # Watch kinds (23 Per connector). Neither service offers a stream to a self-hosted client without a cloud push topic,
 # so both are polled within their caps.
 watches:

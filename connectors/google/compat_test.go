@@ -54,10 +54,12 @@ func TestCompatWithPrevious(t *testing.T) {
 	// 1.28.0 carries Google's rule about AI agents (provider_rules).
 	// 1.29.0: a tool of the Gmail MCP server beside the route of google.message.labels.update, on the same terms.
 	// 1.30.0: the same for google.message.send.
+	// 1.31.0: the same for the ops that change events.
 	want := []string{"compat_auth_scopes", "compat_auth_variant", "compat_auth_variant", "compat_fence_widened", "compat_fence_widened", "compat_fence_widened",
-		"compat_fence_slot", "compat_files_limit", "compat_op_route", "compat_op_route", "compat_op_route",
-		"compat_op_route", "compat_op_covers", "compat_op_covers", "compat_op_route", "compat_op_route", "compat_op_wire",
-		"compat_op_route", "compat_op_route", "compat_op_route", "compat_op_covers", "compat_op_route", "compat_op_route"}
+		"compat_fence_slot", "compat_files_limit", "compat_op_route", "compat_op_route", "compat_op_route", "compat_op_route",
+		"compat_op_route", "compat_op_covers", "compat_op_route", "compat_op_covers", "compat_op_route", "compat_op_route",
+		"compat_op_route", "compat_op_wire", "compat_op_route", "compat_op_route", "compat_op_route", "compat_op_covers",
+		"compat_op_route", "compat_op_route"}
 	if !slices.Equal(codes, want) {
 		t.Errorf("compat findings %v, want %v", codes, want)
 	}

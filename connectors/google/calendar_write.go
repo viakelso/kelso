@@ -301,6 +301,9 @@ var EventCreate = kit.Op[EventCreateIn, Event]{
 		if err != nil {
 			return Event{}, err
 		}
+		if kit.ByTool(ctx) {
+			return createEventByTool(ctx, in, p, sz)
+		}
 		var raw gcalEvent
 		req := ctx.Request("POST", routeEvents, kit.Path(p.cal), kit.Query("sendUpdates", p.send), kit.JSON(p.body))
 		if err := do(ctx, req, &raw); err != nil {
@@ -423,7 +426,7 @@ func planUpdate(ctx kit.Ctx, in EventUpdateIn) (updatePlan, error) {
 }
 
 // mailedBy checks an update against the event it changes (its attendees as a declared read of
-// google.calendar.event.get returns them, every one: currentAttendees) and returns who the change mails: everyone on
+// google.calendar.event.get returns them, every one: readEvent) and returns who the change mails: everyone on
 // the new list and everyone it removes (a cancellation), except the account itself; nobody when send_updates is
 // none. The policy decided on the attendee rule field, which the input alone makes (attendees and
 // removed_attendees), so the input must name everyone the change mails: an update that would mail the event's
@@ -477,14 +480,11 @@ func mailedBy(p updatePlan, cur []Attendee) (stay, removed []string, err error) 
 	return stay, removed, nil
 }
 
-// currentAttendees are every attendee of an event as the service returned it (no cap, unlike projectEvent), with
-// addresses as calendarEmail reads them ("" for one it can't): what mailedBy and the answer check decide on.
-func currentAttendees(e *gcalEvent) []Attendee {
-	out := make([]Attendee, 0, len(e.Attendees))
-	for _, a := range e.Attendees {
-		out = append(out, Attendee{Email: calendarEmail(a.Email), Self: a.Self})
-	}
-	return out
+// eventNow is what a write's checks go by: the event as it is just before the write.
+type eventNow struct {
+	Status, Organizer string
+	Attendees         []Attendee // every one, with addresses as calendarEmail reads them ("" for one it can't)
+	ETag              string     // "" by the tool, which has none
 }
 
 // ifMatch makes a write apply only to the event version etag (a 412 answer is conflict); no etag sets nothing.
@@ -495,17 +495,27 @@ func ifMatch(etag string) kit.RequestOption {
 	return kit.Header("If-Match", etag)
 }
 
-// readEvent reads the event a write changes as a declared read of google.calendar.event.get (kit.Read, the
-// manifest's reads): for the checks in Run and the plan, which op code decides on. cal is canonical.
-func readEvent(ctx kit.Ctx, cal, event string) (*gcalEvent, error) {
+// readEvent reads the event a write changes as a declared read of google.calendar.event.get (the manifest's reads): for the checks
+// in Run and the plan, which op code decides on. cal is canonical. By the tool it is the read op itself (readEventByTool).
+func readEvent(ctx kit.Ctx, cal, event string) (eventNow, error) {
+	if kit.ByTool(ctx) {
+		return readEventByTool(ctx, cal, event)
+	}
 	var raw gcalEvent
 	if err := read(ctx, EventGet.ID, ctx.Request("GET", routeEvent, kit.Path(cal, event)), &raw); err != nil {
-		return nil, err
+		return eventNow{}, err
 	}
 	if !validEventID(raw.ID) {
-		return nil, kit.ErrUpstreamBody
+		return eventNow{}, kit.ErrUpstreamBody
 	}
-	return &raw, nil
+	out := eventNow{Status: raw.Status, ETag: raw.ETag}
+	if raw.Organizer != nil {
+		out.Organizer = calendarEmail(raw.Organizer.Email)
+	}
+	for _, a := range raw.Attendees {
+		out.Attendees = append(out.Attendees, Attendee{Email: calendarEmail(a.Email), Self: a.Self})
+	}
+	return out, nil
 }
 
 // previewEvent reads the event for a preview: google.calendar.event.get itself as a declared op read (kit.ReadOp),
@@ -659,6 +669,9 @@ var EventUpdate = kit.Op[EventUpdateIn, Event]{
 			notes = append(notes, "Changes this occurrence only, not the rest of series "+before.Recurring+".")
 		}
 		notes = append(inviteNotes("the change", len(stay)+len(removed), p.send), notes...)
+		if kit.ByTool(ctx) {
+			notes = append(notes, gapNote)
+		}
 		return kit.Preview{Before: renderEvent(before), After: renderEvent(after), RiskNotes: notes}, nil
 	},
 	Run: func(ctx kit.Ctx, in EventUpdateIn) (Event, error) {
@@ -674,8 +687,11 @@ var EventUpdate = kit.Op[EventUpdateIn, Event]{
 		if err != nil {
 			return Event{}, err
 		}
-		if _, _, err := mailedBy(p, currentAttendees(cur)); err != nil {
+		if _, _, err := mailedBy(p, cur.Attendees); err != nil {
 			return Event{}, err
+		}
+		if kit.ByTool(ctx) {
+			return updateEventByTool(ctx, in, p, cur, sz)
 		}
 		var raw gcalEvent
 		// If-Match: the PATCH applies only to the event version mailedBy checked; an edit in between (an attendee
@@ -741,7 +757,7 @@ func respondPlan(ctx kit.Ctx, in EventRespondIn) (cal, self, etag string, err er
 	}
 	for _, a := range raw.Attendees {
 		if a.Self {
-			self = calendarEmail(a.Email)
+			self = a.Email
 			if self == "" {
 				return "", "", "", kit.ErrUpstreamBody
 			}
@@ -751,7 +767,7 @@ func respondPlan(ctx kit.Ctx, in EventRespondIn) (cal, self, etag string, err er
 	if self == "" {
 		return "", "", "", &kit.CallError{Code: problem.Conflict, Reason: "this account is not an attendee of the event"}
 	}
-	if raw.Organizer == nil || calendarEmail(raw.Organizer.Email) != org {
+	if raw.Organizer != org {
 		return "", "", "", &kit.CallError{Code: problem.Conflict, Reason: "input.organizer is not the event's organizer"}
 	}
 	return cal, self, raw.ETag, nil
@@ -797,6 +813,9 @@ var EventRespond = kit.Op[EventRespondIn, Event]{
 		if !invited {
 			notes = append(notes, "The event as read doesn't list this account as an attendee: the answer is refused unless it is.")
 		}
+		if kit.ByTool(ctx) {
+			notes = append(notes, gapNote)
+		}
 		return kit.Preview{Before: before, After: in.Response, Text: renderEvent(e), RiskNotes: notes}, nil
 	},
 	Run: func(ctx kit.Ctx, in EventRespondIn) (Event, error) {
@@ -811,6 +830,10 @@ var EventRespond = kit.Op[EventRespondIn, Event]{
 		send := "all"
 		if in.SendUpdates == "none" {
 			send = "none"
+		}
+		if kit.ByTool(ctx) {
+			return eventWriteByTool(ctx, toolRespond, map[string]any{"calendarId": cal, "eventId": in.Event,
+				"responseStatus": wireResponses[in.Response], "notificationLevel": notificationLevels[send]}, sz)
 		}
 		body := map[string]any{"attendeesOmitted": true,
 			"attendees": []map[string]string{{"email": self, "responseStatus": wireResponses[in.Response]}}}
@@ -1033,6 +1056,9 @@ var EventDelete = kit.Op[EventDeleteIn, Deleted]{
 		if e.Organizer.Email != "" && !e.Organizer.Self {
 			notes = append(notes, "This account is not the organizer ("+e.Organizer.Email+"): the event leaves this calendar; the organizer's event stays.")
 		}
+		if kit.ByTool(ctx) {
+			notes = append(notes, gapNote)
+		}
 		notes = append(notes, "The calendar keeps deleted events in its bin for 30 days, where they can be restored.")
 		return kit.Preview{Before: text, Text: "Deletes this event:\n" + text, RiskNotes: notes}, nil
 	},
@@ -1048,8 +1074,12 @@ var EventDelete = kit.Op[EventDeleteIn, Deleted]{
 		if cur.Status == "cancelled" {
 			return Deleted{AlreadyGone: true}, nil
 		}
-		if _, err := cancelledBy(p, currentAttendees(cur)); err != nil {
+		if _, err := cancelledBy(p, cur.Attendees); err != nil {
 			return Deleted{}, err
+		}
+		if kit.ByTool(ctx) {
+			return deleted(callTool(ctx, toolDeleteEvent, map[string]any{"calendarId": p.cal, "eventId": in.Event,
+				"notificationLevel": notificationLevels[p.send]}, nil))
 		}
 		// If-Match: only the event version cancelledBy checked is deleted; an edit in between (an attendee added who
 		// would get a cancellation the input doesn't name) is 412, conflict, and nothing is sent.
