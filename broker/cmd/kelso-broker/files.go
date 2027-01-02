@@ -140,6 +140,16 @@ func ceilingApplied(a *app, rec brokerlocal.ConnectionRecord, noMax bool) ceilin
 	return out
 }
 
+// signInNote says that the present sign-in only reads, where the ceiling of rec (State.RecordForAnySignIn) allows more.
+func signInNote(a *app, rec brokerlocal.ConnectionRecord) string {
+	now, ok, err := a.state.Record(rec.ID)
+	if err != nil || !ok || now.Ceiling.Access == rec.Ceiling.Access {
+		return ""
+	}
+	return "the person signed in only to read, so this connection only reads now, whatever its ceiling allows, until they sign in " +
+		"again in a way that writes"
+}
+
 // changesAllowed is the answer of `ceiling apply --allow-changes`: as ceilingApplied, and that uploads stay off where the
 // ceiling leaves no second slot for them. A connection without an account that is wider than the creation cap gets its first
 // one on this host only (06), so the answer says that before a sign-in in the browser fails. In a managing app's store the sign-in
@@ -150,14 +160,19 @@ func changesAllowed(a *app, rec brokerlocal.ConnectionRecord) ceilingAppliedJSON
 	if !brokerlocal.FilesAllowUpload(rec.Ceiling) {
 		out.Notice = "file uploads stay off: they need a rate.concurrency of at least 2"
 	}
-	if used, ok, uerr := a.state.Record(rec.ID); uerr == nil && ok {
+	note := func(s string) {
+		if out.Notice != "" {
+			s = out.Notice + ". " + s
+		}
+		out.Notice = s
+	}
+	if used, ok, uerr := a.state.RecordForAnySignIn(rec.ID); uerr == nil && ok {
 		if within, _ := brokerlocal.CeilingNarrowing(used.Ceiling, rec.Ceiling); !within {
-			note := "the account of this connection has limits of its own, which hold for all its connections and stay as they were, " +
-				"so this connection may do less than its ceiling says"
-			if out.Notice != "" {
-				note = out.Notice + ". " + note
-			}
-			out.Notice = note
+			note("the account of this connection has limits of its own, which hold for all its connections and stay as they were, " +
+				"so this connection may do less than its ceiling says")
+		}
+		if s := signInNote(a, used); s != "" {
+			note(s)
 		}
 	}
 	most := uint64(brokerlocal.MaxFileBytes)

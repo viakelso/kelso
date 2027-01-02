@@ -707,7 +707,11 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
 		}
-		return call("ceiling.show", in)
+		resp, err := execute(ctx, dir, e.opts, "ceiling.show", in)
+		if err != nil {
+			return err
+		}
+		return e.printCeiling(resp)
 	case "ceiling apply":
 		var in ceilingApplyArgs
 		var file string
@@ -986,6 +990,24 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 func (e *env) call(ctx context.Context, dir, cmd string, args any) error {
 	resp, err := execute(ctx, dir, e.opts, cmd, args)
 	if err != nil {
+		return err
+	}
+	return e.print(resp)
+}
+
+// printCeiling prints the ceiling as `ceiling apply` reads it, and the notice beside it.
+func (e *env) printCeiling(resp controlResponse) (err error) {
+	if !resp.OK {
+		return e.print(resp)
+	}
+	var shown ceilingShownJSON
+	if err := json.Unmarshal(resp.Result, &shown); err != nil {
+		return err
+	}
+	if shown.Notice != "" {
+		_, _ = fmt.Fprintln(e.stderr, shown.Notice)
+	}
+	if resp.Result, err = json.Marshal(shown.Ceiling); err != nil {
 		return err
 	}
 	return e.print(resp)
