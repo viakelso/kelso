@@ -151,3 +151,10 @@ test("a leading hyphen in an agent name follows the command's option terminator"
   await page.getByLabel("Agent name", { exact: true }).fill("-helper");
   await expect(page.getByTestId("first-agent-command")).toContainText(/ -- -helper$/);
 });
+
+test("the pairing command has the usable name that the form shows", async ({ signedIn: page }) => {
+  await go(page, "/connections/con_bbbbbbbbbbbbbbbbbbbbbbbbbb?for_agent=1");
+  await page.getByLabel("Agent name", { exact: true }).fill("Night shift");
+  await expect(page.getByText("The agent will be called Night-shift.")).toBeVisible();
+  await expect(page.getByTestId("first-agent-command")).toContainText(/ -- Night-shift$/);
+});

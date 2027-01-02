@@ -46,6 +46,14 @@ func (s *Server) connecting(ctx context.Context, wsp string) (by core.ManagingCa
 	return by, s.cfg.Connect, nil
 }
 
+// connectingTo is connecting for an operation on one session. What is no session's id names none, and never gets to the database.
+func (s *Server) connectingTo(ctx context.Context, wsp, id string) (by core.ManagingCaller, c ConnectSessions, err error) {
+	if by, c, err = s.connecting(ctx, wsp); err == nil && ids.Check(ids.PrefixConnectSession, id) != nil {
+		err = kelso.New(problem.NotFound, "")
+	}
+	return by, c, err
+}
+
 // connectAsks says what a service asks the person for, in English words, and whether that includes writing. Only where
 // somebody compared it with the service's own page.
 var connectAsks = map[string]struct {
@@ -121,7 +129,7 @@ func (s *Server) CreateConnectSession(ctx context.Context, req gen.CreateConnect
 
 // GetConnectSession reads a session.
 func (s *Server) GetConnectSession(ctx context.Context, req gen.GetConnectSessionRequestObject) (gen.GetConnectSessionResponseObject, error) {
-	by, c, err := s.connecting(ctx, req.Ws)
+	by, c, err := s.connectingTo(ctx, req.Ws, req.Session)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +143,7 @@ func (s *Server) GetConnectSession(ctx context.Context, req gen.GetConnectSessio
 
 // CancelConnectSession ends a session, unless the broker has completed it first.
 func (s *Server) CancelConnectSession(ctx context.Context, req gen.CancelConnectSessionRequestObject) (gen.CancelConnectSessionResponseObject, error) {
-	by, c, err := s.connecting(ctx, req.Ws)
+	by, c, err := s.connectingTo(ctx, req.Ws, req.Session)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +164,7 @@ func (s *Server) CancelConnectSession(ctx context.Context, req gen.CancelConnect
 
 // CompleteConnectSession finishes a session with the code the browser brought back.
 func (s *Server) CompleteConnectSession(ctx context.Context, req gen.CompleteConnectSessionRequestObject) (gen.CompleteConnectSessionResponseObject, error) {
-	by, c, err := s.connecting(ctx, req.Ws)
+	by, c, err := s.connectingTo(ctx, req.Ws, req.Session)
 	if err != nil {
 		return nil, err
 	}

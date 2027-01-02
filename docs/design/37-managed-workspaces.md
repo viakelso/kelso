@@ -724,15 +724,16 @@ stranger's browser. kelso itself:
 - accepts the provider's callback only with that cookie and the OAuth `state` made for it;
 - shows the product and the service before the provider's page, and says that the account will be used by the person who
   started this in the product;
-- compares `return_url` exactly with the registered ones, https only;
-- brings the browser back with `session` and `state` whenever it holds the session's cookie: after success, a refusal, a
+- compares `return_url` exactly with the registered ones, https only, when the session is created, at the click and again
+  before every return. Once the operator has removed the address, the browser stays on kelso's page and gets no code;
+- otherwise brings the browser back with `session` and `state` whenever it holds the session's cookie: after success, a refusal, a
   wrong account, an error or "Back". Only success adds a `code`. The address never says why, or which account, service
   or user it was. A used or expired link and a callback without the cookie end on a page of kelso's own, without a way
   back, and change nothing;
 - gives the code only to the browser that finished. Reading the session never returns it, so a product can't complete by
   polling;
 - keeps links, codes, `state` and the addresses it redirects to out of logs, loads nothing from third parties, and sends
-  `no-store` and `no-referrer`. The page can't be framed.
+  `no-store` and a referrer policy under which no other site learns the page's address. The page can't be framed.
 
 ### States
 
@@ -1932,7 +1933,7 @@ Slack offers bot, read-only person, full person and person without search author
 token is retained when one install returns both bot and person tokens. Identity is `auth.test`'s team and user:
 for the bot this is the bot user, not its installer. Another person's connection to that bot in the same managed
 workspace returns `already_connected` without account metadata: "This Slack bot is already connected by somebody
-else in this workspace; you can connect as yourself instead." Separate stores can retain the same installation;
+else in this workspace." Separate stores can retain the same installation;
 ending one destroys only its local copies, reports `not_ended`, and does not revoke or uninstall it at Slack.
 The service may still list the app. A pool does not infer exclusive ownership from an installation.
 
@@ -2347,9 +2348,14 @@ without it, so the secret stays in no address bar or history of a page that matt
   makes none and shows a button, which makes a new code and ends the earlier one.
 - **While something takes longer**, such as a workspace still `creating`, the page says so and loads itself again. There is
   no script on it.
-- **Every answer at these addresses**, errors included, has a content policy that allows the page's own style and the logo
-  as data and nothing else, can't be framed, and sends `no-store`, `no-referrer` and `nosniff`. Forms may lead to any https
-  address, because browsers apply that rule to where a form's answer leads too, which is the service or the product.
+- **Every answer at these addresses** and at `/oauth/callback`, errors included, has a content policy that allows the page's own style and the logo
+  as data and nothing else, can't be framed, and sends `no-store`, `nosniff` and the referrer policy `same-origin`. Under
+  it no other site learns the address, and the page's own form still names its origin; under `no-referrer` a browser sends
+  `Origin: null` with it. Forms may lead to any https address, because browsers apply that rule to where a form's answer
+  leads too, which is the service or the product.
+- **A product redirects the browser to the link.** In a pop-up it doesn't work as products expect:
+  `Cross-Origin-Opener-Policy: same-origin` cuts the page off from the window that opened it. The product's page can't
+  close the pop-up or hear from it, and may take it for closed while the person is still signing in.
 
 A product reads `failed` with `refresh_required` when a service gave access that can't be renewed. Such a session has
 changed nothing, and the page asks the person to connect again and agree to lasting access. Where a person chose to read
@@ -2372,8 +2378,12 @@ current settings. The JSON fields are `name`, `return_urls`, `connectors`, optio
 `support` and `logo` (base64 PNG or JPEG). Empty return-address or connector lists allow none. These settings contain
 no OAuth secret and give no permission to use a host's OAuth app; the pool's host list still decides that. No custom
 page markup is accepted. Logo input is at most 1 MiB and 1024 by 1024 pixels before it is re-encoded as PNG, bounding
-image decoding rather than customer or workspace counts. The person's address and browser are used against abuse while the page is
-open and aren't stored.
+image decoding rather than customer or workspace counts.
+
+**Against abuse** the gateway counts, for each network address, the requests to the page that find no session: 120 at
+once, then two a second. Beyond that the page asks everybody at that address to wait, before it looks anything up. Requests
+with a valid link or from the browser that started a session count for nothing, however many people share an address. The
+counts are in memory only; the page stores no person's address, and nothing about their browser but the hash of its cookie.
 
 ## Several workspaces: what must hold first
 

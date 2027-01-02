@@ -22,6 +22,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // The page of a connect session (37 Connect): a managing app sends its customer's browser here, and gets it back. The
@@ -50,21 +51,24 @@ var (
 )
 
 // ProtectConnectPage sets the page's headers before anything else can answer a request for it, such as the guard of the
-// request bodies.
+// request bodies. The OAuth callback gets them too: its address carries a code.
 func ProtectConnectPage(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, connectPrefix) {
+		if strings.HasPrefix(r.URL.Path, connectPrefix) || r.URL.Path == oauthCallbackPath {
 			connectHeaders(w.Header(), "'none'")
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
+// The referrer policy tells no other site this page's address, and still lets a browser name its origin with the page's
+// own form: under no-referrer it sends Origin: null, and sameOrigin refuses a browser without Sec-Fetch-Site.
+//
 // form-action has to allow every https address: browsers apply it to where the answer to a form leads as well, and Start
 // leads to the service, Back to the product.
 func connectHeaders(h http.Header, style string) {
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src "+style+"; img-src data:; form-action 'self' https:; frame-ancestors 'none'; base-uri 'none'")
-	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
@@ -91,8 +95,8 @@ func connectBrowser(r *http.Request, wsp core.WorkspaceID, id string) string {
 	return base64.RawURLEncoding.EncodeToString(h[:])
 }
 
-// sameOrigin reports a form sent from this origin. Under no-referrer a browser sends Origin: null with it, so
-// Sec-Fetch-Site decides where there is one.
+// sameOrigin reports a form sent from this origin. Sec-Fetch-Site decides where there is one, also beside Origin: null,
+// which a browser sends when an extension or a setting makes the page's referrer policy stricter.
 func (s *Server) sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
@@ -110,15 +114,27 @@ func (s *Server) ConnectPage() http.Handler {
 			return
 		}
 		t.cookie = connectBrowser(r, t.wsp, t.id)
+		answer := s.connectGet
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
-			s.connectGet(r, t).write(w)
 		case http.MethodPost:
-			s.connectPost(r, t).write(w)
+			answer = s.connectPost
 		default:
 			w.Header().Set("Allow", "GET, HEAD, POST")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
 		}
+		// Before anything is looked up: made-up ids cost the database as much as real ones.
+		addr := info(r.Context()).clientAddr
+		if ok, wait := s.connectMisses.left(addr, s.now()); !ok {
+			connectBusy(wait, "Too many links that don't work were opened from your network.").write(w)
+			return
+		}
+		shown := answer(r, t)
+		if shown.missed {
+			s.connectMisses.spend(addr, s.now())
+		}
+		shown.write(w)
 	}))
 }
 
@@ -210,7 +226,7 @@ func (s *Server) connectReturned(ctx context.Context, wsp core.WorkspaceID, id s
 	if kelso.CodeOf(err) == problem.NotFound {
 		// Broker and connection ids are no secret: a made-up state is limited like any other.
 		if ok, wait := s.callbacksAll.allow(netip.Addr{}, s.now()); !ok {
-			return connectBusy(wait)
+			return connectBusy(wait, connectCallbacksBusy)
 		}
 		return connectStranger
 	}
@@ -218,7 +234,7 @@ func (s *Server) connectReturned(ctx context.Context, wsp core.WorkspaceID, id s
 		return s.connectFailed(ctx, ri.r, err)
 	}
 	refused := ""
-	if in.Error != nil {
+	if str(in.Error) != "" { // an empty one beside a code is no refusal
 		refused = connectRefused(*in.Error)
 	}
 	// Not found: no answer to what the session waits for now, such as a reload of an earlier one. The page says where it stands.
@@ -261,6 +277,7 @@ type connectShown struct {
 	to        string
 	page      connectPage
 	newCookie bool
+	missed    bool // no session was found for the request
 }
 
 func connectTo(to string) connectShown { return connectShown{status: http.StatusSeeOther, to: to} }
@@ -322,8 +339,12 @@ func connectStyle(accent string) string {
 	return ":root { color-scheme: light dark; --accent: " + accent + "; --on-accent: " + on + "; }\n" + connectCSS
 }
 
-// connectFailed is the page for a moment in which kelso can't say; nothing was used up.
+// connectFailed is the page for a moment in which kelso can't say; nothing was used up. A workspace whose rows are being
+// deleted refuses every write for good: its links are as invalid as any other, and no fault of the gateway's.
 func (s *Server) connectFailed(ctx context.Context, r *http.Request, err error) connectShown {
+	if store.IsDeleting(err) {
+		return connectGone
+	}
 	if kelso.CodeOf(err) != problem.CheckUnavailable {
 		s.cfg.Log.ErrorContext(ctx, "internal error", "method", r.Method, "path", connectPrefix+"…", "err", err)
 	}

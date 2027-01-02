@@ -10,13 +10,17 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,9 +50,11 @@ type connectSite struct {
 type standIn struct {
 	*managed.ConnectSessions
 	broken error
+	views  atomic.Int32
 }
 
 func (s *standIn) View(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (managed.ConnectPage, error) {
+	s.views.Add(1)
 	if s.broken != nil {
 		return managed.ConnectPage{}, s.broken
 	}
@@ -127,10 +133,12 @@ func (s *connectSite) api(app core.AppID, method, path string, body any) (int, m
 
 func (s *connectSite) sessions() string { return "/" + string(s.workspace.ID) + "/connect-sessions" }
 
-// connectBrowser is one browser: it keeps the page's cookie, and sends what browsers send with a form.
+// connectBrowser is one browser: it keeps the page's cookie, and sends what browsers send with a form. Its Origin follows
+// from the referrer policy of the page it is on.
 type connectBrowser struct {
 	s      *connectSite
 	cookie *http.Cookie
+	policy string
 }
 
 type shown struct {
@@ -147,7 +155,10 @@ func (b *connectBrowser) do(method, to string, form url.Values, header ...string
 	r := httptest.NewRequestWithContext(b.s.Context(), method, to, strings.NewReader(form.Encode()))
 	if method == http.MethodPost {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		r.Header.Set("Origin", "null")
+		r.Header.Set("Origin", gatewayOrigin)
+		if b.policy == "no-referrer" {
+			r.Header.Set("Origin", "null")
+		}
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
 	for i := 0; i < len(header); i += 2 {
@@ -168,6 +179,7 @@ func (b *connectBrowser) do(method, to string, form url.Values, header ...string
 		}
 		b.cookie = &http.Cookie{Name: c.Name, Value: c.Value}
 	}
+	b.policy = res.Header.Get("Referrer-Policy")
 	raw, _ := io.ReadAll(res.Body)
 	checkPageHeaders(b.s.T, method+" "+to, res.Header, string(raw))
 	out := shown{res.StatusCode, res.Header.Get("Location"), string(raw), res.Header}
@@ -193,7 +205,7 @@ var pageStyle = regexp.MustCompile(`(?s)<style>(.*?)</style>`)
 // elsewhere, no script, and a style sheet the policy allows.
 func checkPageHeaders(t *testing.T, what string, h http.Header, body string) {
 	t.Helper()
-	for name, want := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"} {
+	for name, want := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"} {
 		if h.Get(name) != want {
 			t.Errorf("%s: %s is %q", what, name, h.Get(name))
 		}
@@ -409,6 +421,9 @@ func TestConnectPageOtherBrowser(t *testing.T) {
 	for name, other := range map[string]*connectBrowser{"another browser": passedOn, "one without a cookie": s.browser()} {
 		for _, r := range []shown{other.get(link(c)), other.press(link(c), "start"), other.press(link(c), "back"), other.press(link(c), "return")} {
 			r.has(t, http.StatusGone, "This link doesn't work any more", "start again")
+			if strings.Contains(r.body, "Nothing was connected") { // the browser that used it may have connected an account
+				t.Errorf("%s is told what the page can't know", name)
+			}
 		}
 		for _, r := range []shown{other.get(page(c)), other.press(page(c), "back"), other.press(page(c), "return"),
 			other.callback(url.Values{"state": {state}, "code": {"stolen"}}), other.callback(url.Values{"state": {state}, "error": {"access_denied"}})} {
@@ -480,7 +495,7 @@ func TestConnectPageSameOrigin(t *testing.T) {
 		"another origin as same":   {"Origin", "https://evil.test"},
 		"a sibling":                {"Sec-Fetch-Site", "same-site"},
 		"no origin":                {"Origin", "", "Sec-Fetch-Site", ""},
-		"an opaque origin":         {"Sec-Fetch-Site", ""},
+		"an opaque origin":         {"Origin", "null", "Sec-Fetch-Site", ""},
 		"the address bar's reload": {"Sec-Fetch-Site", "none"},
 	} {
 		for _, do := range []string{"start", "back"} {
@@ -497,8 +512,12 @@ func TestConnectPageSameOrigin(t *testing.T) {
 		t.Errorf("an unknown button: %d %q", r.code, r.to)
 	}
 	s.is(c.ID, "created", "")
-	if r := b.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "Origin", gatewayOrigin, "Sec-Fetch-Site", ""); !strings.HasPrefix(r.to, "https://service.test/") {
+	// A browser without Sec-Fetch-Site has only the Origin that the page's own policy lets it send.
+	if r := b.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "Sec-Fetch-Site", ""); !strings.HasPrefix(r.to, "https://service.test/") {
 		t.Errorf("an older browser's form: %d %q", r.code, r.to)
+	}
+	if r := b.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "Origin", "null"); !strings.HasPrefix(r.to, "https://service.test/") {
+		t.Errorf("a form under a stricter policy: %d %q", r.code, r.to)
 	}
 }
 
@@ -680,6 +699,189 @@ func TestConnectPageBack(t *testing.T) {
 	}
 }
 
+// What the operator took back after the link was made holds at the click: nothing starts, and the service is never asked.
+func TestConnectPageStartAsksAgain(t *testing.T) {
+	settings := func(s *connectSite, returns string, connectors ...string) {
+		s.Helper()
+		if err := s.reg.SetConnectSettings(s.Context(), s.by.App, managed.ConnectSettings{Name: "Board", ReturnURLs: []string{returns}, Connectors: connectors}); err != nil {
+			s.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		change func(*connectSite)
+		code   int
+	}{
+		"the return address is removed": {func(s *connectSite) { settings(s, returnURL+"/other", "github") }, http.StatusGone},
+		"the connector is turned off":   {func(s *connectSite) { settings(s, returnURL) }, http.StatusGone},
+		"the sides name two apps": {func(s *connectSite) {
+			_, other := s.keyed(managed.SetManage, "m1")
+			s.fix.Exec(`UPDATE workspace_manager SET app_id = $2 WHERE workspace_id = $1`, string(s.workspace.ID), string(other.ID))
+		}, http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newConnectSite(t)
+			c := s.create()
+			b := s.browser()
+			b.get(link(c))
+			tc.change(s)
+			b.press(link(c), "start").has(t, tc.code)
+			if got := s.fix.Scalar(`SELECT state FROM connect_sessions WHERE id = $1`, c.ID); got != "created" || len(s.pool.calls) != 0 {
+				t.Errorf("the session is %v after %d orders", got, len(s.pool.calls))
+			}
+		})
+	}
+}
+
+// The product reads a code in the return address as kelso's: one in its own registered address must not pass for it.
+func TestConnectPageReturnAddressWithACode(t *testing.T) {
+	s := newConnectSite(t)
+	own := returnURL + "?code=theirs&tab=1"
+	if err := s.reg.SetConnectSettings(t.Context(), s.by.App, managed.ConnectSettings{Name: "Board", ReturnURLs: []string{own}, Connectors: []string{"github"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, refused := range []bool{true, false} {
+		c, err := s.engine.Create(t.Context(), s.by, s.workspace.ID, managed.ConnectCreate{User: "u1", Connector: "github", ReturnURL: own, State: strings.Repeat("a", 24)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := url.Values{"state": {""}, "code": {"c"}}
+		if refused {
+			answer = url.Values{"error": {"access_denied"}}
+		}
+		b := s.started(c)
+		answer.Set("state", s.stateOf(c.ID))
+		u, err := url.Parse(b.callback(answer).to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		if q.Get("tab") != "1" || q.Has("code") == refused || slices.Contains(q["code"], "theirs") || len(q["code"]) > 1 {
+			t.Errorf("refused %v: back with %v", refused, q)
+		}
+	}
+}
+
+// A browser reads its ended session for as long as the product can, also where the cleanup hasn't removed it yet.
+func TestConnectPageEndsWithTheSessionsRecord(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	b := s.started(c)
+	b.press(page(c), "back")
+	s.clock.Advance(7*24*time.Hour - time.Minute)
+	b.get(page(c)).has(t, http.StatusOK, "This sign-in was ended")
+	s.clock.Advance(2 * time.Minute)
+	b.get(page(c)).has(t, http.StatusForbidden)
+}
+
+// A code or an issuer of any length would be stored and sent to the broker.
+func TestConnectPageLongCallback(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	b := s.started(c)
+	state := []string{s.stateOf(c.ID)}
+	for _, q := range []url.Values{
+		{"state": state, "code": {strings.Repeat("c", 8193)}},
+		{"state": state, "code": {"c"}, "iss": {strings.Repeat("i", 2049)}},
+	} {
+		if r := b.callback(q); r.to != page(c) {
+			t.Errorf("%d %q", r.code, r.to)
+		}
+		s.is(c.ID, "started", "")
+	}
+	if n := s.orders("staging.stage"); n != 0 {
+		t.Errorf("%d went to the broker", n)
+	}
+	if s.back(c, b.callback(url.Values{"state": state, "code": {strings.Repeat("c", 8192)}, "iss": {strings.Repeat("i", 2048)}})) == "" {
+		t.Error("the longest allowed ones are refused")
+	}
+}
+
+// Broker and connection ids are no secret, so made-up callbacks for a session have a limit over all addresses. The person
+// whose session it is gets through it.
+func TestConnectPageStrangersCallbacks(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	own, stranger := s.started(c), s.browser()
+	q := url.Values{"state": {s.stateOf(c.ID)}, "code": {"stolen"}}
+	for range httpapi.DefaultCallbackGlobalLimit.Burst {
+		stranger.callback(q).has(t, http.StatusForbidden)
+	}
+	r := stranger.callback(q)
+	r.has(t, http.StatusTooManyRequests, "reload this page")
+	if r.header.Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	if s.back(c, own.callback(q)) == "" {
+		t.Error("the flood keeps the session's own browser out")
+	}
+}
+
+// A person who closes the tab while kelso talks to the broker doesn't break off the order: its answer would be lost.
+func TestConnectSettleOutlivesItsCaller(t *testing.T) {
+	w := newConnectWorld(t)
+	c := w.create()
+	cookie := browserCookie()
+	if err := w.engine.Start(t.Context(), w.workspace.ID, c.ID, c.URL[strings.LastIndex(c.URL, "/")+1:], cookie); err != nil {
+		t.Fatal(err)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	w.pool.blocked = func(managed.StagingAction) { leave() }
+	w.engine.Settle(ctx, w.workspace.ID, c.ID)
+	p, err := w.engine.View(t.Context(), w.workspace.ID, c.ID, cookie)
+	if err != nil || p.Waiting || p.AuthorizeURL == "" {
+		t.Errorf("the answer got lost with its caller: %+v, %v", p, err)
+	}
+}
+
+// An address the operator removed gets no browser and no code any more, at whatever step the session is.
+func TestConnectPageRemovedReturnAddress(t *testing.T) {
+	s := newConnectSite(t)
+	register := func(addresses ...string) {
+		t.Helper()
+		if err := s.reg.SetConnectSettings(t.Context(), s.by.App, managed.ConnectSettings{Name: "Board", ReturnURLs: addresses, Connectors: []string{"github"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stays := func(what string, c managed.ConnectSession, r shown) {
+		t.Helper()
+		if r.to != page(c) {
+			t.Errorf("%s: %d %q", what, r.code, r.to)
+		}
+	}
+	callback := func(c managed.ConnectSession) url.Values {
+		return url.Values{"state": {s.stateOf(c.ID)}, "code": {"c"}}
+	}
+	early, signing, leaving, refused, staged := s.create(), s.create(), s.create(), s.create(), s.create()
+	unused := s.browser()
+	unused.get(link(early))
+	one, two, three, four := s.started(signing), s.started(leaving), s.started(refused), s.started(staged)
+	s.back(staged, four.callback(callback(staged)))
+	register(returnURL + "/other")
+
+	stays("Back with the link", early, unused.press(link(early), "back"))
+	s.is(early.ID, "cancelled", "by_person")
+	stays("the callback", signing, one.callback(callback(signing)))
+	s.is(signing.ID, "awaiting_completion", "")
+	stays("Back", leaving, two.press(page(leaving), "back"))
+	stays("a refusal", refused, three.callback(url.Values{"state": {s.stateOf(refused.ID)}, "error": {"access_denied"}}))
+	stays("the button", staged, four.press(page(staged), "return"))
+	stays("the button after an ending", refused, three.press(page(refused), "return"))
+	for c, b := range map[managed.ConnectSession]*connectBrowser{signing: one, leaving: two, refused: three, staged: four} {
+		r := b.get(page(c))
+		r.has(t, http.StatusOK)
+		if strings.Contains(r.body, "<button") {
+			t.Errorf("a button that leads nowhere: %s", r.body)
+		}
+	}
+	one.get(page(signing)).has(t, http.StatusOK, "can't be finished", "tell Board's support")
+
+	register(returnURL)
+	if s.back(staged, four.press(page(staged), "return")) == "" {
+		t.Error("no code once the address is back")
+	}
+}
+
 // A broker answer that got lost leaves a page that waits, and the background round carries on from there.
 func TestConnectPageLostBrokerAnswers(t *testing.T) {
 	s := newConnectSite(t)
@@ -768,6 +970,55 @@ func TestConnectPageNotYet(t *testing.T) {
 	}
 }
 
+// Once a deleted workspace's rows go, its sessions can't be written any more. A person's late click is no fault to report.
+func TestConnectPageSealedWorkspace(t *testing.T) {
+	var log bytes.Buffer
+	s := newConnectSite(t, func(c *httpapi.Config) { c.Log = slog.New(slog.NewTextHandler(&log, nil)) })
+	signing, staged, unused := s.create(), s.create(), s.create()
+	one, two, three := s.started(signing), s.started(staged), s.browser()
+	s.back(staged, two.callback(url.Values{"state": {s.stateOf(staged.ID)}, "code": {"c"}}))
+	three.get(link(unused))
+	if err := s.st.CloseWorkspace(t.Context(), s.workspace.ID, 1, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	s.fix.Exec(`UPDATE workspace_fences SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(s.workspace.ID))
+	for what, r := range map[string]shown{
+		"the callback": one.callback(url.Values{"state": {s.stateOf(signing.ID)}, "code": {"c"}}), "Back": one.press(page(signing), "back"),
+		"the button": two.press(page(staged), "return"), "Start": three.press(link(unused), "start"),
+	} {
+		r.has(t, http.StatusGone, "This link doesn't work any more")
+		if t.Failed() {
+			t.Fatal(what)
+		}
+	}
+	if log.Len() != 0 {
+		t.Errorf("logged: %s", &log)
+	}
+}
+
+// What a service or a proxy makes of the callback's address: an empty error is none, and parameters that come twice are
+// answered by a page, with the page's headers.
+func TestConnectPageOddCallbacks(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	b := s.started(c)
+	q := url.Values{"state": {s.stateOf(c.ID)}, "code": {"c"}}
+	for _, name := range []string{"state", "code", "error", "iss"} {
+		twice := maps.Clone(q)
+		twice[name] = []string{"a", "b"}
+		b.callback(twice).has(t, http.StatusBadRequest, "This sign-in can't go on", "start again")
+		if r := s.browser().callback(twice); r.to != "/oauth-done?reason=invalid_input&result=error" {
+			t.Errorf("%s twice, in a browser of no product: %d %q %s", name, r.code, r.to, r.body)
+		}
+	}
+	b.callback(url.Values{"code": {"c"}}).has(t, http.StatusBadRequest, "start again")
+	s.is(c.ID, "started", "")
+	q.Set("error", "")
+	if s.back(c, b.callback(q)) == "" {
+		t.Error("an empty error ended the sign-in")
+	}
+}
+
 // An address that names nothing says no more than a used link.
 func TestConnectPageUnknownAddresses(t *testing.T) {
 	s := newConnectSite(t)
@@ -822,7 +1073,7 @@ func TestConnectPageNotices(t *testing.T) {
 	}{
 		"wider rights":     {func(v *managed.StagingResult) { v.Wider = true }, "awaiting_completion", "", "SLACK gave more than you chose; kelso uses only reading.", "oauth_user_read"},
 		"refresh required": {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "refresh_required", nil }, "failed", "refresh_required", "GITHUB gave only short access. Please connect again and agree to lasting access.", ""},
-		"bot taken":        {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "already_connected", nil }, "failed", "already_connected", "This SLACK bot is already connected by somebody else in this workspace; you can connect as yourself instead.", "oauth_app"},
+		"bot taken":        {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "already_connected", nil }, "failed", "already_connected", "This SLACK bot is already connected by somebody else in this workspace.", "oauth_app"},
 		"person taken":     {func(v *managed.StagingResult) { v.Status, v.Code, v.Account = "dropped", "already_connected", nil }, "failed", "already_connected", "", "oauth_user"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -841,7 +1092,11 @@ func TestConnectPageNotices(t *testing.T) {
 				t.Fatalf("the person isn't told: %d %q", r.code, r.to)
 			}
 			s.is(c.ID, tc.state, tc.reason)
-			b.get(page(c)).has(t, http.StatusOK, tc.words, `value="return"`)
+			shown := b.get(page(c))
+			shown.has(t, http.StatusOK, tc.words, `value="return"`)
+			if strings.Contains(shown.body, "as yourself") { // nobody can choose between a bot and a person yet
+				t.Error("the page offers what the person can't do")
+			}
 			if code := s.back(c, b.press(page(c), "return")); (code != "") != (tc.state == "awaiting_completion") {
 				t.Errorf("the code after the sentence: %v", code != "")
 			}
@@ -888,6 +1143,16 @@ func TestConnectOperationsBelongToTheApp(t *testing.T) {
 		nobodys, two := s.api(other.ID, call.method, unknown, call.body)
 		if theirs != nobodys || one["code"] != string(problem.WorkspaceUnknown) || string(mustJSON(t, one)) != string(mustJSON(t, two)) {
 			t.Errorf("%s %s: %d %v, an unknown one: %d %v", call.method, call.path, theirs, one, nobodys, two)
+		}
+	}
+	for _, id := range []string{"x", "%00", ids.New(ids.PrefixWorkspace), c.ID + "a"} {
+		for _, call := range []struct {
+			method, path string
+			body         any
+		}{{http.MethodGet, "", nil}, {http.MethodDelete, "", nil}, {http.MethodPost, "/complete", map[string]any{"code": "x", "user": "u1"}}} {
+			if code, got := s.api(s.by.App, call.method, s.sessions()+"/"+id+call.path, call.body); code != http.StatusNotFound || got["code"] != string(problem.NotFound) {
+				t.Errorf("%s %s%s: %d %v", call.method, id, call.path, code, got)
+			}
 		}
 	}
 	s.is(c.ID, "created", "")
@@ -961,6 +1226,45 @@ func TestConnectPageCallbackLimit(t *testing.T) {
 	if s.back(c, b.callback(q)) == "" {
 		t.Error("the reload doesn't work")
 	}
+}
+
+// Made-up ids stop costing lookups, and only they do that: people with valid links at one address never use it up.
+func TestConnectPageMissLimit(t *testing.T) {
+	s := newConnectSite(t, func(c *httpapi.Config) { c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")} })
+	c := s.create()
+	most := httpapi.DefaultConnectMissLimit.Burst
+	from := func(b *connectBrowser, addr, to string) shown {
+		t.Helper()
+		return b.do(http.MethodGet, to, nil, "X-Forwarded-For", addr)
+	}
+	const office, elsewhere = "198.51.100.1", "198.51.100.2"
+	own := s.started(s.create())
+	for range most + 5 {
+		from(s.browser(), office, link(c)).has(t, http.StatusOK, `value="start"`)
+	}
+	own.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "X-Forwarded-For", office, "Sec-Fetch-Site", "cross-site").has(t, http.StatusForbidden)
+	for i := range most {
+		p := "/connect/" + ids.New(ids.PrefixWorkspace) + "/" + ids.New(ids.PrefixConnectSession)
+		switch i % 3 {
+		case 0:
+			from(own, office, p).has(t, http.StatusForbidden)
+		case 1:
+			from(own, office, p+"/link").has(t, http.StatusGone)
+		case 2:
+			own.do(http.MethodPost, p+"/link", url.Values{"do": {"start"}}, "X-Forwarded-For", office).has(t, http.StatusGone)
+		}
+	}
+	looked := s.engine.views.Load()
+	r := from(s.browser(), office, link(c))
+	r.has(t, http.StatusTooManyRequests, "links that don't work were opened from your network", "reload this page")
+	if r.header.Get("Retry-After") == "" || s.engine.views.Load() != looked {
+		t.Errorf("Retry-After %q after %d lookups", r.header.Get("Retry-After"), s.engine.views.Load()-looked)
+	}
+	own.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "X-Forwarded-For", office).has(t, http.StatusTooManyRequests)
+	s.is(c.ID, "created", "")
+	from(s.browser(), elsewhere, link(c)).has(t, http.StatusOK)
+	s.clock.Advance(httpapi.DefaultConnectMissLimit.Every)
+	from(s.browser(), office, link(c)).has(t, http.StatusOK)
 }
 
 // The broker's answer to an activation overtakes its report of the record now and then. The product gets its account with the

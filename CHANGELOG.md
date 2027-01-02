@@ -9,11 +9,37 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - `kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that a product's customers connect from now on be
   changed, in all its workspaces at once: also with uploads, requests kelso doesn't recognise (raw requests) and the services' own tools.
   Without the flag they stay read only, as before, and the command says so. Accounts that are connected already keep what they may do.
-  One store can have its own cap: `settings apply` with another one, or `--own-cap`; `settings apply --follow-app` goes back. In `pool status`, `managing_apps` is now a list of objects with the
-  app, whether it gets new stores, its creation cap and a `problem` if that can't be read; before, it listed only the ids.
+  One store can have its own cap: `settings apply` with another one, or `--own-cap`; `settings apply --follow-app` goes back.
+  In `pool status`, `managing_apps` is now a list of objects with the app, whether it gets new stores, its creation cap and a
+  `problem` if that can't be read; before, it listed only the ids.
+
 - An account of a managed workspace that was disconnected and is connected again in the same connection gets no more than the host allows then.
+
 - A managed connection says `limited: true` also where the pool's host allows less than was asked for, such as reading only.
   Before, it said `false` there.
+
+- `kelso browser setup` signs a new machine in by itself: it asks for the machine's sign-in first and the admin sign-in
+  after it, and over SSH takes a pasted code. Before, it ended in a refusal after the browser step. While it builds the
+  worker's images it names each one and the time passed, and a failed build says at which step, why, and how to see
+  Docker's own messages.
+
+- `kelso browser open` hands a gateway's self-signed certificate to the command it starts, in `NODE_EXTRA_CA_CERTS` and for
+  that command only, so that Node clients can connect. One that may sign others (`CA:TRUE`, openssl's default) is not handed
+  over, since the command would trust the gateway's key for every site; a note says what you can set and what that means.
+  With a certificate from a local authority it says which file to name; the profile's page says it
+  too. A variable that is already set stays as it is.
+
+- The Browser profiles page can pause a whole worker and resume it, apart from the pause of one profile. Without a worker it
+  shows the complete setup command with the gateway's address.
+
+- An agent's name can be typed freely in the admin page: it makes a usable name from it and shows it before anything is
+  made. A refused name is answered with the rule and an example.
+
+- The audit log shows the names of people, devices, agents and connections instead of their ids, where you may see them.
+  The ids are in the raw entry, one click away.
+
+- The confirmation of a remote sign-in and the page with its code name `kelso browser setup` beside
+  `kelso login --admin --remote`, since both can have started it.
 
 - Changed contract: `ManagedConnection.service_access` replaces `provider_revocation` with a per-connection state,
   reason and available manual revocation guidance. It currently says `not_attempted`, with a reason for a disconnected

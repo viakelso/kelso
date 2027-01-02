@@ -72,6 +72,7 @@ test("a remote sign-in warns, shows where the device started it, and needs the t
   await req.getByTestId("consent-session").selectOption("900");
   await expect(req.getByTestId("consent-remote-warning")).toContainText("gets admin access for 15 min");
   await req.getByTestId("consent-session").selectOption("10800");
+  await expect(req.getByTestId("consent-remote-warning")).toContainText("only if you ran kelso login --admin --remote or kelso browser setup yourself");
   await expect(req.getByTestId("consent-remote-warning")).toContainText("Never confirm a link someone sent you");
   await expect(req.getByTestId("consent-asked-from")).toContainText("198.51.100.4");
   // The page never shows the check: the user reads it only from the terminal.

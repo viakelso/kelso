@@ -1,4 +1,4 @@
-import { axe, confirmStepUp, expect, go, test } from "./fixtures";
+import { axe, confirmStepUp, expect, go, origin, test } from "./fixtures";
 
 test("make a profile with one worker, manage it and see unconfirmed deletion", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections");
@@ -40,7 +40,7 @@ test("make a profile with one worker, manage it and see unconfirmed deletion", a
 test("an absent worker names the setup that exists and makes nothing", async ({ signedIn: page, mockLog }) => {
   await page.request.post("/__mock/browser-profiles", { data: { workers: [] } });
   await go(page, "/browser-profiles");
-  await expect(page.getByText("kelso browser setup", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-command]")).toContainText(/^kelso browser setup --gateway https?:\/\/\S+ --gateway-identity kelso-gw:[a-z2-7]{52}/);
   await page.getByLabel("Name", { exact: true }).fill("shop");
   await expect(page.getByRole("button", { name: "Create profile", exact: true })).toBeDisabled();
   expect((await mockLog()).stepUps).toHaveLength(0);
@@ -157,3 +157,76 @@ test("the setup handoff preselects its eligible worker among several", async ({ 
   const made = (await mockLog()).log.find((x) => x.method === "POST" && x.path === "/v1/browser-profiles");
   expect(JSON.parse(made!.requestBody).worker).toBe(worker);
 });
+
+test("a worker is paused and resumed as a whole, apart from a profile's own Pause", async ({ signedIn: page, mockLog }) => {
+  await page.request.post("/__mock/browser-profiles", { data: { hosts: [
+    { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "shared", status: "active", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+  ] } });
+  await go(page, "/browser-profiles");
+  const card = page.getByTestId("worker-pause");
+  await expect(card).toContainText("Pausing a worker stops every profile on it. To stop one account only, open its page and pause it there.");
+  await axe(page, "worker pause");
+  await card.getByRole("button", { name: "Pause worker home", exact: true }).click();
+  await confirmStepUp(page, "Pause browser worker");
+  await expect(page.getByText(/home: Paused/)).toBeVisible();
+  await expect(card).toHaveCount(0);
+  const { log, stepUps } = await mockLog();
+  expect(log.filter((r) => r.method === "POST" && r.path === "/v1/admin/browser-hosts/brh_homehomehomehomehomehomeho/pause")).not.toHaveLength(0);
+  expect(stepUps).toHaveLength(1);
+  await page.getByRole("button", { name: "Resume home", exact: true }).click();
+  await confirmStepUp(page, "Resume browser worker");
+  await expect(card.getByRole("button", { name: "Pause worker home", exact: true })).toBeVisible();
+});
+
+test("among several workers the button pauses its own, and the wait for the gateway shows only while that one is paused", async ({ signedIn: page, mockLog }) => {
+  const office = "brh_officeofficeofficeofficeof";
+  await page.request.post("/__mock/browser-profiles", { data: { hosts: [
+    { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "shared", status: "active", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+    { id: office, name: "office", scope: "shared", status: "active", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+  ] } });
+  await page.route("**/v1/admin/browser-hosts/*/pause", async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, json: r.ok() ? { ...((await r.json()) as object), unreached: ["gateway-2"] } : await r.json() });
+  });
+  await go(page, "/browser-profiles");
+  const card = page.getByTestId("worker-pause");
+  await card.getByRole("button", { name: "Pause worker office", exact: true }).click();
+  await confirmStepUp(page, "Pause browser worker");
+  await expect(card.getByRole("status")).toContainText("office is paused. A part of the gateway has not confirmed it yet");
+  await expect(card.getByRole("button", { name: "Pause worker home", exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Pause worker office", exact: true })).toHaveCount(0);
+  const { log } = await mockLog();
+  expect([...new Set(log.filter((r) => r.path.endsWith("/pause")).map((r) => r.path))]).toEqual([`/v1/admin/browser-hosts/${office}/pause`]);
+  await page.getByRole("button", { name: "Resume office", exact: true }).click();
+  await confirmStepUp(page, "Resume browser worker");
+  await expect(card.getByRole("button", { name: "Pause worker office", exact: true })).toBeVisible();
+  await expect(page.getByText(/is paused/)).toHaveCount(0);
+});
+
+test("a member isn't offered to pause a shared worker", async ({ signedIn: page }) => {
+  await page.request.post(`${origin()}/__mock/team`, { data: { viewer: "member" }, headers: { "Kelso-Client": "web-admin" } });
+  await page.reload(); // the page reads its session once
+  await page.request.post("/__mock/browser-profiles", { data: { hosts: [
+    { id: "brh_team", name: "team", scope: "shared", status: "active", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+  ] } });
+  await go(page, "/browser-profiles");
+  await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("worker-pause")).toHaveCount(0);
+});
+
+for (const local of [true, false]) {
+  test(`the open command ${local ? "names" : "doesn't name"} the certificate file with a ${local ? "local" : "public"} certificate`, async ({ signedIn: page }) => {
+    if (local) {
+      await page.route("**/v1/me", async (route) => {
+        const r = await route.fetch();
+        await route.fulfill({ response: r, json: { ...((await r.json()) as object), install: { compose: true, private_ca: true } } });
+      });
+      await page.reload(); // the page reads its session once
+    }
+    await page.request.post("/__mock/browser-profiles", { data: { items: [{ id: "con_shopshopshopshopshopshopsh", label: "shop", scope: "personal", worker: "brh_home", worker_name: "home", status: "active", hosts: ["*"], can_manage: true, can_release: true, deletion_failed: false, uncertain: [] }] } });
+    await go(page, "/browser-profiles/con_shopshopshopshopshopshopsh");
+    await expect(page.getByText(/kelso browser open shop/)).toBeVisible();
+    await expect(page.getByText("NODE_EXTRA_CA_CERTS=FILE")).toHaveCount(local ? 1 : 0);
+    await expect(page.getByText("For a certificate of your own, take your authority's certificate, or the gateway's certificate itself if it is self-signed.")).toHaveCount(local ? 1 : 0);
+  });
+}

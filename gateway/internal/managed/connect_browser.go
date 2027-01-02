@@ -27,6 +27,8 @@ type ConnectPage struct {
 	Waiting      bool // kelso is at work; look again in a moment
 	AuthorizeURL string
 	ReturnURL    string
+	// CanReturn is false once the operator has removed the session's return address: the person then stays on the page.
+	CanReturn bool
 }
 
 // What the page says beyond a session's state and public reason.
@@ -87,6 +89,7 @@ func (s *ConnectSessions) View(ctx context.Context, wsp core.WorkspaceID, id, co
 		return out, st.Refusal
 	}
 	var app core.AppID
+	var address string
 	err = s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		r, e := q.ConnectSessionGet(ctx, string(wsp), id)
 		if store.IsNotFound(e) || e == nil && (!connectMatches(r.CookieHash, cookie) ||
@@ -107,7 +110,7 @@ func (s *ConnectSessions) View(ctx context.Context, wsp core.WorkspaceID, id, co
 		if e != nil {
 			return e
 		}
-		app = core.AppID(r.AppID)
+		app, address = core.AppID(r.AppID), p.ReturnURL
 		out.Connector, out.State, out.Reason, out.Notice = r.Connector, r.State, r.Reason, p.Notice
 		// Of Slack's variants only oauth_app, which is also the default, connects the app's bot: one per Slack workspace.
 		if r.Reason == "already_connected" && r.Connector == "slack" && (b.Authorization == "" || b.Authorization == "oauth_app") {
@@ -127,6 +130,7 @@ func (s *ConnectSessions) View(ctx context.Context, wsp core.WorkspaceID, id, co
 	}
 	out.Service = s.cfg.Port.Service(out.Connector)
 	out.Brand, err = s.cfg.Workspaces.r.ConnectSettings(ctx, app)
+	out.CanReturn = slices.Contains(out.Brand.ReturnURLs, address)
 	return out, err
 }
 
@@ -204,10 +208,29 @@ func (s *ConnectSessions) Start(ctx context.Context, wsp core.WorkspaceID, id, l
 	})
 }
 
+// returning is edit for what may send the browser back to the product. Just before, it asks the operator's settings again: an
+// address they removed since the session began gets nobody any more, and no code.
+func (s *ConnectSessions) returning(ctx context.Context, wsp core.WorkspaceID, id string, fn func(*store.ConnectSession, *connectPrivate, *ConnectPage) error) (out ConnectPage, err error) {
+	var app core.AppID
+	var address string
+	err = s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+		app, address = core.AppID(r.AppID), p.ReturnURL
+		return fn(r, p, &out)
+	})
+	if err != nil || out.ReturnURL == "" {
+		return out, err
+	}
+	settings, err := s.cfg.Workspaces.r.ConnectSettings(ctx, app)
+	if err != nil || !slices.Contains(settings.ReturnURLs, address) {
+		out.ReturnURL = ""
+	}
+	return out, err
+}
+
 // Browser is where the browser goes next, after the provider's callback or a press of the button. The code is made once,
 // on the first return after a success, and kept as a hash only; afterwards ReturnURL is empty until RetryReturn.
-func (s *ConnectSessions) Browser(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (out ConnectPage, err error) {
-	err = s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+func (s *ConnectSessions) Browser(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (ConnectPage, error) {
+	return s.returning(ctx, wsp, id, func(r *store.ConnectSession, p *connectPrivate, out *ConnectPage) error {
 		if !connectMatches(r.CookieHash, cookie) {
 			return connectLinkInvalid()
 		}
@@ -235,13 +258,12 @@ func (s *ConnectSessions) Browser(ctx context.Context, wsp core.WorkspaceID, id,
 		}
 		return nil
 	})
-	return
 }
 
 // RetryReturn replaces a code the product hasn't accepted yet, when the person presses the button after a lost return.
 // The staged credential and the deadline stay.
-func (s *ConnectSessions) RetryReturn(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (out ConnectPage, err error) {
-	err = s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+func (s *ConnectSessions) RetryReturn(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (ConnectPage, error) {
+	return s.returning(ctx, wsp, id, func(r *store.ConnectSession, p *connectPrivate, out *ConnectPage) error {
 		if !connectMatches(r.CookieHash, cookie) {
 			return connectLinkInvalid()
 		}
@@ -256,7 +278,6 @@ func (s *ConnectSessions) RetryReturn(ctx context.Context, wsp core.WorkspaceID,
 		out.ReturnURL = connectReturn(*r, *p, code)
 		return nil
 	})
-	return
 }
 
 // Callback records the one-use exchange inputs only after both browser cookie and the broker's exact OAuth state match.
@@ -283,11 +304,11 @@ func (s *ConnectSessions) Callback(ctx context.Context, wsp core.WorkspaceID, id
 }
 
 // Back is the person's cancellation. Before Start the link decides, and is used up by it; afterwards only the cookie does.
-func (s *ConnectSessions) Back(ctx context.Context, wsp core.WorkspaceID, id, link, cookie string) (out ConnectPage, err error) {
+func (s *ConnectSessions) Back(ctx context.Context, wsp core.WorkspaceID, id, link, cookie string) (ConnectPage, error) {
 	if !connectBrowserCookie.MatchString(cookie) {
-		return out, connectLinkInvalid()
+		return ConnectPage{}, connectLinkInvalid()
 	}
-	err = s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+	return s.returning(ctx, wsp, id, func(r *store.ConnectSession, p *connectPrivate, out *ConnectPage) error {
 		if r.State == "created" && connectMatches(r.LinkHash, link) {
 			r.CookieHash = connectHash(cookie)
 		}
@@ -298,7 +319,6 @@ func (s *ConnectSessions) Back(ctx context.Context, wsp core.WorkspaceID, id, li
 		out.ReturnURL = connectReturn(*r, *p, "")
 		return nil
 	})
-	return
 }
 
 // Settle carries out what the session waits for now, so that a person or a product seldom has to ask again. It ends with

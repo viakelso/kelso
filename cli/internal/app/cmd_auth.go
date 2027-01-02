@@ -199,6 +199,9 @@ func runLogin(ctx context.Context, inv *invocation) error {
 	if scope == "" {
 		scope = defaultScope
 	}
+	if inv.loginNote != "" {
+		inv.note("%s", inv.loginNote)
+	}
 	// A new sign-in replaces the device's: the gateway signs the previous one out with the agents registered under it
 	// (05). Say so before the browser step, and end it only once the new one is confirmed, so a person who
 	// stops there keeps both.

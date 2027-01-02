@@ -34,7 +34,7 @@ const en = {
   redactedHint: "A member's personal connection: the log keeps its content from you.",
   loadingMore: "Loading…",
   loadMore: "Load more",
-  raw: "Raw entry",
+  raw: "Raw entry with ids",
   verified: (n: number) => `Log verified up to entry ${n}`,
   firstCheck: "First check in this browser: this checkpoint is the anchor for the next ones.",
   proven: (n: number) => `Proven to extend the checkpoint verified before (${n} entries).`,

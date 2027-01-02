@@ -610,6 +610,8 @@ func TestTokenAdminVisibility(t *testing.T) {
 	for _, bad := range []struct{ name, jkt string }{{"", "x"}, {"ok", "short"}, {"bad name", tokenstest.NewES256().JKT()}} {
 		if _, err := e.svc.CreateAgent(e.ctx, dp, bad.name, bad.jkt); code(err) != problem.InvalidInput {
 			t.Fatalf("%v: %v", bad, err)
+		} else if bad.name != "ok" && !strings.Contains(err.Error(), "letters, digits, dots, hyphens or underscores, for example my-agent") {
+			t.Fatalf("%v: the refusal doesn't say the rule: %v", bad, err)
 		}
 	}
 	// The agent revokes nothing above itself; the device revokes the agent's family.

@@ -482,6 +482,18 @@ func OAuthDone(con, result, reason string) gen.OauthCallback303Response {
 	return gen.OauthCallback303Response{Headers: gen.OauthCallback303ResponseHeaders{Location: &loc}}
 }
 
+const oauthCallbackPath = "/oauth/callback"
+
+// callbackUnreadable answers a callback whose parameters can't be read, such as one that comes twice. Like every answer
+// there it is for a person: nobody can say whose sign-in it was, so the connect page's cookie decides who reads it.
+func (s *Server) callbackUnreadable(w http.ResponseWriter, r *http.Request) {
+	if _, err := r.Cookie(ConnectCookie); err == nil && s.cfg.Connect != nil {
+		connectUnreadable.write(w)
+		return
+	}
+	_ = OAuthDone("", OAuthError, string(problem.InvalidInput)).VisitOauthCallbackResponse(w)
+}
+
 // OauthCallback receives a connector OAuth app's redirect and routes it to the broker that started the flow,
 // limited per client address and, for a state the gateway didn't hand out, overall (the route is public; see
 // DefaultCallbackLimit and DefaultCallbackGlobalLimit). It is a navigation, so
@@ -492,7 +504,7 @@ func (s *Server) OauthCallback(ctx context.Context, req gen.OauthCallbackRequest
 	fail := func(err error) (gen.OauthCallbackResponseObject, error) {
 		code := problemOf(err).Code
 		if code == gen.ErrorCode(problem.Internal) {
-			s.cfg.Log.ErrorContext(ctx, "internal error", "method", http.MethodGet, "path", "/oauth/callback", "err", err)
+			s.cfg.Log.ErrorContext(ctx, "internal error", "method", http.MethodGet, "path", oauthCallbackPath, "err", err)
 		}
 		return OAuthDone("", OAuthError, string(code)), nil
 	}
@@ -503,7 +515,7 @@ func (s *Server) OauthCallback(ctx context.Context, req gen.OauthCallbackRequest
 	ok, wait := s.callbacks.allow(ri.clientAddr, now)
 	if !ok && s.cfg.Connect != nil {
 		if _, err := ri.r.Cookie(ConnectCookie); err == nil { // a managed product's customer has no use for the admin's page
-			return connectBusy(wait), nil
+			return connectBusy(wait, connectCallbacksBusy), nil
 		}
 	}
 	if ok && s.cfg.Connect != nil {

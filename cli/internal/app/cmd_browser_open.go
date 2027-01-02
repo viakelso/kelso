@@ -183,6 +183,15 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 		}
 		return nil
 	}
+	ca, drop, err := inv.commandCA(s, address)
+	if err != nil {
+		inv.leaveBrowser(ctx, s, b.Id)
+		return err
+	}
+	defer drop()
+	if environ := inv.env.Environ; environ != nil && ca != nil {
+		inv.env.Environ = func() []string { return append(slices.Clone(environ()), ca...) }
+	}
 	return inv.runWithBrowser(ctx, command, address, func() { inv.leaveBrowser(ctx, s, b.Id) })
 }
 

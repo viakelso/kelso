@@ -28,17 +28,22 @@ type connectButton struct {
 
 var (
 	// connectGone answers every link that can't start anything, without saying which kind it is.
-	connectGone = connectShown{status: http.StatusGone, page: connectPage{Title: "This link doesn't work any more",
-		Text: []string{"A link works once and for ten minutes, in the browser that opened it. Nothing was connected.",
+	connectGone = connectShown{status: http.StatusGone, missed: true, page: connectPage{Title: "This link doesn't work any more",
+		Text: []string{"A link works once and for ten minutes, in the browser that opened it.",
 			"Go back to the product you came from and start again there."}}}
-	connectStranger = connectShown{status: http.StatusForbidden, page: connectPage{Title: "This sign-in can't go on in this browser",
+	connectStranger = connectShown{status: http.StatusForbidden, missed: true, page: connectPage{Title: "This sign-in can't go on in this browser",
 		Text: []string{"It was started in another browser, or this browser didn't keep its cookie. Nothing was connected here.",
 			"Go back to the product you came from and start again there, in one browser, with cookies allowed."}}}
+	connectUnreadable = connectShown{status: http.StatusBadRequest, page: connectPage{Title: "This sign-in can't go on",
+		Text: []string{"The service sent you back with an answer that kelso can't read.",
+			"Go back to the product you came from and start again there."}}}
 )
 
-func connectBusy(wait time.Duration) connectShown {
+const connectCallbacksBusy = "Too many sign-ins are coming back at once."
+
+func connectBusy(wait time.Duration, why string) connectShown {
 	return connectShown{status: http.StatusTooManyRequests, page: connectPage{Title: "One moment, please", retryAfter: wait,
-		Text: []string{"Too many sign-ins are coming back at once. Nothing is lost: wait a minute and reload this page."}}}
+		Text: []string{why + " Nothing is lost: wait a minute and reload this page."}}}
 }
 
 // connectProduct names the product in a sentence. Its settings can be gone while a session still ends.
@@ -71,6 +76,12 @@ func connectStatus(p managed.ConnectPage) connectShown {
 	name := connectProduct(p)
 	out := connectPage{Brand: p.Brand}
 	again := "To try again, go back to " + name + " and start there."
+	if !p.CanReturn && (p.State == "started" || p.State == "awaiting_completion") {
+		// Without the way back the product never gets the code, so the person needn't go on either.
+		out.Title = "This sign-in can't be finished"
+		out.Text = []string{"This page can't send you back to " + name + " any more, so your " + p.Service + " account can't be connected. Please tell " + name + "'s support."}
+		return connectShown{status: http.StatusOK, page: out}
+	}
 	switch p.State {
 	case "started":
 		if p.Waiting {
@@ -100,9 +111,11 @@ func connectStatus(p managed.ConnectPage) connectShown {
 	case managed.NoticeWiderRights:
 		out.Note = p.Service + " gave more than you chose; kelso uses only reading."
 	case managed.NoticeBotTaken:
-		out.Text = []string{"This " + p.Service + " bot is already connected by somebody else in this workspace; you can connect as yourself instead.", again}
+		out.Text = []string{"This " + p.Service + " bot is already connected by somebody else in this workspace.", again}
 	}
-	out.Buttons = []connectButton{{"return", "Back to " + name, true}}
+	if p.CanReturn {
+		out.Buttons = []connectButton{{"return", "Back to " + name, true}}
+	}
 	return connectShown{status: http.StatusOK, page: out}
 }
 

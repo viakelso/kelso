@@ -580,6 +580,22 @@ test("who may use a shared connection: narrowing needs no step-up, widening does
 
 const nightly = "agt_nightlynightlynightlynight";
 
+test("an agent of the workspace gets the usable name that the form shows", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/team/agents");
+  const make = page.getByTestId("make-workspace-agent");
+  await make.getByLabel("Agent name").fill("Night shift");
+  await expect(make.getByText("The agent will be called Night-shift.")).toBeVisible();
+  await make.getByRole("checkbox", { name: "work-github", exact: true }).check();
+  await make.getByRole("button", { name: "Make it with passkey" }).click();
+  await confirmStepUp(page, "Make an agent of the workspace");
+  await expect(page.getByTestId("agent-login")).toContainText("Login for Night-shift");
+  const { log, stepUps } = await mockLog();
+  const made = log.filter((x) => x.method === "POST" && x.path === "/v1/admin/agents");
+  expect(made.length).toBeGreaterThan(0);
+  for (const x of made) expect(JSON.parse(x.requestBody)).toMatchObject({ name: "Night-shift" });
+  expect(stepUps.at(-1)?.summary).toContain("Night-shift");
+});
+
 test("an owner makes an agent of the workspace, sees which rules about roles hold for it, changes what it reaches and ends it", async ({ signedIn: page, mockLog }) => {
   await team(page, { roleRule: "no-merge-for-members" });
   await go(page, "/team");

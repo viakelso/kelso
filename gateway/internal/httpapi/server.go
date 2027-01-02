@@ -204,11 +204,12 @@ type Config struct {
 
 // Server implements gen.StrictServerInterface.
 type Server struct {
-	cfg          Config
-	devices      *limiter
-	ceremonies   *limiter
-	callbacks    *limiter // per client address
-	callbacksAll *limiter // every address, under one key
+	cfg           Config
+	devices       *limiter
+	ceremonies    *limiter
+	callbacks     *limiter // per client address
+	callbacksAll  *limiter // every address, under one key
+	connectMisses *limiter // requests to the connect page that find no session, per client address
 	// The upstream sign-in's callback has limiters of its own with the same settings, so a flood at one callback
 	// can't spend the other's budget.
 	upCallbacks    *limiter
@@ -272,7 +273,7 @@ func New(cfg Config) (*Server, error) {
 		cblim = *cfg.CallbackLimit
 	}
 	s := &Server{cfg: cfg, devices: newLimiter(lim), ceremonies: newLimiter(clim), callbacks: newLimiter(cblim),
-		callbacksAll: newLimiter(DefaultCallbackGlobalLimit), upCallbacks: newLimiter(cblim),
+		callbacksAll: newLimiter(DefaultCallbackGlobalLimit), upCallbacks: newLimiter(cblim), connectMisses: newLimiter(DefaultConnectMissLimit),
 		upCallbacksAll: newLimiter(DefaultCallbackGlobalLimit), refusalLimit: newLimiter(DefaultRefusalAuditLimit),
 		callerRefusals: newBuckets[callerKey](DefaultRefusalAuditLimit)}
 	set := routes.New()
