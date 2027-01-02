@@ -858,18 +858,20 @@ type Approval struct {
 	Session    SessionID    `json:"session,omitempty"`
 	Connection ConnectionID `json:"connection"`
 	// ConnectionLabel is the connection's label when the call was held (display-escaped), for display only.
-	ConnectionLabel string            `json:"connection_label,omitempty"`
-	Op              string            `json:"op"` // op@version
-	Tier            Tier              `json:"tier"`
-	Effects         []string          `json:"effects"`
-	Critical        bool              `json:"critical"`
-	Summary         string            `json:"summary"`
-	Preview         kit.Preview       `json:"preview"`
-	Bind            map[string]string `json:"bind"`
-	Rules           []string          `json:"rules"`
-	Approvers       ApproverSpec      `json:"approvers"`
-	Quorum          int               `json:"quorum"`
-	Status          ApprovalStatus    `json:"status"`
+	ConnectionLabel string `json:"connection_label,omitempty"`
+	// Tool is the vendor MCP tool's name, its server's words (display-escaped); empty for another op.
+	Tool      string            `json:"tool,omitempty"`
+	Op        string            `json:"op"` // op@version
+	Tier      Tier              `json:"tier"`
+	Effects   []string          `json:"effects"`
+	Critical  bool              `json:"critical"`
+	Summary   string            `json:"summary"`
+	Preview   kit.Preview       `json:"preview"`
+	Bind      map[string]string `json:"bind"`
+	Rules     []string          `json:"rules"`
+	Approvers ApproverSpec      `json:"approvers"`
+	Quorum    int               `json:"quorum"`
+	Status    ApprovalStatus    `json:"status"`
 	// PendingReason says why a pending approval can't be decided yet (empty when nothing blocks it).
 	PendingReason PendingReason      `json:"pending_reason,omitempty"`
 	Decisions     []ApprovalDecision `json:"decisions"`

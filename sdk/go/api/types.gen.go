@@ -5715,6 +5715,9 @@ type Approval struct {
 	Target string       `json:"target"`
 	Tier   ApprovalTier `json:"tier"`
 
+	// Tool The vendor MCP tool an mcp.tool call uses, in its server's words: untrusted text, display-escaped. Absent for another operation.
+	Tool *string `json:"tool,omitempty"`
+
 	// Withheld Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential.
 	Withheld *Withheld `json:"withheld,omitempty"`
 }

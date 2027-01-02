@@ -10589,6 +10589,7 @@ components:
             workspace id for a change held for the workspace. A client compares the statement with this.
         connection_label: { type: string }
         op: { type: string }
+        tool: { type: string, description: "The vendor MCP tool an mcp.tool call uses, in its server's words: untrusted text, display-escaped. Absent for another operation." }
         tier: { type: string, enum: [op, mcp, http, graphql] }
         pending_reason: { $ref: "#/components/schemas/PendingReason" }
         action: { type: string, enum: [call, detokenize, release] }

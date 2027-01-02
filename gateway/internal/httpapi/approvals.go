@@ -100,7 +100,7 @@ func genApproval(a core.Approval, canDecide *bool) gen.Approval {
 	out := gen.Approval{Id: string(a.ID), Call: string(a.Call), Connection: string(a.Connection), Target: a.Target(), Op: a.Op,
 		Tier: gen.ApprovalTier(a.Tier), Effects: a.Effects, Critical: a.Critical, Summary: a.Summary,
 		Status: gen.ApprovalStatus(a.Status), CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt, CanDecide: canDecide,
-		Session: nonEmpty(string(a.Session)), ConnectionLabel: nonEmpty(a.ConnectionLabel)}
+		Session: nonEmpty(string(a.Session)), ConnectionLabel: nonEmpty(a.ConnectionLabel), Tool: nonEmpty(a.Tool)}
 	if out.Effects == nil {
 		out.Effects = []string{}
 	}
