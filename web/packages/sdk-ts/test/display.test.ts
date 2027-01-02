@@ -60,6 +60,13 @@ describe("readable", () => {
   it("leaves out harmless invisible characters and shows fullwidth ones as usual", () => {
     expect(readable(escapeForDisplay("Send to ann\u2060\uff20\u200bexample.com?").text)).toEqual({ text: "Send to ann@example.com?", invisible: 2, wide: 1 });
   });
+  it("leaves out a joiner or a variation selector only between ASCII characters", () => {
+    for (const c of ["\u00ad", "\u200c", "\u200d", "\ufe0f"]) {
+      expect(readable(escapeForDisplay(`ann${c}@example.com`).text)).toEqual({ text: "ann@example.com", invisible: 1, wide: 0 });
+      for (const s of [`می${c}خواهم`, `a${c}é`, `é${c}a`, `a${c}`]) expect(readable(escapeForDisplay(`ann\u2060@example.com ${s}`).text)).toBeNull();
+    }
+    for (const emoji of ["\u{1f469}\u200d\u{1f4bb}", "\u2764\ufe0f", "1\ufe0f\u20e3"]) expect(readable(escapeForDisplay(`ann\u2060 ${emoji} x`).text)).toBeNull();
+  });
   it("gives no reading where nothing would change", () => {
     for (const s of ["Send to ann@example.com?", "C:\\Seen \\\\ \\u{2060}"]) expect(readable(escapeForDisplay(s).text)).toBeNull();
   });
