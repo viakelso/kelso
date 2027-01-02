@@ -47,7 +47,8 @@ func TestTypedServersDontTellPrivateNames(t *testing.T) {
 		return state.Code(s.Check(t.Context())), state.Code(err)
 	}
 	admit(brokerlocal.SignInPublic)
-	if got, _ := check("git.example.com"); got != "" {
+	public := poolInputServer{pool.SignInServer{Register: reg, Service: "gitlab", Origin: "https://git.example.com:443", Dialer: &netguard.Dialer{Resolver: names}}}
+	if got := state.Code(public.Check(t.Context())); got != "" { // not dialled: its address is a real one
 		t.Errorf("a public server: %s", got)
 	}
 	for _, host := range []string{"nothere.corp.example", "wiki.corp.example", "both.corp.example", "metadata.corp.example"} {

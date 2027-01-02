@@ -1115,8 +1115,9 @@ configuration; nonempty configuration is refused for that method. A configurable
 before secret entry, seal each try for precisely that configuration and keep candidate configuration private until
 activation. Explicit reconnect retains its server/account pin. The host chooses any manifest-valid public
 address plus optional trusted origins, or only a list that may include trusted private addresses. Existing DNS/all-address/connect-time,
-forbidden-range, TLS and redirect checks still apply; public mode asks no approval per server. Refusal is
-`destination_not_admitted`, before secret entry or a service try. Mail must support reading alone; optional SMTP uses
+forbidden-range, TLS and redirect checks still apply; public mode asks no approval per server. Refusal comes
+before secret entry or a service try: `destination_not_admitted` for a server that the host's rule leaves out, and
+`endpoint_unreachable` for one whose address is private or forbidden, as for a name that doesn't exist. Mail must support reading alone; optional SMTP uses
 the same password, and the form says that separate SMTP credentials are not yet supported. Mail, Mattermost and
 self-run GitLab are specified below.
 
