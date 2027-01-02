@@ -156,7 +156,7 @@ func (f *ProductFront) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func result(w *httptest.ResponseRecorder, r *http.Request) *http.Response {
-	res := w.Result() //nolint:bodyclose // the caller's client closes it
+	res := w.Result()
 	res.Request = r
 	return res
 }
