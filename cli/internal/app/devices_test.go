@@ -318,6 +318,11 @@ func TestDevicesWithoutAgent(t *testing.T) {
 
 func loginFileFor(t *testing.T, h *harness, identity string, refresh map[string]string) string {
 	t.Helper()
+	return loginFileAt(t, h.g.URL(), identity, refresh)
+}
+
+func loginFileAt(t *testing.T, gateway, identity string, refresh map[string]string) string {
+	t.Helper()
 	k, err := dpop.Generate()
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +331,7 @@ func loginFileFor(t *testing.T, h *harness, identity string, refresh map[string]
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := map[string]any{"format": agentLoginFormat, "gateway": h.g.URL(), "agent": map[string]string{"id": "agt_dddddddddddddddddddddddddd", "name": "triage"},
+	f := map[string]any{"format": agentLoginFormat, "gateway": gateway, "agent": map[string]string{"id": "agt_dddddddddddddddddddddddddd", "name": "triage"},
 		"key": base64.RawURLEncoding.EncodeToString(der), "refresh_tokens": refresh, "scopes": []string{"ops:read"},
 		"expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}
 	if identity != "" {
@@ -411,7 +416,8 @@ func TestAgentImportWithoutASignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := loginFileFor(t, h, h.g.Fingerprint(), map[string]string{"/v1": "kelso_rt_api", "/mcp": "kelso_rt_mcp"})
+	refresh := map[string]string{"/v1": "kelso_rt_api", "/mcp": "kelso_rt_mcp"}
+	file := loginFileFor(t, h, h.g.Fingerprint(), refresh)
 	// The working directory is no sign-in's own directory either.
 	if r := h.run("agent", "import", file, "--out", home); r.code != 0 {
 		t.Fatalf("import: %d %s", r.code, r.err)
@@ -424,23 +430,19 @@ func TestAgentImportWithoutASignIn(t *testing.T) {
 		t.Fatalf("the import made a profile: %v", err)
 	}
 	// Without another sign-in to copy it from, the trust in a private CA's gateway comes from the flag, and needs the identity.
-	b, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain := writeFile(t, "plain.json", strings.ReplaceAll(string(b), h.g.URL(), "http://127.0.0.1:1"))
+	plain := loginFileAt(t, "http://127.0.0.1:1", h.g.Fingerprint(), refresh)
 	if r := h.run("agent", "import", plain, "--out", filepath.Join(home, "plain"), "--tls-binding-only"); r.code != 2 {
 		t.Fatalf("the flag on an http gateway: %d %s", r.code, r.err)
 	}
-	private := strings.ReplaceAll(string(b), h.g.URL(), "https://kelso.example.test")
+	const private = "https://kelso.example.test"
 	out := filepath.Join(home, "private")
-	if r := h.run("agent", "import", writeFile(t, "private.json", private), "--out", out, "--tls-binding-only"); r.code != 0 {
+	if r := h.run("agent", "import", loginFileAt(t, private, h.g.Fingerprint(), refresh), "--out", out, "--tls-binding-only"); r.code != 0 {
 		t.Fatalf("a private CA: %d %s", r.code, r.err)
 	}
 	if cfg, err := (config.Store{Dir: out}).Load(); err != nil || !cfg.TLSBindingOnly || cfg.GatewayIdentity != h.g.Fingerprint() {
 		t.Fatalf("%+v %v", cfg, err)
 	}
-	if r := h.run("agent", "import", writeFile(t, "bare.json", strings.ReplaceAll(private, "gateway_identity", "unknown")), "--out", filepath.Join(home, "bare"), "--tls-binding-only"); r.code != 2 {
+	if r := h.run("agent", "import", loginFileAt(t, private, "", refresh), "--out", filepath.Join(home, "bare"), "--tls-binding-only"); r.code != 2 {
 		t.Fatalf("the flag without an identity: %d %s", r.code, r.err)
 	}
 	if r := h.run("agent", "import", file, "--out", filepath.Join(paths.UserDir, "x")); r.code != 2 {
