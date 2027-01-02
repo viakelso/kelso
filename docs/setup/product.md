@@ -6,8 +6,8 @@ nothing to the first customer's first call, twice:
 1. [against a fake gateway](#part-1-try-it-against-the-fake-gateway) on your computer;
 2. [on a gateway of your own](#part-2-run-it-on-a-gateway-of-your-own), on one machine.
 
-In both, the product has one customer, `customer-1`, with one person, `person-1`. They connect their GitHub account, and
-the product reads an issue with it.
+In both, one customer, `customer-1`, has one person, `person-1`, who connects a GitHub account. The product then reads
+an issue with it.
 
 ## What kelso does for you
 
@@ -50,10 +50,10 @@ The only way so far is to sign in at the service.
 - handing a workspace over to a customer who gets a kelso account.
 
 **kelso destroys its copy of a credential, but the service still lists your app.** Disconnecting an account or removing
-a person destroys it at once. Deleting a whole workspace has a grace period, 7 days by default, in which it can be
-restored; after that kelso also tries to revoke those of its GitHub tokens that came without a refresh token, then
-destroys everything. That can take a week more. So tell your customers where to remove the app at the service
-([details](../design/40-oauth-app-use.md#revoking-at-the-service)).
+a person destroys it as soon as the pool is connected. Deleting a whole workspace has a grace period, 7 days by default,
+in which it can be restored; after that kelso also tries to revoke those of its GitHub tokens that came without a
+refresh token, then destroys everything. That can take a week more. So tell your customers where to remove the app at
+the service ([details](../design/40-oauth-app-use.md#revoking-at-the-service)).
 
 ## Part 1: try it against the fake gateway
 
@@ -114,13 +114,12 @@ NODE_EXTRA_CA_CERTS=~/product-test/ca.pem pnpm sample-product ~/product-test
 It prints `open https://localhost:3000`. The product is one file,
 [managed-product-main.ts](../../web/packages/sdk-ts/examples/managed-product-main.ts), on top of the sample client
 [managed-product.ts](../../web/packages/sdk-ts/examples/managed-product.ts). `MemoryStore` and whatever has `test` in
-its name are stand-ins that forget everything when it stops.
+its name are stand-ins that forget everything.
 
 ### 5. Connect an account and make a call
 
 Open <https://localhost:3000>. The browser warns about the certificate, here and on the fake's page,
-`https://127.0.0.1:4930`. Go on for these two addresses on your own computer, and for no other. Then press, in this
-order:
+`https://127.0.0.1:4930`. Go on for these two addresses, and for no other. Then press:
 
 1. **Sign in as person-1 (test)**. The product makes the workspace and the user.
 2. **Connect GitHub**. You are on kelso's page now.
@@ -137,22 +136,24 @@ kelso can't check these duties. The sample does them, with the stand-ins named a
    accounts. A new sign-in gets a new session cookie, `Secure`, `HttpOnly` and `SameSite=Lax`, and ends the old one.
    With `Strict` it would be missing when the browser comes back from kelso.
 2. **Look up on your server what belongs to this person:** their workspace, user and connection. Never take these ids
-   from the browser. Name customers and people to kelso by an internal or random id, never an e-mail address, and never
-   give one to somebody else. When a person leaves, remove them with `deleteManagedUser`.
+   from the browser. Name customers and people to kelso by a random or internal id, never an e-mail address, and never
+   reuse one. When a person leaves, remove them with `deleteManagedUser`.
 3. **Check `Origin` on every form,** so that no other site can press your buttons.
 4. **Start connecting for the person signed in.** Your server asks for a *connect session* and sends this browser to its
-   address at once. Don't mail or show the address: whoever opens it connects *their* account. Your server makes a
-   random `state` and keeps it, with the session's id, in this browser's own session.
+   address at once. Don't mail or show the address: whoever opens it connects *their* account. Keep a random `state` and
+   the session's id in this browser's own session.
 5. **Check who comes back.** The browser returns with the session's id, your `state` and, after a success, a `code`. Go
    on only if the **same browser** brings the same id and `state`. Otherwise a stranger could have your customer finish
    a connection to the stranger's account.
 6. **Complete it from your server,** with the code and the person who is signed in *now*. Only then can the account be
-   used. What the address says proves nothing; ask kelso.
+   used. The address itself proves nothing.
 7. **Get the code out of sight.** Redirect to a clean address, also after an error, and send `Cache-Control: no-store`
    and a `Referrer-Policy` that tells other sites nothing.
 8. **Call with a stored key.** Each call carries an `Idempotency-Key`. Store it *before* you call: if the answer is
    lost, you can ask what became of the call, and repeating it with the same key doesn't do it twice. kelso keeps the
-   key for 7 days by default.
+   key for 7 days by default. If it doesn't know the key, the call wasn't carried out, or was longer ago than that, or
+   the operator stopped your product or restored the gateway since. Don't start the same work under a new key while the
+   old one is open.
 9. **Treat what comes back as a stranger's text.** Somebody else wrote that issue. Escape it in your pages, and never
    let a model take it as an instruction. A real gateway puts markers around it, `⟦untrusted:…⟧`, but **it doesn't stop
    a call made with the person's own token** because of what was read before. If a stranger's text steers such a call,
@@ -162,10 +163,12 @@ kelso can't check these duties. The sample does them, with the stand-ins named a
 return with. Log the method, the path without its query, and kelso's error code.
 
 **An AI agent** in your product needs a token of its own, never the act key or the person's token: kelso couldn't tell
-its calls from yours. Name what you hand it in
+its calls from yours. Derive it from the person's token by a token exchange with `kelso_session=child`; for that the
+person's token needs the scope `agents:mint`, which step 3 doesn't give. Name what you hand it in
 [`kelso_taint_from`](../design/37-managed-workspaces.md#what-the-product-must-do), or kelso takes the agent for clean.
-Once an agent has read a stranger's text, all agents of this person ask before public writes, and nobody can clear that
-for one person yet. So don't go live with an `automated` product, whose model reads with people's own tokens.
+Once an agent has read a stranger's text, all agents of this person ask before public writes, and their raw, GraphQL and
+MCP writes are refused. Nobody can clear that for one person yet. So don't go live with an `automated` product, whose
+model reads with people's own tokens.
 
 ## Part 2: run it on a gateway of your own
 
@@ -254,8 +257,7 @@ E
 ```
 
 kelso sends people back only to an address in this list, compared letter by letter, so that the code can't go to
-somebody else. The page where they connect shows the name, and
-[a colour, a logo and links](../design/37-managed-workspaces.md#branding) if you add them.
+somebody else. The page also takes [a colour, a logo and links](../design/37-managed-workspaces.md#branding).
 
 ### 5. Put a broker pool beside the gateway
 
@@ -412,7 +414,7 @@ repository and the number of an issue that the account can see, and press **Read
   [restored from a backup](../../conformance/managed/README.md#after-a-gateway-or-product-restore).
 - **[Test your product](../../conformance/managed/README.md#test-a-product)** with the conformance suite. It tries the
   mistakes that matter.
-- **Put the gateway on a real address** with a certificate that browsers trust. Changing the address later takes a fresh
+- **Put the gateway on a real address** with a certificate that browsers trust. Changing it later takes a fresh
   installation.
 - **Back up** the gateway and the pool: [Operations](../design/16-operations.md).
 
@@ -431,7 +433,7 @@ Look for the operation's name in the OpenAPI file, [kelso.v1.yaml](../../api/ope
 | get a token for a person | `oauthToken` with `jwt-bearer` | act |
 | see which operations there are, and call one | `getCatalog`, `callOp` | act |
 | learn what became of a call whose answer was lost | `getManagedOutcome` | manage |
-| take away an account or a person, at once | `deleteManagedConnection`, `deleteManagedUser` | manage |
+| take away an account or a person | `deleteManagedConnection`, `deleteManagedUser` | manage |
 | take away a customer, after the grace period | `deleteManagedWorkspace` | manage |
 
 A call can answer `202`: kelso holds it until somebody approves it, also
@@ -445,7 +447,6 @@ product makes (DPoP), so a stolen token alone is useless. For a client in anothe
 | | Managing app (this page) | Registered app |
 |---|---|---|
 | Your customers | have no kelso account | already use kelso |
-| Who connects accounts | the person, through your product | the person, in kelso |
 | How they agree | by signing in at the service | on kelso's consent page |
 
 An administrator registers it: [Client apps](../../deploy/FRESH-INSTALL.md#10-client-apps) goes step by step.
