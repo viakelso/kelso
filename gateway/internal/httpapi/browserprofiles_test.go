@@ -21,7 +21,8 @@ type profileAdmin struct {
 	v       browsers.ProfileView
 	made    browsers.Profile
 	changes int
-	ended   bool // the person's last session, otherwise it runs
+	ended   bool  // the person's last session, otherwise it runs
+	clean   *bool // what the last start said
 	freed   string
 }
 
@@ -180,11 +181,11 @@ func TestBrowserProfileReleaseReviewHasNoPersonalSettings(t *testing.T) {
 	}
 }
 
-func (b *profileAdmin) BeginSignIn(ctx context.Context, _ core.Principal, ref string, length time.Duration, clean bool) (browsers.PersonSession, error) {
+func (b *profileAdmin) BeginSignIn(ctx context.Context, _ core.Principal, ref string, length time.Duration, clean *bool) (browsers.PersonSession, error) {
 	if !core.SteppedUp(ctx) {
 		return browsers.PersonSession{}, kelso.New(problem.StepUpRequired, "")
 	}
-	if ref != b.v.ID || !clean || length != 20*time.Minute {
+	if b.clean = clean; ref != b.v.ID || b.ended && clean == nil || length != 20*time.Minute {
 		return browsers.PersonSession{}, kelso.New(problem.InvalidInput, "session")
 	}
 	b.changes++
@@ -229,17 +230,20 @@ func TestBrowserProfileSignInRoutesBindTheStartAndKeepSaveUnconfirmed(t *testing
 	}
 }
 
-// On a used profile a start that doesn't say what happens to the sign-ins is refused, unless it joins the running session.
+// Whether a start says what happens to the sign-ins reaches the service as it is, which alone decides what silence means.
 func TestBrowserProfileSignInOnAUsedProfileNeedsTheChoice(t *testing.T) {
 	b := &profileAdmin{v: browsers.ProfileView{ID: "con_one", Label: "shop", Scope: "personal", WorkerStatus: "paused", CanManage: true}, ended: true}
 	w, _ := appsWorld(t, func(c *httpapi.Config) { c.Profiles = b })
 	p := w.principal(core.ScopeAdminPersonalConnections)
 	path := "/v1/browser-profiles/shop/sign-in"
-	if r := w.send(p, "POST", path, map[string]any{"length_s": 1200}, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusBadRequest || b.changes != 0 {
+	if r := w.send(p, "POST", path, map[string]any{"length_s": 1200}, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusBadRequest || b.changes != 0 || b.clean != nil {
 		t.Fatalf("without the choice: %d %s", r.code, r.body)
 	}
-	if r := w.send(p, "POST", path, map[string]any{"length_s": 1200, "clean": true}, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK || b.changes != 1 {
+	if r := w.send(p, "POST", path, map[string]any{"length_s": 1200, "clean": true}, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK || b.changes != 1 || b.clean == nil || !*b.clean {
 		t.Fatalf("with it: %d %s", r.code, r.body)
+	}
+	if r := w.send(p, "POST", path, map[string]any{"length_s": 1200, "clean": false}, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK || b.clean == nil || *b.clean {
+		t.Fatalf("keeping: %d %s", r.code, r.body)
 	}
 	if r := w.send(p, "GET", path, nil); !strings.Contains(string(r.body), `"used":true`) {
 		t.Fatalf("status: %s", r.body)

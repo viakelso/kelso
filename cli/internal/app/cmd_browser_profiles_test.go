@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 )
@@ -178,7 +179,9 @@ func TestBrowserProfileSignInChoosesNothingSilently(t *testing.T) {
 			h.loginAdmin()
 			h.g.StepUpAfter = 1
 			h.g.Profiles = []gen.BrowserProfile{{Id: "con_person", Label: "personal", Worker: "brh_home", Status: "active"}}
+			c.now.Session, c.now.EndsAt = new("brs_running"), new(time.Now().Add(20*time.Minute))
 			h.g.PersonSignIns = map[string]gen.BrowserPersonSession{"con_person": c.now}
+			h.g.PersonSignInKeeps = true
 			args := append([]string{"browser", "profiles", "sign-in", "personal"}, c.flags...)
 			var r result
 			if c.answer != "" {
@@ -195,6 +198,9 @@ func TestBrowserProfileSignInChoosesNothingSilently(t *testing.T) {
 			}
 			if r.code != 0 || len(h.g.StepUpRequests) != 1 {
 				t.Fatalf("%d, %d confirmations: %s", r.code, len(h.g.StepUpRequests), r.err)
+			}
+			if joined := strings.Contains(r.out, "brs_running"); joined != (name == "own session running") {
+				t.Errorf("joined %v: %s", joined, r.out)
 			}
 			if got := h.g.StepUpRequests[0].Body.(map[string]any)["clean"]; got != c.clean {
 				t.Errorf("clean %v, not %v", got, c.clean)

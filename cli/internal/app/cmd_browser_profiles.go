@@ -295,15 +295,16 @@ func runBrowserProfileSignIn(ctx context.Context, inv *invocation, action string
 		}
 		return inv.print(r.JSON200, nil)
 	}
-	length := 15 * time.Minute
+	var seconds *int // not given: 15 minutes, or those of the running session
 	if named := inv.str("length"); named != "" {
-		length, err = time.ParseDuration(named)
+		length, err := time.ParseDuration(named)
 		if err != nil {
 			return clierr.Usage("--length must be a duration such as 15m")
 		}
-	}
-	if length < time.Second || length > 4*time.Hour || length%time.Second != 0 {
-		return clierr.Usage("--length must be whole seconds from 1s to 4h")
+		if length < time.Second || length > 4*time.Hour || length%time.Second != 0 {
+			return clierr.Usage("--length must be whole seconds from 1s to 4h")
+		}
+		seconds = new(int(length / time.Second))
 	}
 	v, err := s.admin().GetBrowserProfileWithResponse(ctx, ref)
 	if err := check(v, err, http.StatusOK); err != nil {
@@ -317,7 +318,7 @@ func runBrowserProfileSignIn(ctx context.Context, inv *invocation, action string
 	if err != nil {
 		return err
 	}
-	body := api.BeginBrowserProfileSignInJSONRequestBody{LengthS: new(int(length / time.Second)), Clean: clean}
+	body := api.BeginBrowserProfileSignInJSONRequestBody{LengthS: seconds, Clean: clean}
 	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/browser-profiles/{profile}/sign-in", map[string]string{"profile": ref}, body,
 		"Sign in to browser profile "+v.JSON200.Label+". A clean start destroys its existing cookies and site storage. Keeping them also keeps scripts an agent may have left behind, which can read what you enter. Sign-ins stay on its worker and agents with access can act as you.")
 	if err != nil {

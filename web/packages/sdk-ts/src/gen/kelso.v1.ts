@@ -13962,7 +13962,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @default 900 */
+                    /**
+                     * @description Left out, it also joins your running session whatever its length.
+                     * @default 900
+                     */
                     length_s?: number;
                     /**
                      * @description Start empty instead of keeping the existing sign-ins. It may be left out only while the profile is unused (used) or to join your running session; otherwise invalid_input.

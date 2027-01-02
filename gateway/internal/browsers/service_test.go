@@ -1635,7 +1635,7 @@ func TestOpeningSaysWhetherTheProfileOrItsWorkerIsOff(t *testing.T) {
 			if kelso.CodeOf(err) != problem.Conflict || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("an agent: %v", err)
 			}
-			_, err = w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, false)
+			_, err = w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, new(false))
 			if kelso.CodeOf(err) != problem.Conflict || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("a person: %v", err)
 			}

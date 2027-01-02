@@ -35,7 +35,7 @@ func personWorld(t *testing.T) (*world, *fakes.WebSessions, string) {
 
 func beginPerson(w *world, con string) PersonSession {
 	w.Helper()
-	p, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, 15*time.Minute, true)
+	p, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, 15*time.Minute, new(true))
 	if err != nil {
 		w.Fatal(err)
 	}
@@ -58,16 +58,16 @@ func viewerSecret(w *world, con string) (ViewerGrant, string) {
 // A person's sign-in has no agent lineage, cannot be opened by an agent, and concurrent starts join the same session.
 func TestPersonSignInIsExclusiveAndRepeatedStartsJoin(t *testing.T) {
 	w, _, con := personWorld(t)
-	_, err := w.s().BeginSignIn(w.ctx, w.owner, con, time.Minute, true)
+	_, err := w.s().BeginSignIn(w.ctx, w.owner, con, time.Minute, new(true))
 	w.refused(err, problem.StepUpRequired)
 	agent := w.agent(w.owner.ID)
-	_, err = w.s().BeginSignIn(core.WithStepUp(w.ctx), agent, con, time.Minute, true)
+	_, err = w.s().BeginSignIn(core.WithStepUp(w.ctx), agent, con, time.Minute, new(true))
 	w.refused(err, problem.PolicyDenied)
 	var wg sync.WaitGroup
 	ids := make(chan string, 4)
 	for range 4 {
 		wg.Go(func() {
-			p, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, 15*time.Minute, true)
+			p, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, 15*time.Minute, new(true))
 			if err != nil {
 				w.Error(err)
 				return
@@ -186,7 +186,7 @@ func TestPersonSignOutEndsSessionAndRefusesViewer(t *testing.T) {
 // Human session time keeps running while the human has control, even with an unexpired worker lease.
 func TestPersonSessionLengthEndsUnderWorkerLease(t *testing.T) {
 	w, _, con := personWorld(t)
-	p, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, true)
+	p, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, new(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestPersonSharedSignInDoesNotSurvivePersonalOnlyLoginScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), by, con, time.Minute, true)
+	started, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), by, con, time.Minute, new(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,4 +334,52 @@ func TestPersonSignInTellsAUsedProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	used(true, "ended without a confirmed save")
+}
+
+// A start that leaves the choice out never destroys anything: it joins the person's running session whatever that said, and
+// is refused once a browser ran on the profile, also when that was only an agent's and this person never signed in.
+func TestPersonSignInWithoutAChoice(t *testing.T) {
+	begin := func(w *world, con string, clean *bool) (PersonSession, error) {
+		return w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, 0, clean)
+	}
+	starts := func(w *world, con string) (empty bool) {
+		return strings.Contains(string(w.wanted(con).Want), "emptyProfile")
+	}
+	t.Run("joins a session that kept its sign-ins", func(t *testing.T) {
+		w, _, con := personWorld(t)
+		first, err := w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, 20*time.Minute, new(false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.reach(con, 0)
+		if same, err := begin(w, con, nil); err != nil || same.Session != first.Session || !same.EndsAt.Equal(first.EndsAt) {
+			t.Fatalf("%+v, %v", same, err)
+		}
+		if starts(w, con) {
+			t.Error("the running session would start empty")
+		}
+	})
+	t.Run("only an agent used it", func(t *testing.T) {
+		w, _, con := personWorld(t)
+		agent := w.agent(w.owner.ID)
+		if err := w.s().Close(w.ctx, agent, w.ran(agent, con)); err != nil {
+			t.Fatal(err)
+		}
+		w.reach(con, 0)
+		if v, err := w.s().SignInSession(w.ctx, w.owner, con); err != nil || v.State != "" || v.Busy || !v.Used {
+			t.Fatalf("%+v, %v", v, err)
+		}
+		_, err := begin(w, con, nil)
+		w.refused(err, problem.InvalidInput)
+		if _, err := begin(w, con, new(false)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("unused", func(t *testing.T) {
+		w, _, con := personWorld(t)
+		v, err := begin(w, con, nil)
+		if err != nil || !starts(w, con) || !v.EndsAt.Equal(w.clock.Now().Add(15*time.Minute)) {
+			t.Fatalf("%+v, %v", v, err)
+		}
+	})
 }

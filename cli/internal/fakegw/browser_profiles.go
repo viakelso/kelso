@@ -175,6 +175,22 @@ func (g *Gateway) BeginBrowserProfileSignIn(_ context.Context, r gen.BeginBrowse
 		if g.PersonSignIns == nil {
 			g.PersonSignIns = map[string]gen.BrowserPersonSession{}
 		}
+		refuse := func(code string, status int, detail string) (gen.BeginBrowserProfileSignInResponseObject, error) {
+			return gen.BeginBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse{Body: Prob(code, status, detail), StatusCode: status}, nil
+		}
+		now := g.PersonSignIns[v.Id]
+		if now.State != nil && *now.State != "ended" {
+			if *now.State == "ending" || r.Body.Clean != nil && *r.Body.Clean == g.PersonSignInKeeps ||
+				r.Body.LengthS != nil && (now.EndsAt == nil || !now.EndsAt.Equal(g.now().Add(time.Duration(*r.Body.LengthS)*time.Second))) {
+				return refuse("conflict", 409, "finish the running sign-in first before changing its clean start or length")
+			}
+			now.Profile = v.Id
+			return gen.BeginBrowserProfileSignIn200JSONResponse(now), nil
+		}
+		if r.Body.Clean == nil && now.Used != nil && *now.Used {
+			return refuse("invalid_input", 400, "clean: a browser has run on this profile")
+		}
+		g.PersonSignInKeeps = r.Body.Clean != nil && !*r.Body.Clean
 		length := 900
 		if r.Body.LengthS != nil {
 			length = *r.Body.LengthS

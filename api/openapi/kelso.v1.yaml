@@ -4384,7 +4384,7 @@ paths:
             schema:
               type: object
               properties:
-                length_s: { type: integer, minimum: 1, maximum: 14400, default: 900 }
+                length_s: { type: integer, minimum: 1, maximum: 14400, default: 900, description: "Left out, it also joins your running session whatever its length." }
                 clean: { type: boolean, default: true, description: "Start empty instead of keeping the existing sign-ins. It may be left out only while the profile is unused (used) or to join your running session; otherwise invalid_input." }
       responses:
         "200":

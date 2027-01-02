@@ -14,7 +14,7 @@ import (
 
 // BrowserProfiles manages profile metadata; browser content never passes through these routes.
 type BrowserProfiles interface {
-	BeginSignIn(context.Context, core.Principal, string, time.Duration, bool) (browsers.PersonSession, error)
+	BeginSignIn(context.Context, core.Principal, string, time.Duration, *bool) (browsers.PersonSession, error)
 	SignInSession(context.Context, core.Principal, string) (browsers.PersonSession, error)
 	OpenSignInViewer(context.Context, core.Principal, string) (browsers.ViewerGrant, error)
 	EndSignIn(context.Context, core.Principal, string) (browsers.PersonSession, error)
@@ -258,16 +258,7 @@ func (s *Server) BeginBrowserProfileSignIn(ctx context.Context, r gen.BeginBrows
 	if r.Body.LengthS != nil {
 		length = time.Duration(*r.Body.LengthS) * time.Second
 	}
-	if r.Body.Clean == nil {
-		now, err := b.SignInSession(ctx, p, id)
-		if err != nil {
-			return nil, err
-		}
-		if now.Used && (now.State == "" || now.State == "ended") {
-			return nil, kelso.New(problem.InvalidInput, "clean: a browser has run on this profile; say whether to start empty or to keep what is there")
-		}
-	}
-	v, err := b.BeginSignIn(ctx, p, id, length, r.Body.Clean == nil || *r.Body.Clean)
+	v, err := b.BeginSignIn(ctx, p, id, length, r.Body.Clean)
 	if err != nil {
 		return nil, err
 	}
