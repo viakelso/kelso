@@ -170,7 +170,9 @@ split exists for. Here is what the design does and doesn't deliver against it.
    the broker before it exists. Existing installs are not changed. Where the host allowed changes for new connections
    without confirmed mode (the interactive installer's host choice,
    `kelso-broker join --allow-changes`), it can write and upload there, send any request inside the fence and
-   call the service's own tools, whatever the permission settings say.
+   call the service's own tools, whatever the permission settings say. In a broker pool the host allows that for each
+   managing app (`kelso-broker pool managing-app allow APP --allow-changes`), and no message can choose another app's cap
+   ([37](37-managed-workspaces.md#the-creation-cap-of-an-app)).
 7. **Divert credentials entered through gateway-served paths.** It can enrol a broker it controls and seal pasted
    tokens or web-started OAuth to it, or capture a pasted token before sealing
    ([06](06-broker-protocol-and-grants.md#broker-enrolment)). An OAuth app secret entered in the web admin is among

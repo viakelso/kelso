@@ -210,6 +210,9 @@ type Config struct {
 	OAuthApp func(connector, client string) (owner string, known bool, err error)
 	// SignIns reads the host's available OAuth authorizations for this immutable pool-store enrolment, without secrets.
 	SignIns func() (*brokerv1.SignInOffers, error)
+	// AppCap reads the creation cap that the pool's host set for the stores of this store's managing app. Only for a managed
+	// workspace's store.
+	AppCap func() brokerlocal.Ceiling
 	// HostListChanges returns the last changes of that list, the oldest first. Goes with HostList.
 	HostListChanges func() ([]store.ListChange, error)
 }
@@ -232,6 +235,7 @@ type State struct {
 	oauthApp          func(connector, client string) (owner string, known bool, err error)
 	signIns           func() (*brokerv1.SignInOffers, error)
 	poolLists         func() ([]store.ListChange, error) // Config.HostListChanges
+	appCap            func() brokerlocal.Ceiling         // Config.AppCap, nil: the store's own cap counts
 
 	mu            sync.Mutex // serialises changes (but no network call) and guards the fields below
 	pending       map[string]pendingCredential
@@ -307,6 +311,9 @@ func New(_ context.Context, c Config) (*State, error) {
 	if (c.HostList == nil) != (c.HostListChanges == nil) || c.HostList != nil && !c.Store.Managed() {
 		return nil, errors.New("state: only a broker pool's store goes by the list of the pool's host")
 	}
+	if c.AppCap != nil && c.Store.ManagingApp() == "" {
+		return nil, errors.New("state: only the store of a managed workspace goes by its managing app's creation cap")
+	}
 	if c.Now == nil {
 		c.Now = time.Now
 	}
@@ -316,7 +323,7 @@ func New(_ context.Context, c Config) (*State, error) {
 	}
 	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
 		checkInputServers: c.CheckInputServers,
-		prober:            c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, poolList: c.HostList, oauthApp: c.OAuthApp, signIns: c.SignIns, poolLists: c.HostListChanges, run: rand.Text(), pending: map[string]pendingCredential{},
+		prober:            c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, poolList: c.HostList, oauthApp: c.OAuthApp, signIns: c.SignIns, poolLists: c.HostListChanges, appCap: c.AppCap, run: rand.Text(), pending: map[string]pendingCredential{},
 		numbers: map[string]entryNumber{}, numbersMax: numbersInAll,
 		uses:    map[string]store.Credential{},
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}
@@ -389,16 +396,15 @@ func (s *State) Records() ([]brokerlocal.ConnectionRecord, error) {
 	return out, err
 }
 
-// Settings returns the broker settings.
+// Settings returns the broker settings as they count: in a managed workspace's store with the creation cap of its managing app.
 func (s *State) Settings() (brokerlocal.BrokerSettings, error) {
 	var st brokerlocal.BrokerSettings
 	err := s.st.View(func(tx *store.Tx) error {
-		var ok bool
-		var err error
-		st, ok, err = tx.Settings()
+		h, ok, err := s.settingsNow(tx)
 		if err == nil && !ok {
 			err = fmt.Errorf("%w: broker settings", store.ErrNotFound)
 		}
+		st = h.BrokerSettings
 		return err
 	})
 	return st, err

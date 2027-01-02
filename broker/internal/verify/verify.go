@@ -645,9 +645,8 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 				if !slices.Contains(ck.rec.Slots, slot) || brokerlocal.IsAppSlot(slot) {
 					return mismatch
 				}
-				if c.GetOp() == grant.OpStagingBegin && ck.rec.Account == "" && e.widerThanCap(ck) {
-					return refusedCode(7, brokerlocal.CodeWideningRequiresLocal)
-				}
+				// A connection wider than the creation cap may begin: its activation leaves it within the cap as it is then
+				// (state.withinCap). Refused here, a sign-in would fail for good when the host narrows the cap just before it.
 			}
 			ck.slot = slot
 			return nil

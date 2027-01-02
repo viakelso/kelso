@@ -6,6 +6,18 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- `kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that a product's customers connect from now on be
+  changed, in all its workspaces at once: also with uploads, requests kelso doesn't recognise (raw requests) and the services' own tools.
+  Without the flag they stay read only, as before, and the command says so. Accounts that are connected already keep what they may do.
+  One store can have its own cap: `settings apply` with another one, or `--own-cap`; `settings apply --follow-app` goes back.
+  In `pool status`, `managing_apps` is now a list of objects with the app, whether it gets new stores, its creation cap and a
+  `problem` if that can't be read; before, it listed only the ids.
+
+- An account of a managed workspace that was disconnected and is connected again in the same connection gets no more than the host allows then.
+
+- A managed connection says `limited: true` also where the pool's host allows less than was asked for, such as reading only.
+  Before, it said `false` there.
+
 - `kelso browser setup` signs a new machine in by itself: it asks for the machine's sign-in first and the admin sign-in
   after it, and over SSH takes a pasted code. Before, it ended in a refusal after the browser step. While it builds the
   worker's images it names each one and the time passed, and a failed build says at which step, why, and how to see

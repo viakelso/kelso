@@ -13690,7 +13690,7 @@ components:
         account_id_steady: { type: boolean, description: "Whether account_id belongs to the account itself, as on GET /v1/connections. Absent when kelso can't tell." }
         account_host: { type: string, description: "The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost)." }
         account_label: { type: string, description: Text from the service; escape it. }
-        limited: { type: boolean, description: "The connection may do less than the ceiling allows, because of a limit that belongs to the account." }
+        limited: { type: boolean, description: "The connection may do less than was asked for it, because the operator allows less: for new accounts of this product, which are read only unless the operator opens them, or for this account. Connecting it again doesn't change that." }
     BackupDays:
       type: integer
       minimum: 0
@@ -13723,7 +13723,7 @@ components:
         account_id_steady: { type: boolean, description: "Whether account_id belongs to the account itself, as on GET /v1/connections. Absent when kelso can't tell." }
         account_host: { type: string, description: "The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost)." }
         account_label: { type: string, description: Text from the service; escape it. }
-        limited: { type: boolean }
+        limited: { type: boolean, description: "As in ConnectedAccount; also after a ceiling was narrowed." }
         created_at: { $ref: "#/components/schemas/Time" }
         destroyed_at: { $ref: "#/components/schemas/Time", description: "In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it." }
         backup_days: { $ref: "#/components/schemas/BackupDays", description: "In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing." }

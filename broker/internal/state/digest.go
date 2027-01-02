@@ -88,7 +88,7 @@ func (s *State) TrustBundle() ([]byte, error) {
 }
 
 // objects returns the digests of every broker-local object in tx.
-func objects(tx *store.Tx) ([]brokerlocal.ObjectDigest, error) {
+func (s *State) objects(tx *store.Tx) ([]brokerlocal.ObjectDigest, error) {
 	recs, err := tx.Records()
 	if err != nil {
 		return nil, err
@@ -101,10 +101,10 @@ func objects(tx *store.Tx) ([]brokerlocal.ObjectDigest, error) {
 		}
 		out = append(out, d)
 	}
-	if st, ok, err := tx.Settings(); err != nil {
+	if st, ok, err := s.settingsNow(tx); err != nil {
 		return nil, err
 	} else if ok {
-		d, err := brokerlocal.SettingsDigest(st)
+		d, err := brokerlocal.SettingsDigest(st.BrokerSettings)
 		if err != nil {
 			return nil, err
 		}
@@ -128,7 +128,7 @@ func (s *State) digest() ([32]byte, []brokerlocal.ObjectDigest, int64, error) {
 	err := s.st.View(func(tx *store.Tx) error {
 		revision = tx.RecordRevision()
 		var err error
-		objs, err = objects(tx)
+		objs, err = s.objects(tx)
 		if err != nil {
 			return err
 		}

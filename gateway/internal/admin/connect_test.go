@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 type stagedBroker struct {
@@ -317,6 +318,48 @@ func TestConnectPortRecoversAcceptedActivationAfterDeadline(t *testing.T) {
 				}
 				return err
 			})
+		})
+	}
+}
+
+// A pool whose host lets new accounts only be read cuts what the gateway asks for, and the broker then compares with what it kept.
+// The product is told all the same that the account may do less, when it is connected and in the list.
+func TestConnectPortSaysThatTheHostAllowsLess(t *testing.T) {
+	open := brokerlocal.DefaultCreationCap()
+	brokerlocal.AllowChanges(&open)
+	open.Files = brokerlocal.TierAllow
+	sized := func(n uint64) *brokerlocal.Ceiling { c := open; c.MaxFileBytes = &n; return &c }
+	for name, c := range map[string]struct {
+		limit   *brokerlocal.Ceiling
+		limited bool
+	}{"read only": {nil, true}, "changes allowed": {&open, false},
+		"files as large as the connector allows": {sized(manifest.DefaultMaxBytes), false}, "smaller files": {sized(1 << 20), true}} {
+		t.Run(name, func(t *testing.T) {
+			w := newPortWorld(t)
+			w.broker.creationCap = c.limit
+			if err := storetest.Exec(t, w.db, `UPDATE connect_sessions SET state = 'started', action = 'begin' WHERE workspace_id = $1 AND id = $2`, string(w.wsp), w.binding.Session); err != nil {
+				t.Fatal(err)
+			}
+			state := string(w.binding.Broker) + "." + string(w.binding.Connection) + "." + canary.New("connect-state")
+			w.broker.result = &brokerv1.StagingResult{Session: w.binding.Session, Generation: 1, Status: "begun", Connection: string(w.binding.Connection), Oauth: &brokerv1.CredentialResult{State: state, AuthorizeUrl: "https://auth.fakes.test/authorize?state=" + url.QueryEscape(state)}}
+			if _, err := w.port.Action(w.ctx, w.wsp, managed.StagingAction{Op: grant.OpStagingBegin, Binding: w.binding}); err != nil {
+				t.Fatal(err)
+			}
+			if err := storetest.Exec(t, w.db, `UPDATE connect_sessions SET state='completing', accepted_user='u1', generation='1', action='activate' WHERE workspace_id=$1 AND id=$2`, string(w.wsp), w.binding.Session); err != nil {
+				t.Fatal(err)
+			}
+			w.broker.result = &brokerv1.StagingResult{Session: w.binding.Session, Generation: 1, Status: "activated", Connection: string(w.binding.Connection), Account: &brokerv1.StagingAccount{Id: "42", Label: "Octocat"}}
+			got, err := w.port.Action(w.ctx, w.wsp, managed.StagingAction{Op: grant.OpStagingActivate, Binding: w.binding, Generation: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Limited != c.limited {
+				t.Errorf("the session says limited %t, want %t", got.Limited, c.limited)
+			}
+			w.q(func(q *store.Queries) error { return w.port.Activated(w.ctx, q, w.wsp, w.binding, got) })
+			if v := w.managed(w.binding.Connection); v.Limited != c.limited {
+				t.Errorf("the list says limited %t, want %t", v.Limited, c.limited)
+			}
 		})
 	}
 }

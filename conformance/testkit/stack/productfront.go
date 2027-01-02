@@ -32,7 +32,6 @@ const (
 // gateway gets everything else unchanged.
 type ProductFront struct {
 	s        *Stack
-	pool     *PoolHost
 	target   managed.Target
 	product  http.Handler
 	host     string // the product's, which no socket serves
@@ -46,22 +45,25 @@ type ProductFront struct {
 	signIns []managed.SignIn
 	pasts   []string                 // histories before a restore
 	users   map[string]managed.Entry // by access token: whose it is
-	opened  map[string]bool          // workspaces whose store allows changes
 	expired map[string]bool          // access tokens whose time the suite says has passed
 }
 
 // ProductTarget puts a correct product on the gateway at t and returns what the Product suite needs to test it there.
-func (s *Stack) ProductTarget(t managed.Target, pool *PoolHost, backup, rollback func() error) (managed.ProductTarget, error) {
+func (s *Stack) ProductTarget(ctx context.Context, t managed.Target, pool *PoolHost, backup, rollback func() error) (managed.ProductTarget, error) {
 	contract, err := managed.LoadContract()
 	if err != nil {
+		return managed.ProductTarget{}, err
+	}
+	// The suite's product changes issues, and accounts are read only in a pool whose host didn't open them for the product.
+	if _, err := pool.Cmd(ctx, "", "pool", "managing-app", "allow", t.App.ClientID, "--allow-changes"); err != nil {
 		return managed.ProductTarget{}, err
 	}
 	back, err := url.Parse(t.ReturnURL)
 	if err != nil {
 		return managed.ProductTarget{}, err
 	}
-	f := &ProductFront{s: s, pool: pool, target: t, host: back.Host, contract: contract, backup: backup, rollback: rollback,
-		users: map[string]managed.Entry{}, expired: map[string]bool{}, opened: map[string]bool{}}
+	f := &ProductFront{s: s, target: t, host: back.Host, contract: contract, backup: backup, rollback: rollback,
+		users: map[string]managed.Entry{}, expired: map[string]bool{}}
 	client := &http.Client{Transport: f, Timeout: time.Minute}
 	own := t
 	own.HTTP = client
@@ -238,12 +240,6 @@ func (f *ProductFront) serve(r *http.Request) (*http.Response, error) {
 		fake.Refuse(w, script, token, history, f.pasts)
 		return f.answered(e, w, r), nil
 	}
-	if e.Operation == "createConnectSession" && !f.opened[e.Workspace] {
-		if err := f.allowChanges(r.Context(), e.Workspace); err != nil {
-			return nil, err
-		}
-		f.opened[e.Workspace] = true
-	}
 	before := f.writes()
 	r = r.Clone(r.Context())
 	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
@@ -292,36 +288,6 @@ func (f *ProductFront) serve(r *http.Request) (*http.Response, error) {
 	}
 	f.log = append(f.log, e)
 	return res, nil
-}
-
-// allowChanges is the pool's host letting accounts that are connected in this workspace be changed. A store begins with
-// reading only, and the host can open each one by itself alone.
-func (f *ProductFront) allowChanges(ctx context.Context, workspace string) error {
-	store := f.pool.Store(workspace)
-	var out string
-	// The gateway may call a workspace active a moment before its store answers the host's commands.
-	var last error
-	if err := WaitFor("the store to answer", 30*time.Second, func() (bool, error) {
-		out, last = store.Cmd(ctx, "", "settings", "show")
-		return last == nil, nil
-	}); err != nil {
-		return errors.Join(err, last)
-	}
-	var settings map[string]any
-	if err := json.Unmarshal([]byte(out), &settings); err != nil {
-		return err
-	}
-	limit, ok := settings["creation_cap"].(map[string]any)
-	if !ok {
-		return errors.New("product front: a store's settings name no creation cap")
-	}
-	limit["access"] = "read_write"
-	in, err := json.Marshal(settings)
-	if err != nil {
-		return err
-	}
-	_, err = store.Cmd(ctx, string(in), "settings", "apply")
-	return err
 }
 
 // answered logs an answer that the gateway didn't give.

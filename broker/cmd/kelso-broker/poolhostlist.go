@@ -65,7 +65,7 @@ func applyPoolHostList(ctx context.Context, h *poolHost, l brokerlocal.HostList,
 	if err != nil {
 		return "", err
 	}
-	askStores(ctx, h, h.noteHostList) // one that couldn't write the last change down tries again, too
+	askStores(ctx, h, h.noteChanges) // one that couldn't write the last change down tries again, too
 	if !changed {
 		return "host list unchanged\n" + signInServersText(l.SignInServers), nil
 	}
@@ -157,8 +157,9 @@ func (h *poolHost) scanHostList(ctx context.Context, a *app, l brokerlocal.HostL
 	return loss{lost, unread, err}
 }
 
-// noteHostList lets a store write down what changed in the list. One that is still at it looks once more afterwards.
-func (h *poolHost) noteHostList(a *app) error {
+// noteChanges lets a store write down what changed in the list and in its app's creation cap. One that is still at it
+// looks once more afterwards.
+func (h *poolHost) noteChanges(a *app) error {
 	h.mu.Lock()
 	if a.hostList.notes {
 		a.hostList.again = true
@@ -171,6 +172,10 @@ func (h *poolHost) noteHostList(a *app) error {
 		err := a.state.NoteHostList()
 		if err != nil {
 			a.log.Error("change log: the host's list", "err", err)
+		}
+		if capErr := a.state.NoteAppCap(); capErr != nil {
+			a.log.Error("change log: the managing app's creation cap", "err", capErr)
+			err = errors.Join(err, capErr)
 		}
 		a.notify()
 		h.mu.Lock()

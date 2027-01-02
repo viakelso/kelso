@@ -9521,7 +9521,7 @@ export interface components {
             account_host?: string;
             /** @description Text from the service; escape it. */
             account_label: string;
-            /** @description The connection may do less than the ceiling allows, because of a limit that belongs to the account. */
+            /** @description The connection may do less than was asked for it, because the operator allows less: for new accounts of this product, which are read only unless the operator opens them, or for this account. Connecting it again doesn't change that. */
             limited: boolean;
         };
         /** @description How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept. */
@@ -9556,6 +9556,7 @@ export interface components {
             account_host?: string;
             /** @description Text from the service; escape it. */
             account_label: string;
+            /** @description As in ConnectedAccount; also after a ceiling was narrowed. */
             limited: boolean;
             created_at: components["schemas"]["Time"];
             /** @description In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it. */

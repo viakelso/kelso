@@ -1154,9 +1154,11 @@ type ManagedConnection struct {
 	DestroyedAt *Time `json:"destroyed_at,omitempty"`
 
 	// Health In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected.
-	Health  *ConnectionState `json:"health,omitempty"`
-	Id      string           `json:"id"`
-	Limited bool             `json:"limited"`
+	Health *ConnectionState `json:"health,omitempty"`
+	Id     string           `json:"id"`
+
+	// Limited As in ConnectedAccount; also after a ceiling was narrowed.
+	Limited bool `json:"limited"`
 
 	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
 	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
