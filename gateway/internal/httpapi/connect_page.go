@@ -22,6 +22,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store"
 )
 
 // The page of a connect session (37 Connect): a managing app sends its customer's browser here, and gets it back. The
@@ -50,10 +51,10 @@ var (
 )
 
 // ProtectConnectPage sets the page's headers before anything else can answer a request for it, such as the guard of the
-// request bodies.
+// request bodies. The OAuth callback gets them too: its address carries a code.
 func ProtectConnectPage(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, connectPrefix) {
+		if strings.HasPrefix(r.URL.Path, connectPrefix) || r.URL.Path == oauthCallbackPath {
 			connectHeaders(w.Header(), "'none'")
 		}
 		next.ServeHTTP(w, r)
@@ -233,7 +234,7 @@ func (s *Server) connectReturned(ctx context.Context, wsp core.WorkspaceID, id s
 		return s.connectFailed(ctx, ri.r, err)
 	}
 	refused := ""
-	if in.Error != nil {
+	if str(in.Error) != "" { // an empty one beside a code is no refusal
 		refused = connectRefused(*in.Error)
 	}
 	// Not found: no answer to what the session waits for now, such as a reload of an earlier one. The page says where it stands.
@@ -338,8 +339,12 @@ func connectStyle(accent string) string {
 	return ":root { color-scheme: light dark; --accent: " + accent + "; --on-accent: " + on + "; }\n" + connectCSS
 }
 
-// connectFailed is the page for a moment in which kelso can't say; nothing was used up.
+// connectFailed is the page for a moment in which kelso can't say; nothing was used up. A workspace whose rows are being
+// deleted refuses every write for good: its links are as invalid as any other, and no fault of the gateway's.
 func (s *Server) connectFailed(ctx context.Context, r *http.Request, err error) connectShown {
+	if store.IsDeleting(err) {
+		return connectGone
+	}
 	if kelso.CodeOf(err) != problem.CheckUnavailable {
 		s.cfg.Log.ErrorContext(ctx, "internal error", "method", r.Method, "path", connectPrefix+"…", "err", err)
 	}

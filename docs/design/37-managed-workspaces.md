@@ -2289,7 +2289,7 @@ without it, so the secret stays in no address bar or history of a page that matt
   makes none and shows a button, which makes a new code and ends the earlier one.
 - **While something takes longer**, such as a workspace still `creating`, the page says so and loads itself again. There is
   no script on it.
-- **Every answer at these addresses**, errors included, has a content policy that allows the page's own style and the logo
+- **Every answer at these addresses** and at `/oauth/callback`, errors included, has a content policy that allows the page's own style and the logo
   as data and nothing else, can't be framed, and sends `no-store`, `nosniff` and the referrer policy `same-origin`. Under
   it no other site learns the address, and the page's own form still names its origin; under `no-referrer` a browser sends
   `Origin: null` with it. Forms may lead to any https address, because browsers apply that rule to where a form's answer

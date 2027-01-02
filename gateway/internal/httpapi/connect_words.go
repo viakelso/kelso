@@ -34,6 +34,9 @@ var (
 	connectStranger = connectShown{status: http.StatusForbidden, missed: true, page: connectPage{Title: "This sign-in can't go on in this browser",
 		Text: []string{"It was started in another browser, or this browser didn't keep its cookie. Nothing was connected here.",
 			"Go back to the product you came from and start again there, in one browser, with cookies allowed."}}}
+	connectUnreadable = connectShown{status: http.StatusBadRequest, page: connectPage{Title: "This sign-in can't go on",
+		Text: []string{"The service sent you back with an answer that kelso can't read.",
+			"Go back to the product you came from and start again there."}}}
 )
 
 const connectCallbacksBusy = "Too many sign-ins are coming back at once."

@@ -10,6 +10,8 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -830,6 +832,55 @@ func TestConnectPageNotYet(t *testing.T) {
 	s.engine.broken = nil
 	if s.back(c, b.callback(url.Values{"state": {state}, "code": {"c"}})) == "" { // the reload
 		t.Error("the callback was used up by the failure")
+	}
+}
+
+// Once a deleted workspace's rows go, its sessions can't be written any more. A person's late click is no fault to report.
+func TestConnectPageSealedWorkspace(t *testing.T) {
+	var log bytes.Buffer
+	s := newConnectSite(t, func(c *httpapi.Config) { c.Log = slog.New(slog.NewTextHandler(&log, nil)) })
+	signing, staged, unused := s.create(), s.create(), s.create()
+	one, two, three := s.started(signing), s.started(staged), s.browser()
+	s.back(staged, two.callback(url.Values{"state": {s.stateOf(staged.ID)}, "code": {"c"}}))
+	three.get(link(unused))
+	if err := s.st.CloseWorkspace(t.Context(), s.workspace.ID, 1, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	s.fix.Exec(`UPDATE workspace_fences SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(s.workspace.ID))
+	for what, r := range map[string]shown{
+		"the callback": one.callback(url.Values{"state": {s.stateOf(signing.ID)}, "code": {"c"}}), "Back": one.press(page(signing), "back"),
+		"the button": two.press(page(staged), "return"), "Start": three.press(link(unused), "start"),
+	} {
+		r.has(t, http.StatusGone, "This link doesn't work any more")
+		if t.Failed() {
+			t.Fatal(what)
+		}
+	}
+	if log.Len() != 0 {
+		t.Errorf("logged: %s", &log)
+	}
+}
+
+// What a service or a proxy makes of the callback's address: an empty error is none, and parameters that come twice are
+// answered by a page, with the page's headers.
+func TestConnectPageOddCallbacks(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	b := s.started(c)
+	q := url.Values{"state": {s.stateOf(c.ID)}, "code": {"c"}}
+	for _, name := range []string{"state", "code", "error", "iss"} {
+		twice := maps.Clone(q)
+		twice[name] = []string{"a", "b"}
+		b.callback(twice).has(t, http.StatusBadRequest, "This sign-in can't go on", "start again")
+		if r := s.browser().callback(twice); r.to != "/oauth-done?reason=invalid_input&result=error" {
+			t.Errorf("%s twice, in a browser of no product: %d %q %s", name, r.code, r.to, r.body)
+		}
+	}
+	b.callback(url.Values{"code": {"c"}}).has(t, http.StatusBadRequest, "start again")
+	s.is(c.ID, "started", "")
+	q.Set("error", "")
+	if s.back(c, b.callback(q)) == "" {
+		t.Error("an empty error ended the sign-in")
 	}
 }
 
