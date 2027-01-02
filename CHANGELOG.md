@@ -6,6 +6,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- The name an owner types with the first enrol code is kept and shown to others. Before, only the passkey had it.
+
+- The audit log shows browser workers by name, and the pages where you confirm a command's sign-in or request name
+  `kelso browser setup` too when it may have asked.
+
 - `kelso agent import` works on a machine without a kelso sign-in. For a gateway with a local or self-signed certificate it
   has `--tls-binding-only`, as `kelso login` does, and the page puts it into the command.
 

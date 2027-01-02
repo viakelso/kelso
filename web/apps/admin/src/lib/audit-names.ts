@@ -12,19 +12,21 @@ export type AuditNames = ReadonlyMap<string, string>;
 
 type Reader = Pick<Schemas["Me"], "principal" | "display_name" | "roles">;
 
-/** principalNames reads the names of people, devices and agents, each list once. */
+/** principalNames reads the names of people, devices, agents and browser workers, each list once. */
 export async function principalNames(api: Api, me: Reader | null | undefined): Promise<AuditNames> {
   const manager = !!me?.roles.some((r) => r === "owner" || r === "admin");
-  const [users, agents, devices] = await Promise.all([
+  const [users, agents, devices, workers] = await Promise.all([
     manager ? readPages((cursor) => api.listUsers(cursor ? { cursor } : {})).then((r) => r.items).catch(() => []) : [],
     manager ? api.listWorkspaceAgents().then((r) => r.items).catch(() => []) : [],
     api.listSignedInDevices().then((r) => r.items).catch(() => []),
+    api.listBrowserHosts().then((r) => r.items).catch(() => []),
   ]);
   const out = new Map<string, string>();
   if (me?.display_name) out.set(me.principal, escapedOf({ text: me.display_name }));
   for (const u of users) if (u.display_name) out.set(u.id, escapedOf({ text: u.display_name }));
   for (const a of agents) if (a.name) out.set(a.id, `${a.name} (agent)`);
   for (const d of devices) if (d.name) out.set(d.id, `${d.name} (${d.kind})`);
+  for (const w of workers) if (w.name) out.set(w.id, `${w.name} (worker)`);
   return out;
 }
 

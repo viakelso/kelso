@@ -135,6 +135,7 @@ A membership is a `users` row with an `account_id`. It keeps its `usr_…` id, `
 the account at join, editable per workspace), `status` (`active`, `disabled`, `left`) and role bindings. One account
 has at most one active membership per workspace (a partial unique index on `(workspace_id, account_id)` where the
 status is `active`).
+The first owner has no display name until they type one with their enrol code. A later code changes none.
 
 The `usr_…` id is the principal inside the workspace: act chains are rooted at a membership,
 personal connections are owned by a membership, approver specs name memberships, and the audit log never names an
