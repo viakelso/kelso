@@ -69,6 +69,7 @@ func (g *Gateway) userRoutes() map[string]struct {
 		"listConnections":        {[]string{"catalog:read", "ops:read", "audit:read"}, g.userConnections},
 		"getConnection":          {[]string{"catalog:read", "ops:read", "audit:read"}, g.userConnection},
 		"getMe":                  {nil, g.me},
+		"createAgent":            {nil, g.createAgent},
 		"getCatalog":             {[]string{"catalog:read", "ops:read"}, g.catalog},
 		"listWatchKinds":         {[]string{"events:watch"}, g.watchKinds},
 		"callOp":                 {nil, g.call},
@@ -121,7 +122,11 @@ func (g *Gateway) userConnection(c *call) (int, any, *refusal) {
 }
 
 func (g *Gateway) me(c *call) (int, any, *refusal) {
-	return http.StatusOK, map[string]any{"principal": c.u.ID, "workspace": c.w.ID, "kind": "user", "level": "standard", "use": "agent", "roles": []any{}, "scopes": c.t.Scopes}, nil
+	principal, kind := c.u.ID, "user"
+	if c.t.Agent != "" {
+		principal, kind = c.t.Agent, "agent"
+	}
+	return http.StatusOK, map[string]any{"principal": principal, "workspace": c.w.ID, "kind": kind, "level": "standard", "use": "agent", "roles": []any{}, "scopes": c.t.Scopes}, nil
 }
 
 // catalog shows the operations the user can call on a connection, each with what policy and ceiling make of it.

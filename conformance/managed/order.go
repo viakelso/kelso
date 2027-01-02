@@ -154,4 +154,5 @@ type Entry struct {
 	User      string    `json:"user,omitempty"`    // external_id
 	Session   string    `json:"session,omitempty"` // of a request for one connect session
 	Ran       string    `json:"ran,omitempty"`     // the op, when the service was called
+	Work      string    `json:"work,omitempty"`    // new or continued, for an assertion with kelso_work; never the key
 }

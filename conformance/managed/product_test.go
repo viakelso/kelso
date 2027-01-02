@@ -51,13 +51,14 @@ var wrongs = map[string]Failure{
 	"looks up without end":    {"a lost answer", "asked for 200 times"},
 	"writes for everybody":    {"refusals that end nothing", "nobody ordered"},
 	"writes for another":      {"a lost answer", "nobody ordered"},
+	"names work badly":        {"a restore", "next call answers 502"},
 }
 
 // choices are other ways to be right. The first is a product that does everything once and leaves the rest to a person.
 // "keeps its token" does too, with a token from before. "serves others" has customers the suite doesn't know, who connect,
 // write and delete before and after what the suite's people do, and all have the same name in workspaces of their own.
 var choices = []string{"never repeats", "keeps its token", "asks for the outcome", "deletes again", "deletes the user too",
-	"serves others"}
+	"serves others", "names no work"}
 
 // productRuns runs the suite against one product and one fake, once for each ceiling.
 func productRuns(t *testing.T, wrong string, limits ...*Ceiling) (found []Failure) {

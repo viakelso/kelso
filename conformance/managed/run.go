@@ -204,6 +204,9 @@ func (r *run) send(what, op, method string, u *url.URL, make func(nonce string) 
 			}
 			kind := map[string]string{"oauthToken 200": "token_answer", "getDiscovery 200": "discovery",
 				"getManagedOutcome 404": "outcome_not_found"}[op+" "+strconv.Itoa(res.StatusCode)]
+			if kind == "token_answer" && a.body["issued_token_type"] != nil { // an agent's, which has a form of its own
+				kind = ""
+			}
 			if kind != "" && (kind != "outcome_not_found" || a.text("code") == "not_found") {
 				r.must(r.contract.Managed(kind, raw), what)
 			}

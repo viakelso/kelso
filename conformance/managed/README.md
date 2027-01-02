@@ -7,7 +7,7 @@ For whoever builds a product on managed workspaces, or the gateway's side of the
   contract: DPoP with a nonce each time, assertions, the refusals, both state machines, one event queue.
 - `Gateway`: the suite a gateway has to pass. The fake passes it, and fails it with any one of its checks removed.
 - `Management`: the management-only suite, using the same contract checks, client authentication and DPoP cases. It runs against both the fake and a real gateway with a broker pool (`conformance/e2e`, `TestRealManagedWorkspaces`). It does not require user assertions or connect sessions, and does not replace either full suite.
-- `Assertions`: the assertion grant, act/manage key separation and live stop checks. It runs against the fake and real pool stack, without connect sessions.
+- `Assertions`: the assertion grant, act/manage key separation, live stop checks, and work keys with the agents under them. It runs against the fake and real pool stack, without connect sessions.
 - `Product`: the suite a product has to pass. A gateway's rules are only half of the protection; the other half is what
   the product does, such as whose session it completes and when it believes that something is gone.
 
@@ -120,10 +120,25 @@ methods describe the transactions your store must preserve. You also supply an H
 handler that passes the returned address to `product.connected`, and the person's authenticated browser session.
 The factory below creates a client; it does not start that server.
 
-The real gateway currently ignores `kelso_work` and returns no work-state field. It keeps one logical reader session
-and one agents' session per user across assertions, until the user is removed. This is safe but asks more: accumulated
-taint does not clear when a new conversation begins. A product still states the starting taint of older material it
-hands to an agent, as design 37 requires. Work keys remain a later feature.
+### Work keys
+
+A product whose own agents read what strangers wrote names each piece of work with `kelso_work`
+([design 37](../../docs/design/37-managed-workspaces.md#which-work-session-a-token-has)). In the sample that is
+`product.work(access, scope, key)`. Its answer is the user's token, from which the product derives the agent's:
+
+```ts
+const t = await product.work(access, "ops:read ops:write agents:mint", conversation.id);
+// Older than this key at kelso: say that its history is a stranger's text.
+const taint = t.kelso_work_state === "new" && conversation.hasHistory ? "base" : undefined; // for kelso_session_taint
+```
+
+The fake answers `new` and `continued`, `kelso_session` and the refusals as the gateway does. It registers agents
+(`createAgent`), exchanges a user's token for an agent's with `kelso_session=child` and `resource=<gateway>/v1`, ends sessions after 24 hours without
+use or 7 days, and forgets a key after 90 days: try that with the order `advance`. After `rollback` every key is `new`.
+
+It has no taint, so nothing asks or is refused because of what an agent read, and it takes `kelso_session_taint` and
+`kelso_taint_from` without looking. It also leaves out the limit of 100,000 keys, closing a session, and the refresh token
+of an agent. `work` in the log's entry of an assertion says what was answered, and is missing when the product sent no key.
 
 ## After a gateway or product restore
 
