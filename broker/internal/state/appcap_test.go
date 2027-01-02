@@ -247,3 +247,30 @@ func TestAnAccountTheHostNamedKeepsTheCeilingWhenItsIDMoves(t *testing.T) {
 	p.wantPin(con, steadyAccount)
 	p.want(con, brokerlocal.AccessReadWrite, "named by the host")
 }
+
+// The report says what a new account may do, by the cap that counts at that moment. A store that no app manages
+// says nothing.
+func TestTheReportSaysWhatNewAccountsMay(t *testing.T) {
+	a := &appCap{now: brokerlocal.DefaultCreationCap()}
+	offers := func(c *state.Config) {
+		c.SignIns = func() (*brokerv1.SignInOffers, error) { return &brokerv1.SignInOffers{}, nil }
+	}
+	inner, _ := newPoolEnv(t, "app_manager", a.in, offers)
+	e := capStore{inner, t}
+	says := func(when, want string) {
+		t.Helper()
+		if got := e.st.ConsentReport(t.Context()).GetSignIns().GetNewAccounts(); got != want {
+			t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+	says("as installed", "read_only")
+	a.now = wide()
+	says("the host allows changes", "changes_allowed")
+	e.apply(capTo(brokerlocal.DefaultCreationCap()))
+	says("read only for this store", "read_only")
+
+	ordinary, _ := newPoolEnv(t, "", offers)
+	if got := ordinary.st.ConsentReport(t.Context()).GetSignIns(); got != nil {
+		t.Errorf("an ordinary store says %v", got)
+	}
+}

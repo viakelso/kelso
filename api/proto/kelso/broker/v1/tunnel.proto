@@ -802,6 +802,10 @@ message ConsentReport {
 
 message SignInOffers {
   repeated SignInOffer offers = 1; // a complete snapshot, ordered by ConsentReport.number and Hello.run
+  // What the host lets an account do that is connected from now on (37 The creation cap of an app): "read_only" or
+  // "changes_allowed". It only tells people beforehand: the broker decides when an account is connected, whatever this said.
+  // Empty: not known, as from a broker before this field, and never to be taken for "changes_allowed".
+  string new_accounts = 2;
 }
 
 message SignInOffer {

@@ -233,6 +233,7 @@ func (s *State) ConsentReport(ctx context.Context) *brokerv1.ConsentReport {
 	rep := &brokerv1.ConsentReport{}
 	if s.st.TakesOrders() && s.st.ManagingApp() != "" && s.signIns != nil {
 		if offers, err := s.signIns(); err == nil {
+			offers.NewAccounts = s.newAccounts()
 			rep.SignIns = offers
 		}
 	}
