@@ -235,6 +235,22 @@ export class Product {
     }
   }
 
+  /**
+   * work gets a token of the user for one piece of work, from which the product derives its agents' tokens (kelso_session=child).
+   * What its agents read then stays with this work and isn't held against the user's other agents. key is the id of the
+   * conversation, the run or the mail, 16 to 128 of A-Z a-z 0-9 . _ ~ -. A person or the product's own code begins a piece of
+   * work, never a model: one that could would clean itself.
+   *
+   * kelso_work_state says new until an agent's token was derived under the key. When it says that of a conversation the product
+   * already had, kelso has forgotten what it read, so derive with kelso_session_taint=base, or high if its content isn't known.
+   */
+  async work(access: Access, scope: string, key: string): Promise<Schemas["TokenResponse"]> {
+    await this.ready();
+    const t = await this.ask(this.o.actKey, this.o.actDPoP, async () => ({ ...(await this.userForm(access, scope)), kelso_work: key }), access);
+    await this.ready(); // the answer can be the first word of a restore
+    return t;
+  }
+
   /** outcome says what became of a call, also while the workspace is suspended. userId is kelso's id (usr_…). */
   outcome(ws: string, userId: string, key: string): Promise<Schemas["ManagedOutcome"]> {
     return this.manage("GET", `/v1/managed-workspaces/${seg(ws)}/outcome?user=${seg(userId)}`, undefined, { "Idempotency-Key": key });
@@ -324,10 +340,11 @@ export class Product {
   }
 
   private userToken(cached: string, access: Access, scope: string): Promise<string> {
-    return this.token(cached, this.o.actKey, this.o.actDPoP, async () => ({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: await this.assertion(access.workspace, access.user, scope),
-    }), access);
+    return this.token(cached, this.o.actKey, this.o.actDPoP, () => this.userForm(access, scope), access);
+  }
+
+  private async userForm(access: Access, scope: string): Promise<Record<string, string>> {
+    return { grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: await this.assertion(access.workspace, access.user, scope) };
   }
 
   private async manage<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, customer = false): Promise<T> {
@@ -351,8 +368,14 @@ export class Product {
   private async token(cached: string, key: ClientKey, dpop: DPoPKey, form: () => Promise<Record<string, string>>, about: Partial<Access> = {}): Promise<string> {
     const have = this.tokens.get(cached);
     if (have && have.expires - 30_000 > this.now().getTime()) return have.value;
-    // The form is made per attempt: a retry with a nonce needs new assertions, because each is used once.
-    const t = await this.send<Schemas["TokenResponse"]>(dpop, "POST", new URL("/oauth2/token", this.o.issuer), async () => ({
+    const t = await this.ask(key, dpop, form, about);
+    this.tokens.set(cached, { value: t.access_token, expires: this.now().getTime() + t.expires_in * 1000 });
+    return t.access_token;
+  }
+
+  /** ask sends a request to the token endpoint. The form is made per attempt: each assertion in it is used once. */
+  private ask(key: ClientKey, dpop: DPoPKey, form: () => Promise<Record<string, string>>, about: Partial<Access>): Promise<Schemas["TokenResponse"]> {
+    return this.send<Schemas["TokenResponse"]>(dpop, "POST", new URL("/oauth2/token", this.o.issuer), async () => ({
       headers: { "Content-Type": "application/x-www-form-urlencoded", "Kelso-Client": "managed-product" },
       body: new URLSearchParams({
         ...(await form()),
@@ -361,8 +384,6 @@ export class Product {
         client_assertion: await clientAssertion(key, { clientId: this.o.clientId, issuer: this.o.issuer, now: this.now() }),
       }).toString(),
     }), about);
-    this.tokens.set(cached, { value: t.access_token, expires: this.now().getTime() + t.expires_in * 1000 });
-    return t.access_token;
   }
 
   private api<T>(token: string, dpop: DPoPKey, method: string, path: string, body: unknown, headers: Record<string, string>, about: Partial<Access>): Promise<T> {
