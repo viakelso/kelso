@@ -881,14 +881,14 @@ type ConnectSessionCompleting struct {
 
 // ConnectSessionCreate defines model for ConnectSessionCreate.
 type ConnectSessionCreate struct {
-	// Connection The connection to sign in to again. Another account then ends the session with other_account. Absent: any account; one this user has connected already is reconnected.
+	// Connection The connection to sign in to again. Another account then ends the session with other_account. Absent: any account; one this user has connected already is reconnected, and its way to sign in isn't kept.
 	Connection *string `json:"connection,omitempty"`
 	Connector  string  `json:"connector"`
 
 	// ReturnUrl One of the app's registered return addresses
 	ReturnUrl string `json:"return_url"`
 
-	// SignIn How the person signs in: the id of one of the connector's sign_ins. An id it never has is invalid_input, one that isn't offered in this workspace ceiling_denied. Absent: with connection, the way that connection was signed in, where kelso knows it; else the default.
+	// SignIn How the person signs in: the id of one of the connector's sign_ins. An id it never has is invalid_input, one that isn't offered in this workspace ceiling_denied. Absent: with connection, the way that connection is signed in, and a refusal where there is none or kelso can't tell it; without connection, the default, also for an account that is connected already.
 	SignIn *string `json:"sign_in,omitempty"`
 
 	// State The product's own random value for this browser, given back in the return address and nowhere else. Not the session's state.

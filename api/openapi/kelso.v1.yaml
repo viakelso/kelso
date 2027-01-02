@@ -13507,8 +13507,9 @@ components:
           maxLength: 64
           description: >-
             How the person signs in: the id of one of the connector's sign_ins. An id it never has is invalid_input, one that
-            isn't offered in this workspace ceiling_denied. Absent: with connection, the way that connection was signed in, where
-            kelso knows it; else the default.
+            isn't offered in this workspace ceiling_denied. Absent: with connection, the way that connection is signed
+            in, and a refusal where there is none or kelso can't tell it; without connection, the default, also for an account
+            that is connected already.
         return_url: { type: string, format: uri, maxLength: 2048, description: One of the app's registered return addresses, compared exactly; https only. }
         state: { type: string, minLength: 16, maxLength: 512, pattern: "^[A-Za-z0-9._~-]+$", description: "The product's own random value for this browser, given back in the return address and nowhere else. Not the session's state." }
         connection:
@@ -13516,7 +13517,7 @@ components:
           pattern: "^con_[a-z2-7]{26}$"
           description: >-
             The connection to sign in to again. Another account then ends the session with other_account. Absent: any
-            account; one this user has connected already is reconnected.
+            account; one this user has connected already is reconnected, and its way to sign in isn't kept.
     ConnectSessionState:
       type: string
       enum: [created, started, awaiting_completion, completing, completed, failed, expired, cancelled]
