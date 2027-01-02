@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,7 +18,8 @@ import (
 )
 
 // A correct product passes its whole suite on a real gateway with a real pool: its customers connect GitHub on the
-// gateway's page, with the host's OAuth app and with one of the product's own, and their accounts work.
+// gateway's page, with the host's OAuth app and with one of the product's own, and their accounts work. At Slack the product
+// chooses how they sign in.
 func TestProductOnARealGateway(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end processes")
@@ -31,7 +33,7 @@ func TestProductOnARealGateway(t *testing.T) {
 	dir = filepath.Join(dir, "s")
 	var log bytes.Buffer
 	s, err := stack.Start(t.Context(), stack.Config{Root: repoRoot, Dir: dir, DatabaseURL: db.AdminDSN(),
-		Bins: stack.Bins{Gateway: bins.Gateway, Broker: bins.Broker}, Connectors: []string{"github"}, Log: &log})
+		Bins: stack.Bins{Gateway: bins.Gateway, Broker: bins.Broker}, Connectors: []string{"github", "slack"}, Log: &log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +97,32 @@ func TestProductOnARealGateway(t *testing.T) {
 	}
 	if asked[host.ID] == 0 || asked[own.ID] == 0 {
 		t.Errorf("people were asked by %v, want both the host's app and the product's own", asked)
+	}
+
+	slack := fakes.SlackUserClient
+	slack.Scopes = append(slices.Clone(slack.UserScopes), "files:read", "files:write")
+	slack.UserScopes, slack.HeldUserScopes = slack.Scopes, []string{"chat:write"}
+	if err := s.OfferSlack(t.Context(), pool, target, slack); err != nil {
+		t.Fatal(err)
+	}
+	done := measure("choosing how to sign in")
+	findings, err := managed.SignInChoice(t.Context(), target, func() error {
+		_, err := pool.Cmd(t.Context(), "", "pool", "managing-app", "allow", target.App.ClientID, "--allow-changes=false")
+		return err
+	}, func() (n int) {
+		for _, r := range s.Fakes.Requests(fakes.HostSlack) {
+			if r.Path == "/api/chat.postMessage" {
+				n++
+			}
+		}
+		return n
+	})
+	done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		t.Error(f)
 	}
 	if s.Gateway.Raced() || pool.Run.Raced() || s.Gateway.Leaked() || pool.Run.Leaked() {
 		t.Fatal("gateway or broker raced or leaked a canary")
