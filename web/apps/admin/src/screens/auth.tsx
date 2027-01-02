@@ -35,9 +35,9 @@ function Or() {
 export function SignIn() {
   const { signIn, enrol, signInUpstream, signOutUnconfirmed } = useSession();
   const { loc, navigate } = useRouter();
-  // init and `admin enrol-code` send the owner to <origin>/enrol; once signed in, that page is the inbox.
+  // init and `admin enrol-code` send the owner to <origin>/enrol; once signed in, Home says what comes next.
   const leaveEnrol = () => {
-    if (loc.path === "/enrol") navigate("/approvals", { replace: true });
+    if (loc.path === "/enrol") navigate("/", { replace: true });
   };
   const sign = useAction(async () => {
     await signIn();

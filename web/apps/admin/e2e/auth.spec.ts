@@ -18,14 +18,16 @@ test("enrol, sign out, sign in again with the same passkey", async ({ page, viol
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 });
 
-test("enrolling at /enrol, the URL init prints, lands on the inbox", async ({ page, violations, authenticator }) => {
+test("enrolling at /enrol, the URL init prints, lands on Home", async ({ page, violations, authenticator }) => {
   void violations;
   void authenticator;
   await page.goto("/enrol");
   await page.getByLabel("Enrol code").fill("ENR-MOCK-CODE");
   await page.getByRole("button", { name: "Register passkey and sign in" }).click();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
-  await expect(page).toHaveURL(/\/approvals$/);
+  await expect(page).toHaveURL((u) => u.pathname === "/");
+  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("There is no page here.")).toHaveCount(0);
   await expect(page.getByTestId("home-recovery-key")).toHaveCount(0);
   // Account still offers recovery for a person who wants it before connecting a service.
