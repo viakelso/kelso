@@ -660,6 +660,9 @@ nor descendants of a command without a controlling terminal can keep cancellatio
 The terminal's foreground group keeps shell job control intact, including with piped input. Normal completion leaves
 intentional background work alone; on Windows descendants are not stopped, but their browser access ends with the
 session. Diagnostic masking treats only the address's scheme and host as public; private path/query prefixes stay masked.
+For a gateway whose certificate tools don't know, the wrapper [relays](38-browser-sessions.md#relay-in-the-cli) on loopback: other users of the
+computer and web pages lack its secret and reach nothing, and the command never gets the gateway's token. Programs of the same
+user can read the secret, as they can read the CLI's login.
 
 Profile management admits only people: the owner of a personal profile or an owner/admin for a shared one. Active
 membership and current roles are held before the profile lock for mutations, including activation after policy creation.

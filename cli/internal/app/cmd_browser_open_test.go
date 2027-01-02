@@ -7,12 +7,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -564,64 +562,5 @@ func TestBrowserLogMasksEveryPrivateAddressPrefix(t *testing.T) {
 				t.Fatalf("private address prefix of length %d was not masked", n)
 			}
 		}
-	}
-}
-
-// A Node command reaches a gateway with a self-signed certificate: it gets exactly the certificate that the CLI verified, in
-// a file that is gone afterwards. What the person set themselves stays, and no other gateway's certificate is handed on.
-func TestBrowserOpenHandsOnASelfSignedCertificate(t *testing.T) {
-	const show = `printf '%s\n' "${NODE_EXTRA_CA_CERTS-unset}"; [ -z "${NODE_EXTRA_CA_CERTS-}" ] || cat "$NODE_EXTRA_CA_CERTS" 2>/dev/null; exit 0`
-	for name, c := range map[string]struct {
-		self, ca, elsewhere bool
-		set                 []string
-		want                string // "" for the certificate
-		says                string
-	}{
-		"self-signed":              {self: true, says: "for this run only"},
-		"one that may sign others": {self: true, ca: true, want: "unset\n", says: "you can set NODE_EXTRA_CA_CERTS to a copy of the gateway's certificate file"},
-		"set by the person":        {self: true, set: []string{"NODE_EXTRA_CA_CERTS=/nonexistent/mine.pem"}, want: "/nonexistent/mine.pem\n"},
-		"set to nothing":           {self: true, set: []string{"NODE_EXTRA_CA_CERTS="}, want: "\n"},
-		"from a private CA":        {want: "unset\n", says: "set NODE_EXTRA_CA_CERTS to the file of that CA"},
-		"an address elsewhere":     {self: true, elsewhere: true, want: "unset\n"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHarness(t)
-			var cert []byte
-			if c.self {
-				cert = h.g.SelfSign(c.ca)
-			}
-			h.client = &http.Client{}
-			h.environ = func() []string {
-				return append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "NODE_EXTRA_CA_CERTS=") }), c.set...)
-			}
-			if r := h.run("login", "--gateway", h.g.URL(), "--tls-binding-only", "--gateway-identity", h.g.Fingerprint()); r.code != 0 {
-				t.Fatalf("login: %s", r.err)
-			}
-			h.g.Browser.Answers = []gen.BrowserSession{shop(gen.BrowserSessionStateReady)}
-			h.g.Browser.URL = strings.Replace(h.g.URL(), "https://", "wss://", 1) + "/v1/browser-sessions/x/cdp?token=" + canary.New("browser")
-			if c.elsewhere {
-				h.g.Browser.URL = "wss://elsewhere.example/cdp?token=" + canary.New("browser")
-			}
-			r := h.run("browser", "open", "shop", "--purpose", "look", "--", "sh", "-c", show)
-			if r.code != 0 {
-				t.Fatalf("%d %s", r.code, r.err)
-			}
-			if c.want != "" {
-				if r.out != c.want {
-					t.Errorf("the command got %q, want %q", r.out, c.want)
-				}
-			} else {
-				file, got, _ := strings.Cut(r.out, "\n")
-				if got != string(cert) {
-					t.Errorf("the command got %q", r.out)
-				}
-				if _, err := os.Stat(file); !os.IsNotExist(err) {
-					t.Errorf("%s stays: %v", file, err)
-				}
-			}
-			if !strings.Contains(r.err, c.says) || c.says == "" && strings.Contains(r.err, "NODE_EXTRA_CA_CERTS") {
-				t.Errorf("it says: %s", r.err)
-			}
-		})
 	}
 }
