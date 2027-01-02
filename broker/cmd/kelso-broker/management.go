@@ -21,7 +21,7 @@ var modeAllows = map[string]string{
 	brokerlocal.ModeRemote: "the gateway creates connections within the creation cap (a self-hosted host with an owner " +
 		"confirmation) and puts credentials; it can only narrow ceilings",
 	brokerlocal.ModeConfirmed: "every connection the gateway creates needs an owner's passkey confirmation, which this " +
-		"broker verifies; credentials are put as in remote mode; ceilings only narrow",
+		"broker verifies; the gateway puts credentials, and can only narrow what a connection may do",
 	brokerlocal.ModeLocal: "the gateway may only narrow, disable and re-authorise an account a connection already pins; " +
 		"connections and first credentials are added on this host (kelso-broker connection add, credential set)",
 }

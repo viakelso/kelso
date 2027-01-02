@@ -40,8 +40,9 @@ export const stepUpWordsEn: StepUpWords = {
 export interface Change {
   title: string;
   /** code marks a value shown as it is, in a fixed-width font with its spaces kept (a policy line, whose indentation
-   * is part of what it means). */
-  lines: { label: string; value: string; code?: boolean }[];
+   * is part of what it means). signs is how the gateway's details begin to say the same change: where they do, the line
+   * stands behind that detail instead of on its own, so that each change is shown once. */
+  lines: { label: string; value: string; code?: boolean; signs?: string }[];
   words?: StepUpWords;
   /** locale asks the gateway for its details in the page's language; English without, or for a locale kelso doesn't ship. */
   locale?: string;
@@ -51,6 +52,18 @@ export interface Change {
 export function summaryText(c: Change): string {
   const s = [c.title, ...c.lines.map((l) => `${l.label}: ${l.value}`)].join("; ");
   return Array.from(s).slice(0, 500).join("");
+}
+
+/** onceEach puts each page line that a detail says too behind that detail. It drops nothing: a detail stays whole, and a
+ * line no detail begins with stays with the page's lines. */
+export function onceEach(lines: Change["lines"], details: readonly string[]): { lines: Change["lines"]; details: string[] } {
+  const out = [...details];
+  const rest = lines.filter((l) => {
+    const i = l.signs ? details.findIndex((d) => d.replace(/^- /, "").startsWith(l.signs!)) : -1;
+    if (i >= 0) out[i] += ` (${l.label}: ${l.value})`;
+    return i < 0;
+  });
+  return { lines: rest, details: out };
 }
 
 /** StepUpCancelled means the user closed the dialog or the passkey prompt. */
@@ -170,6 +183,7 @@ export function StepUpProvider({ deps, children }: { deps: StepUpDeps; children:
 
   const value = useMemo(() => signerFor, [signerFor]);
   const w = pending?.change.words ?? stepUpWordsEn;
+  const shown = onceEach(pending?.change.lines ?? [], pending?.details ?? []);
   return (
     <Ctx.Provider value={value}>
       {children}
@@ -180,14 +194,14 @@ export function StepUpProvider({ deps, children }: { deps: StepUpDeps; children:
               <div tabIndex={0} className="max-h-[50vh] overflow-y-auto rounded-lg border bg-muted/40 p-3 focus-visible:outline-2 focus-visible:outline-ring">
                 <p className="font-medium"><PlainText text={pending.change.title} max={Number.MAX_SAFE_INTEGER} /></p>
                 <ul className="mt-2 flex flex-col gap-2 text-sm" data-testid="step-up-review">
-                  {pending.change.lines.map((l, i) => <li key={`page-${i}`}>
+                  {shown.lines.map((l, i) => <li key={`page-${i}`}>
                     <span className="text-muted-foreground"><PlainText text={l.label} max={Number.MAX_SAFE_INTEGER} />: </span>
                     <PlainText text={l.value} max={Number.MAX_SAFE_INTEGER} mono={l.code} className={l.code ? "block whitespace-pre-wrap" : undefined} />
                   </li>)}
-                  {pending.details?.length ? <li>
+                  {shown.details.length ? <li>
                     <p className="text-sm font-medium">{w.signs}</p>
                     <div className="mt-2 flex flex-col gap-2" data-testid="step-up-details">
-                      {pending.details.map((l, i) => <p key={i}><PlainText text={l} max={Number.MAX_SAFE_INTEGER} perWord /></p>)}
+                      {shown.details.map((l, i) => <p key={i}><PlainText text={l} max={Number.MAX_SAFE_INTEGER} perWord /></p>)}
                     </div>
                   </li> : null}
                 </ul>

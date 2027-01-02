@@ -73,6 +73,14 @@ SOFTWARE.
 
 Copyright The Moby Authors. Licensed under the Apache License 2.0, whose full text is in [LICENSE](LICENSE).
 
+## Neko
+
+- Source: <https://github.com/m1k1o/neko>
+- Used in: `browser/image/neko-keys.patch`, a change to four of its files that carries lines of them
+
+Copyright (C) 2020 Nurdism, 2020-2024 m1k1o & Demodesk GmbH, 2024- m1k1o. Licensed under the Apache License 2.0, whose
+full text is in [LICENSE](LICENSE).
+
 ## RFC 9180 test vectors
 
 - Source: [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180) and the test vectors of its draft

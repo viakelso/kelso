@@ -99,7 +99,7 @@ export class Core {
     await this.newKey();
     await this.store.save(this.key!);
     try {
-      const r = await this.api.beginUpstream(enrolCode ? { purpose: "link", enrol_code: enrolCode, return_to: "/approvals" } : { purpose: "sign_in", return_to: returnTo });
+      const r = await this.api.beginUpstream(enrolCode ? { purpose: "link", enrol_code: enrolCode, return_to: "/" } : { purpose: "sign_in", return_to: returnTo });
       const to = leaveTo(r.url);
       if (!to) throw new Error("the gateway named no web address for the identity provider");
       return to;

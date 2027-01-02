@@ -223,6 +223,7 @@ test("a read-only connection says writes are blocked and how to widen; a refused
   await expect(glance.getByTestId("connection-state")).toHaveText("Credential refused");
   await expect(glance.getByRole("link", { name: "Reconnect" })).toHaveAttribute("href", "#credential");
   await expect(page.getByText("The service refused the stored credential. Sign in again, or paste a new token")).toBeVisible();
+  await ownApp(page);
   await expect(page.getByTestId("setup-oauth_app")).toBeVisible();
   await go(page, "/connections");
   await expect(page.locator("[data-testid^=connection-con_]").first()).toHaveAttribute("data-state", "reconnect");
@@ -235,14 +236,14 @@ test("a pasted token leaves the browser only sealed to the broker", async ({ sig
   page.on("request", (r) => requests.push(`${r.url()}\n${r.postData() ?? ""}\n${JSON.stringify(r.headers())}`));
   await go(page, `/connections/${github}`);
   await page.getByRole("button", { name: "Replace credential" }).click();
-  // Under the OAuth app wizard the token form is folded: the sign-in leads, the token is one click away.
-  await expect(page.getByText(/compromised gateway that protects nothing/)).toBeHidden();
-  await page.getByText("Or paste a token instead").click();
+  // GitHub takes both: the token, one step, leads; the sign-in with an app of one's own is a click away.
+  await expect(page.getByRole("heading", { name: "Paste a token", exact: true })).toBeVisible();
+  await expect(page.getByTestId("oauth-wizard")).toBeHidden();
   await expect(page.getByText(/compromised gateway that protects nothing/)).toBeVisible();
   await step(page, 2);
   await expect(page.getByText(`kelso-broker credential set --connection ${github} --slot app --kind app --client-id CLIENT_ID`)).toBeVisible();
-  // The slot comes from the connector's manifest: GitHub's token slot is default.
-  await expect(page.getByLabel("Slot")).toHaveValue("default");
+  // The slot comes from the connector's manifest: GitHub takes a token in one place, so there is nothing to choose.
+  await expect(page.getByLabel("What the token is for")).toHaveCount(0);
   await expect(page.getByText(`kelso-broker credential set --connection ${github} --slot default`, { exact: true })).toBeVisible();
   await axe(page, "connection");
 
@@ -270,7 +271,6 @@ test("a pasted token leaves the browser only sealed to the broker", async ({ sig
   leaks.push(storage);
   for (const s of leaks) for (const form of encodings(token)) expect(s.toLowerCase()).not.toContain(form.toLowerCase());
   await page.getByRole("button", { name: "Replace credential" }).click();
-  await page.getByText("Or paste a token instead").click();
   await expect(page.getByLabel("Token")).toHaveValue("");
 });
 
@@ -286,7 +286,6 @@ test("a token typed for another server stays here, and the form shows the new on
   });
   await go(page, `/connections/${github}`);
   await page.getByRole("button", { name: "Replace credential" }).click();
-  await page.getByText("Or paste a token instead").click();
   await expect(page.getByTestId("sealed-for-default")).toContainText("https://old.example.org/");
   await page.getByLabel("Token").fill(token);
   moved = true;
@@ -313,7 +312,6 @@ test("a token that took too long to store is confirmed once more, and not typed 
   });
   await go(page, `/connections/${github}`);
   await page.getByRole("button", { name: "Replace credential" }).click();
-  await page.getByText("Or paste a token instead").click();
   await page.getByLabel("Token").fill(token);
   await page.getByRole("button", { name: "Seal and store with passkey" }).click();
   await confirmStepUp(page, /Rotate a credential|Store a credential/, undefined, /You don't have to type it again\./);
@@ -330,7 +328,6 @@ test("a broker that isn't connected is said before a token is typed", async ({ s
   );
   await go(page, `/connections/${github}`);
   await page.getByRole("button", { name: "Replace credential" }).click();
-  await page.getByText("Or paste a token instead").click();
   await expect(page.getByText("The broker is not connected right now.").last()).toBeVisible();
   await expect(page.getByLabel("Token")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Seal and store with passkey" })).toBeDisabled();
@@ -341,18 +338,22 @@ test("the OAuth app's client id and secret leave the browser only sealed togethe
   const secret = canary("appsecret");
   const requests: string[] = [];
   page.on("request", (r) => requests.push(`${r.url()}\n${r.postData() ?? ""}`));
+  // With a second place for a token there is a choice; the slot of the sign-in's token endpoint is none.
+  await page.route(`**/v1/connections/${github}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...((await response.json()) as object), credential_slots: ["app", "default", "mcp", "oauth"] } });
+  });
   await go(page, `/connections/${github}`);
   await page.getByRole("button", { name: "Replace credential" }).click();
-  await page.getByText("Or paste a token instead").click();
   // The token form offers the token slots only; a page tampered into sending the app slot refuses before sealing.
-  await expect(page.getByLabel("Slot").locator("option")).toHaveText(["default"]);
-  await page.getByLabel("Slot").evaluate((el) => {
+  await expect(page.getByLabel("What the token is for").locator("option")).toHaveText(["This connection's account (default)", "The service's MCP server (mcp)"]);
+  await page.getByLabel("What the token is for").evaluate((el) => {
     const o = document.createElement("option");
     o.value = o.text = "app";
     el.appendChild(o);
   });
-  await page.getByLabel("Slot").selectOption("app");
-  await page.getByLabel("Token").fill(secret);
+  await page.getByLabel("What the token is for").selectOption("app");
+  await page.getByLabel("Token", { exact: true }).fill(secret);
   await page.getByRole("button", { name: "Seal and store with passkey" }).click();
   await expect(page.getByText("The OAuth app's secret goes in the OAuth app form, with its client id.")).toBeVisible();
   expect((await mockLog()).log.some((e) => e.path.endsWith("/credentials"))).toBe(false);
@@ -402,6 +403,7 @@ test("a connected account leads: connected as, checked when, health; Check now p
   const { log } = await mockLog();
   expect(log.some((e) => e.method === "POST" && e.path === `/v1/admin/connections/${github}/check`)).toBe(true);
   await page.getByRole("button", { name: "Replace credential" }).click();
+  await ownApp(page);
   await expect(page.getByTestId("setup-oauth_app")).toBeVisible();
   await axe(page, "connection health");
 
@@ -414,6 +416,7 @@ test("a connected account leads: connected as, checked when, health; Check now p
   await confirmStepUp(page, "Create a connection");
   await expect(page.getByTestId("health-line")).toContainText("not checked yet");
   await expect(page.getByText("Not checked yet.")).toBeVisible();
+  await ownApp(page);
   await expect(page.getByTestId("setup-oauth_app")).toBeVisible();
   // Check now stays (a credential set on the broker host is only seen after one) and says why it would fail now.
   await expect(page.getByRole("button", { name: "Check now" })).toHaveAccessibleDescription(/No credential yet, so a check would fail/);
@@ -461,8 +464,17 @@ test("OAuth start names the service host before leaving", async ({ signedIn: pag
   );
 });
 
+/** ownApp opens the sign-in with an OAuth app of one's own, where the token leads. */
+async function ownApp(page: import("@playwright/test").Page) {
+  await expect(page.getByTestId("oauth-wizard")).toBeAttached();
+  const way = page.getByTestId("sign-in-way");
+  if ((await way.count()) && (await way.getAttribute("open")) === null) await way.locator("summary").first().click();
+  await expect(page.getByTestId("oauth-wizard")).toBeVisible();
+}
+
 /** step opens the setup wizard's step n (an accordion: opening one closes the others). */
 async function step(page: import("@playwright/test").Page, n: 1 | 2 | 3) {
+  await ownApp(page);
   const b = page.getByTestId("oauth-wizard").getByRole("button", { name: new RegExp(`^Step ${n}:`) });
   if ((await b.getAttribute("aria-expanded")) !== "true") await b.click();
   await expect(b).toHaveAttribute("aria-expanded", "true");
@@ -623,6 +635,7 @@ test("a connection shows its connector's setup guide: links, this gateway's call
   await expect(page.getByTestId("preset-tier-outward")).toContainText("slack.dm.message.post");
   await page.getByRole("button", { name: "Adopt with passkey" }).click();
   await confirmStepUp(page, "Adopt a connection created at the broker");
+  await ownApp(page);
   await expect(page.getByTestId("oauth-wizard").getByRole("radio", { name: "As a bot: sign in with your own Slack app" })).toBeChecked();
   const oauth = page.getByTestId("setup-oauth_app");
   await expect(oauth.getByRole("link", { name: /api\.slack\.com\/apps/ })).toHaveAttribute("href", "https://api.slack.com/apps");
@@ -637,7 +650,6 @@ test("a connection shows its connector's setup guide: links, this gateway's call
   await expect(oauth).toContainText("When it worked:");
   // The token path, folded under the wizard: which token, where it is, and the broker host's command for it; the
   // scopes come along too.
-  await page.getByText("Or paste a token instead").click();
   const token = page.getByTestId("setup-token");
   await expect(token).toContainText("xoxb-");
   await expect(token.getByText("channels:read groups:read channels:history groups:history chat:write")).toBeVisible();
@@ -649,7 +661,6 @@ test("a connection shows its connector's setup guide: links, this gateway's call
   await page.getByRole("button", { name: "Replace credential" }).click();
   await step(page, 1);
   await expect(page.getByTestId("setup-oauth_app").getByText(origin, { exact: true })).toBeVisible();
-  await page.getByText("Or paste a token instead").click();
   await expect(page.getByTestId("setup-pat").getByRole("link", { name: /personal-access-tokens/ })).toBeVisible();
 });
 
@@ -661,6 +672,7 @@ test("the setup wizard walks a fresh connection through: create the app, give th
   await page.getByRole("button", { name: "Create connection" }).click();
   await confirmStepUp(page, "Create a connection");
   const wizard = page.getByTestId("oauth-wizard");
+  await ownApp(page);
   await expect(wizard.getByRole("heading", { name: "Set up sign-in with GitHub" })).toBeVisible();
 
   // Step 1 opens first: the console page, this gateway's exact callback URL with a copy button, the scopes.
@@ -752,6 +764,7 @@ test("a service with several kinds of sign-in: the wizard asks which, and the si
   await page.getByRole("button", { name: "Adopt with passkey" }).click();
   await confirmStepUp(page, "Adopt a connection created at the broker");
   const wizard = page.getByTestId("oauth-wizard");
+  await ownApp(page);
   await wizard.getByText("As you, read only: sign in as yourself (a user token)").click();
   await expect(wizard.getByRole("radio", { name: "As you, read only: sign in as yourself (a user token)" })).toBeChecked();
   await expect(page.getByTestId("setup-oauth_user_read")).toBeVisible();
@@ -982,7 +995,7 @@ test("adopt a connection created at the broker", async ({ signedIn: page, mockLo
   await expect(page.getByTestId("step-up-review").getByRole("listitem").filter({ hasText: /^Shared or personal:/ })).toHaveText("Shared or personal: shared");
   await confirmStepUp(page, "Adopt a connection created at the broker", ["Shared: the workspace's members may use it, as the policy allows."]);
   await expect(page.getByRole("button", { name: "Adopt with passkey" })).toBeHidden();
-  await expect(page.getByText(/^Or paste a token/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Paste a token", exact: true })).toBeVisible();
   // The adoption names the broker record shown, so a record the broker host replaced since isn't adopted.
   const { log } = await mockLog();
   const adoption = log.find((e) => e.path.endsWith("/adopt") && e.method === "POST")!;
@@ -1085,7 +1098,13 @@ test("the only member can still share a new connection; with more members the fo
 
 test("the forms name shortcuts as the settings page does", async ({ signedIn: page }) => {
   await go(page, "/connections/new");
+  // No service is chosen for the person, and nothing is asked about one before.
+  await expect(page.getByLabel("Service").locator("option:checked")).toHaveText("Choose a service");
   const sc = page.getByLabel("Permission shortcut");
+  await expect(sc).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create connection" })).toBeDisabled();
+  await page.getByLabel("Service").selectOption("github");
+  await expect(page.getByLabel("Label")).toHaveValue("github-account");
   await expect(sc.locator("option:checked")).toHaveText("As the workspace");
   await expect(sc.locator("option[value=trusted-writes]")).toHaveText("Balanced (trusted-writes), default");
   await expect(sc.locator("option[value=read-only]")).toHaveText("Read only (read-only)");

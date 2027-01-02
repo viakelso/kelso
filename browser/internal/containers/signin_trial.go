@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -62,6 +63,14 @@ func NewSignInTrial(t *testing.T, root string, site http.Handler) *SignInTrial {
 	server := &http.Server{Handler: site, ReadHeaderTimeout: time.Second}
 	go func() { _ = server.Serve(ln) }()
 	t.Cleanup(func() { _ = server.Close() })
+	// The same site over HTTPS, for what Chromium gives to secure pages only. Its certificate is Go's own for tests.
+	secure := httptest.NewUnstartedServer(site)
+	_ = secure.Listener.Close()
+	if secure.Listener, err = (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(doors, "secure")); err != nil {
+		t.Fatal(err)
+	}
+	secure.StartTLS()
+	t.Cleanup(secure.Close)
 	b, err := Open(t.Context(), Config{Name: name, Image: image, Dir: filepath.Join(dir, "run"), Memory: 1500 << 20,
 		View: netip.AddrPortFrom(netip.MustParseAddr(r.far), 8002), Private: []string{"site.test"},
 		proxyArgs: []string{"--add-host", "site.test:" + r.far}})
@@ -73,7 +82,7 @@ func NewSignInTrial(t *testing.T, root string, site http.Handler) *SignInTrial {
 	cmd := exec.Command("docker", "run", //nolint:gosec,noctx // fixed test container, ends with its input
 		"-i", "--rm", "--name", name+"-doors", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--network", b.outside(), "-v", doors+":/run/doors", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--pids-limit", "128", "--memory", "128m", "--cpus", "0.5", tools, "start-doors", "8000=site")
+		"--pids-limit", "128", "--memory", "128m", "--cpus", "0.5", tools, "start-doors", "8000=site", "8443=secure")
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

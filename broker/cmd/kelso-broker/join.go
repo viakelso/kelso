@@ -463,7 +463,7 @@ func printJoinedApprovers(w io.Writer, res *tunnel.Joined) {
 			"this host (kelso-broker connection add), or from the admin once owner passkeys are pinned:\n"+
 			"kelso-broker approvers show, then kelso-broker approvers pin --expect <its digest>.")
 	default:
-		_, _ = fmt.Fprintln(w, "\nPinned owner passkeys (they may confirm connections to self-hosted services from the admin):")
+		_, _ = fmt.Fprintln(w, "\nPinned owner passkeys (when this broker asks an owner to confirm a connection, it accepts only these):")
 		writeApprovers(w, *res.Approvers)
 	}
 }

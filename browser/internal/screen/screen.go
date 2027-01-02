@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -151,7 +152,12 @@ type Viewer struct {
 
 	mu sync.Mutex // one message at a time on ws
 	ws *websocket.Conn
+
+	leftOut atomic.Pointer[func(keysym uint32)]
 }
+
+// OnLeftOut sets what hears of a key that Neko didn't press (browser/image/neko-keys.patch), in place of what was set before.
+func (v *Viewer) OnLeftOut(f func(keysym uint32)) { v.leftOut.Store(&f) }
 
 // Name is the viewer's account at Neko.
 func (v *Viewer) Name() string { return v.name }
@@ -231,8 +237,18 @@ func (v *Viewer) connect(ctx context.Context) (*websocket.Conn, error) {
 	ws.SetReadLimit(1 << 20)
 	go func() { //nolint:gosec // the connection outlives the call that opened it, until it is closed. It reads Neko's own messages and pings, which only reading answers
 		for {
-			if _, _, err := ws.Read(context.Background()); err != nil {
+			_, msg, err := ws.Read(context.Background())
+			if err != nil {
 				return
+			}
+			var m struct {
+				Event   string `json:"event"`
+				Payload struct {
+					Keysym uint32 `json:"keysym"`
+				} `json:"payload"`
+			}
+			if f := v.leftOut.Load(); f != nil && json.Unmarshal(msg, &m) == nil && m.Event == "kelso/left_out" {
+				(*f)(m.Payload.Keysym)
 			}
 		}
 	}()

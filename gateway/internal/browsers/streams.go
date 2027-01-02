@@ -71,9 +71,11 @@ type Stream struct {
 	open *v1.Open
 	// connection is the number of the host's connection that it belongs to.
 	connection int64
-	s          *connect.BidiStream[v1.CarryUp, v1.CarryDown]
-	ctx        context.Context // ends with the stream, its connection or its Carry
-	end        context.CancelCauseFunc
+	// anyCharacter: the host's browsers take a key for any character (Hello).
+	anyCharacter bool
+	s            *connect.BidiStream[v1.CarryUp, v1.CarryDown]
+	ctx          context.Context // ends with the stream, its connection or its Carry
+	end          context.CancelCauseFunc
 
 	// Held while the Carry is used. Its handler takes both before it returns: net/http panics over a later use.
 	sending, receiving sync.Mutex
@@ -125,6 +127,10 @@ func (st *Stream) Receive() (*v1.CarryUp, error) {
 		}
 	case *v1.CarryUp_Picture:
 		if size = len(x.Picture.GetJpeg()); st.open.GetKind() != v1.Open_KIND_VIEW {
+			why = v1.Closed_REASON_FAULT
+		}
+	case *v1.CarryUp_LeftOut:
+		if st.open.GetKind() != v1.Open_KIND_VIEW {
 			why = v1.Closed_REASON_FAULT
 		}
 	case *v1.CarryUp_Closed:
@@ -250,7 +256,7 @@ func (l *line) attach(ctx context.Context, a *v1.Attach, s *connect.BidiStream[v
 		return nil
 	}
 	delete(c.openings, a.GetStreamId())
-	st := &Stream{open: w.open, connection: c.from.number, s: s}
+	st := &Stream{open: w.open, connection: c.from.number, anyCharacter: c.anyCharacter, s: s}
 	st.ctx, st.end = context.WithCancelCause(c.ctx)
 	context.AfterFunc(ctx, func() { st.Close(v1.Closed_REASON_ENDED) })
 	c.streams[st] = struct{}{}

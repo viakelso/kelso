@@ -226,7 +226,8 @@ export function notableEvents(entries: readonly AuditEntry[], n = notableShown):
     const subject = version ?? str(x.label) ?? str(x.connection) ?? str(x.broker);
     const bare = !version && !str(x.label) ? str(x.connection) : undefined;
     const outcome = str(x.outcome);
-    const failed = outcome && outcome !== "ok" ? outcome : undefined;
+    // clipped: done, with less than was asked because the broker allows no more (the gateway counts it as applied too).
+    const failed = outcome && outcome !== "ok" && outcome !== "clipped" ? outcome : undefined;
     out.push({ seq: e.seq, time: e.time, title: notable[event]!, event, ...(subject ? { subject } : {}), ...(bare ? { connection: bare } : {}), ...(typeof x.version === "number" ? { version: x.version } : {}), ...(x.widening === true ? { widening: true } : {}), ...(failed ? { failed } : {}) });
   }
   return out.sort((a, b) => b.seq - a.seq).slice(0, n);
@@ -322,7 +323,8 @@ export function duration(ms: number, lang: Lang = "en"): string {
 /** One step of the first run, with where it is done. */
 export interface SetupStep {
   id: "broker" | "connection" | "credential" | "permissions" | "agent";
-  state: "done" | "waiting" | "todo";
+  /** preset: nobody decided it, and what every workspace starts with is in force; it holds up nothing. */
+  state: "done" | "waiting" | "todo" | "preset";
   to: string;
 }
 
@@ -351,8 +353,8 @@ export interface SetupExtra {
  * registered and waits for its code to be compared is "waiting".
  * A credential counts once one is in a slot, whether or not it was checked or still works: a rejected or unchecked
  * one is a problem the verdict and Health report, not a step of the first run (an install whose only token expired
- * is not set up again). The permissions step is done once somebody chose, or once a connection is active, when the
- * default shortcut that every workspace has from the start begins to matter. Each step links to where it is done; the credential, to the first connection
+ * is not set up again). The permissions step is done only once somebody chose. With an active connection and no choice
+ * it is "preset": the shortcut that every workspace has from the start applies, and the home names it. Each step links to where it is done; the credential, to the first connection
  * without one.
  */
 export function setupSteps(bs: BrokerSummary, reports: readonly Report[], extra: SetupExtra = {}): Setup {
@@ -365,7 +367,7 @@ export function setupSteps(bs: BrokerSummary, reports: readonly Report[], extra:
   const credential: SetupStep = { id: "credential", state: given ? "done" : "todo", to: next ? `/connections/${encodeURIComponent(next.connection)}` : "/connections" };
   const core = [broker, connection, credential];
   const steps: SetupStep[] = [];
-  steps.push(broker, { id: "permissions", state: live.length || extra.chosen ? "done" : "todo", to: "/settings/permissions" }, connection, credential);
+  steps.push(broker, { id: "permissions", state: extra.chosen ? "done" : live.length ? "preset" : "todo", to: "/settings/permissions" }, connection, credential);
   if (extra.clients !== undefined) steps.push({ id: "agent", state: extra.clients ? "done" : "todo", to: "/connect" });
-  return { steps, done: steps.every((s) => s.state === "done"), core: core.every((s) => s.state === "done") };
+  return { steps, done: steps.every((s) => s.state === "done" || s.state === "preset"), core: core.every((s) => s.state === "done") };
 }
