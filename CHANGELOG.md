@@ -76,8 +76,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   another one. A second installation on one computer needs a `COMPOSE_PROJECT_NAME` of its own: before, two folders could
   share one name and with it their data. The installer now refuses that before it writes anything.
 
-- A change set of permission settings proposed before this update may have to be proposed again, where it loosens a setting
-  for the workspace and for a connection with its own value: the reasons stored with it lack the new "from … to …".
+- A change set of permission settings proposed before this update can still be confirmed. But it may leave out your own personal
+  connection, where that has its own value for a setting that the set loosens: the connection then keeps its stricter settings,
+  because the reasons stored with the set lack the new "from … to …". Propose the change again for that connection.
 
 - The installer doesn't install into a repository any more, as happened when kelso was cloned to `~/kelso`, its default
   folder. An installation that is in one is still updated, with a warning.
