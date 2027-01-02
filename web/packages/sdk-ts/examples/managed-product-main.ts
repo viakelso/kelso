@@ -23,8 +23,18 @@ const testPerson = "person-1";
 interface Person {
   access: Access;
   account?: { connection: string; label: string };
-  /** The key of a call whose answer hasn't come, stored before the call. */
-  openCall?: string | undefined;
+  /** The one call whose end isn't known, stored before it is made. waiting: this process still waits for the answer. */
+  openCall?: OpenCall | undefined;
+}
+
+interface OpenCall {
+  key: string;
+  waiting: boolean;
+}
+
+/** close ends a call, unless another one is open by now. */
+function close(person: Person, call: OpenCall): void {
+  if (person.openCall === call) person.openCall = undefined;
 }
 
 /** testPeople is what a real product has in its database: kelso's ids of its people, their accounts and their calls. */
@@ -33,7 +43,7 @@ const testPeople = new Map<string, Person>();
 /** Session is one browser that is signed in to the product. notice is what its next page says once. */
 type Session = BrowserSession & { ends: number; notice?: string };
 
-/** testSessions are the sessions by their cookie. */
+/** testSessions are the sessions by their cookie. One that has ended leaves memory only when its cookie comes back. */
 const testSessions = new Map<string, Session>();
 const sessionSeconds = 8 * 60 * 60;
 
@@ -125,7 +135,13 @@ async function main(dir: string): Promise<void> {
       // Whatever happens, the answer is a redirect: it takes the session, the state and the code out of the address bar.
       if (!browser || !person) return go("/");
       try {
-        const s = await product.connected(browser, u);
+        const s = await product.connected(browser, u).catch((e: unknown) => {
+          // A lost answer may have connected the account, and the redirect takes the address away. So complete it once more
+          // now, which is safe. Not after kelso's refusal, nor where this browser connects nothing.
+          if (!browser.connecting || (e instanceof Refused && e.status < 500)) throw e;
+          log("connecting, once more", e);
+          return product.connected(browser, u);
+        });
         if (s.state !== "completed") return go("/", `Not connected: ${"reason" in s ? `${s.state}, ${s.reason}` : s.state}`);
         person.account = { connection: s.connection!.id, label: s.connection!.account_label ?? s.connection!.account_id };
         return go("/");
@@ -141,28 +157,49 @@ async function main(dir: string): Promise<void> {
       } catch (e) {
         if (!(e instanceof Refused && e.code === "ceiling_denied")) throw e;
         log("connect", e);
-        await whyNot(browser.workspace);
+        await whyNot(browser.workspace).catch((why: unknown) => log("asking why", why));
         return go("/", "GitHub can't be connected at the moment.");
       }
     }
     if (route === "POST /call" && person.account) {
       const form = new URLSearchParams(await read(req));
       const input = { owner: form.get("owner") ?? "", name: form.get("name") ?? "", number: Number(form.get("number")) };
+      // The same work under a new key could be done twice, so nothing new starts while it isn't known what became of the last call.
+      if (person.openCall) return go("/", "First ask what became of the last call.");
       // Stored before the call: with it the product can ask what became of a call whose answer was lost.
-      person.openCall = crypto.randomUUID();
+      const call: OpenCall = { key: crypto.randomUUID(), waiting: true };
+      person.openCall = call;
       try {
-        const result = await product.call(person.access, person.account.connection, "github.issue.get", input, person.openCall);
-        person.openCall = undefined;
+        const result = await product.call(person.access, person.account.connection, "github.issue.get", input, call.key);
+        if (result.status !== "approval_required") close(person, call); // one that waits for an approval isn't over
         return page(200, `<pre>${escape(JSON.stringify(result, null, 2))}</pre>${home(browser)}`);
       } catch (e) {
-        if (e instanceof Refused && e.status < 500) person.openCall = undefined; // kelso has answered: nothing is open
         log("call", e);
-        return go("/", person.openCall ? "No answer came." : "kelso refused the call.");
+        // Only a refusal with kelso's code is its last word. conflict says that the key is in use.
+        if (!(e instanceof Refused && e.code && e.code !== "conflict" && e.status < 500)) return go("/", "No final answer came.");
+        close(person, call);
+        return go("/", "kelso refused the call.");
+      } finally {
+        call.waiting = false;
       }
     }
-    if (route === "POST /outcome" && person.openCall) {
-      const outcome = await product.outcome(person.access.workspace, person.access.id, person.openCall);
-      return page(200, `<pre>${escape(JSON.stringify(outcome, null, 2))}</pre>${home(browser)}`);
+    if (route === "POST /outcome") {
+      const call = person.openCall;
+      if (!call) return go("/", "No call is open.");
+      // kelso may not have seen it yet, and would say that it doesn't know the key.
+      if (call.waiting) return go("/", "That call is still running.");
+      try {
+        const outcome = await product.outcome(person.access.workspace, person.access.id, call.key);
+        // in_progress and held go on. unknown_outcome stays unknown: look at the service before doing it again.
+        if (outcome.state === "done" || outcome.state === "unknown_outcome") close(person, call);
+        return page(200, `<pre>${escape(JSON.stringify(outcome, null, 2))}</pre>${home(browser)}`);
+      } catch (e) {
+        log("outcome", e);
+        if (!(e instanceof Refused && e.code === "not_found")) return go("/", "kelso can't say now. Ask again later.");
+        // Before repeating a write after a stop of the app or a restore of the gateway, look at the service as well.
+        close(person, call);
+        return go("/", "kelso knows nothing of that call. You can make it again.");
+      }
     }
     return page(404, "<p>Nothing here.</p>");
   }

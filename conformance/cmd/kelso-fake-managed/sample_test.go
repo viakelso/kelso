@@ -167,8 +167,12 @@ func TestSampleProductMain(t *testing.T) {
 	}
 	says := func(want string) {
 		t.Helper()
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("the product's log doesn't say %q", want)
+		// The line may still be on its way when the browser has its answer.
+		for end := time.Now().Add(5 * time.Second); !strings.Contains(out.String(), want); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Errorf("the product's log doesn't say %q", want)
+				return
+			}
 		}
 	}
 	order(`{"do":"hold"}`)
@@ -209,8 +213,8 @@ func TestSampleProductMain(t *testing.T) {
 	get(stranger, "That didn't work")
 	says("didn't begin the session")
 	order(`{"do":"answer","answer":{"operation":"completeConnectSession","lost":true}}`)
-	get(me, "That didn't work")
-	get(me, "Connected: octocat") // the same address again repeats what was lost
+	get(me, "Connected: octocat") // the product completes it once more
+	says("connecting, once more")
 
 	// A new sign-in ends the old cookie.
 	at, _ := url.Parse(product)
@@ -219,10 +223,31 @@ func TestSampleProductMain(t *testing.T) {
 	stranger.hc.Jar.SetCookies(at, []*http.Cookie{{Name: old[0].Name, Value: old[0].Value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}})
 	stranger.get(product, http.StatusOK, "Sign in as person-1")
 
+	call := func(says string) {
+		t.Helper()
+		me.post(product+"/call", product, url.Values{"owner": {"octocat"}, "name": {"hello"}, "number": {"7"}}, http.StatusOK, says)
+	}
+	outcome := func(says string) {
+		t.Helper()
+		me.post(product+"/outcome", product, nil, http.StatusOK, says)
+	}
+	// It ran, and its answer was lost. Nothing new starts before the product knows.
 	order(`{"do":"answer","answer":{"operation":"callOp","lost":true}}`)
-	me.post(product+"/call", product, url.Values{"owner": {"octocat"}, "name": {"hello"}, "number": {"7"}}, http.StatusOK, "No answer came.")
-	me.post(product+"/outcome", product, nil, http.StatusOK, `"done"`)
-	me.post(product+"/call", product, url.Values{"owner": {"octocat"}, "name": {"hello"}, "number": {"7"}}, http.StatusOK, "An issue of the fake")
+	call("No final answer came.")
+	call("First ask what became of the last call.")
+	outcome(`"done"`)
+	outcome("No call is open.")
+	// It never ran.
+	order(`{"do":"answer","answer":{"operation":"callOp","code":"internal"}}`)
+	call("No final answer came.")
+	order(`{"do":"answer","answer":{"operation":"getManagedOutcome","code":"check_unavailable"}}`)
+	outcome("Ask again later.")
+	outcome("kelso knows nothing of that call.")
+	// kelso's refusal is its last word.
+	order(`{"do":"answer","answer":{"operation":"callOp","code":"ceiling_denied","detail":"github.issue.get"}}`)
+	call("kelso refused the call.")
+	outcome("No call is open.")
+	call("An issue of the fake")
 }
 
 // An info.json that can't be read holds private keys all the same, and a parser's error quotes what it read.
