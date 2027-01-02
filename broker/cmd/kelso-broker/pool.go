@@ -171,6 +171,7 @@ type poolHost struct {
 	dir    string
 	opts   options
 	log    *slog.Logger
+	who    tunnel.PublicIdentity
 	id     *tunnel.Identity
 	unlock func()
 	reg    *pool.Register
@@ -197,7 +198,7 @@ func openPool(ctx context.Context, dir string, opts options) (*poolHost, error) 
 		return nil, errNoPool
 	}
 	opts.log = poolLog(opts)
-	h := &poolHost{dir: dir, opts: opts, log: opts.log, id: id, cfg: cfg, apps: map[string]*app{}}
+	h := &poolHost{dir: dir, opts: opts, log: opts.log, who: id, cfg: cfg, apps: map[string]*app{}}
 	if h.unlock, err = lockPool(ctx, dir, h.log); err != nil {
 		return nil, err
 	}
@@ -220,6 +221,9 @@ func (h *poolHost) close() {
 func (h *poolHost) open(ctx context.Context) error {
 	var err error
 	if h.kr, err = openKeyring(ctx, h.dir, h.opts); err != nil {
+		return err
+	}
+	if h.id, err = openIdentity(ctx, h.dir, h.who, h.kr); err != nil {
 		return err
 	}
 	if h.limits, err = store.OpenLimits(ctx, store.LimitsOptions{Path: filepath.Join(h.dir, limitsFile), KeyWrapper: h.kr}); err != nil {
@@ -272,7 +276,7 @@ func (h *poolHost) open(ctx context.Context) error {
 		dialer = &netguard.Dialer{AllowPrivate: h.cfg.OutboundAllowPrivate}
 	}
 	endingHTTP := outbound.Client(outbound.Config{Dialer: dialer, RootCAs: h.opts.outboundRoots, UserAgent: userAgent()})
-	h.pool, err = pool.New(pool.Config{Dir: h.dir, Identity: h.id, Gateway: h.gw, Certificates: certs.ForPool(), Keys: keys,
+	h.pool, err = pool.New(pool.Config{Dir: h.dir, Identity: h.id, SealIdentities: sealedRing(h.kr), Gateway: h.gw, Certificates: certs.ForPool(), Keys: keys,
 		Register: h.reg, Open: h.openStore, EndingFor: endingFor, HTTP: endingHTTP, Version: version, Log: h.log, MinBackoff: h.opts.minBackoff, MaxBackoff: h.opts.maxBackoff, Stuck: h.opts.poolStuck})
 	return err
 }
@@ -306,7 +310,7 @@ func poolRun(ctx context.Context, dir string, opts options) error {
 	if opts.poolStarted != nil {
 		opts.poolStarted(h)
 	}
-	h.log.Info("kelso-broker pool running", "pool", h.id.BrokerID(), "gateway", h.cfg.Gateway)
+	h.log.Info("kelso-broker pool running", "pool", h.who.BrokerID(), "gateway", h.cfg.Gateway)
 	err = h.pool.Run(ctx)
 	_ = ln.Close() // before the lock is free: whoever takes it next must not find a pool that answers
 	if !errors.Is(err, pool.ErrStuck) {
@@ -487,7 +491,7 @@ func poolStatus(_ context.Context, h *poolHost, raw json.RawMessage) (any, error
 		return nil, err
 	}
 	h.mu.Lock()
-	out := poolStatusJSON{Pool: h.id.BrokerID(), Gateway: h.cfg.Gateway, GatewayIdentity: h.cfg.GatewayIdentity, ManagingApps: managingAppsOut(s), Ordinary: s.Ordinary,
+	out := poolStatusJSON{Pool: h.who.BrokerID(), Gateway: h.cfg.Gateway, GatewayIdentity: h.cfg.GatewayIdentity, ManagingApps: managingAppsOut(s), Ordinary: s.Ordinary,
 		Limits: limitsOut(s.Limits)}
 	h.mu.Unlock()
 	if h.pool != nil {

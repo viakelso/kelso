@@ -170,7 +170,11 @@ func TestSecondBrokerIsRefused(t *testing.T) {
 
 // initStoreAgain is the part of a re-join that opens the state file.
 func initStoreAgain(h *host) error {
-	cfg, id, err := loadBroker(h.dir)
+	cfg, _, err := loadBroker(h.dir)
+	if err != nil {
+		return err
+	}
+	id, err := loadOrCreateIdentity(context.Background(), h.dir, h.opts)
 	if err != nil {
 		return err
 	}

@@ -807,7 +807,7 @@ type keysetJSON struct {
 }
 
 // statusOf is the part of status that needs only the broker's config and identity.
-func statusOf(cfg *config, id *tunnel.Identity) statusJSON {
+func statusOf(cfg *config, id tunnel.PublicIdentity) statusJSON {
 	out := statusJSON{BrokerID: cfg.BrokerID, Workspace: cfg.Workspace, Group: cfg.Group, Gateway: cfg.Gateway,
 		GatewayIdentity: cfg.GatewayIdentity}
 	if jg, err := parseGID(cfg.JoinGatewayIdentity); err == nil {
@@ -833,7 +833,7 @@ func status(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := statusOf(a.cfg, a.id)
+	out := statusOf(a.cfg, a.id.PublicIdentity())
 	if a.client != nil {
 		out.Running, out.Version = true, version
 		out.Connected = a.client.Connected()

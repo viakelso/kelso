@@ -44,7 +44,9 @@ type Config struct {
 	Gateway      *tunnel.Gateway
 	Certificates *tunnel.Certificates
 	Keys         Backend
-	Register     *Register
+	// SealIdentities has Keys wrap the private keys of a new store's identity: a key service seals the keyring.
+	SealIdentities bool
+	Register       *Register
 	// Open makes the broker of one store, which has caught up.
 	Open                   func(context.Context, *Opened) (Runner, error)
 	Version                string

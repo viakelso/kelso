@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/tunnel"
 	"viakelso.com/kelso/pkg/keywrap/awskms"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 )
@@ -51,6 +52,26 @@ func openKeyring(ctx context.Context, dir string, opts options) (*localfile.Keyr
 		return nil, fmt.Errorf("keyring: %w", err)
 	}
 	return kr, nil
+}
+
+func sealedRing(kr *localfile.Keyring) bool {
+	_, _, sealed := kr.SealedBy()
+	return sealed
+}
+
+// sealIdentities wraps the identity keys of a broker, or of a pool and its stores, with a key of the sealed keyring.
+func sealIdentities(ctx context.Context, dir string, kr *localfile.Keyring) error {
+	paths, err := filepath.Glob(filepath.Join(dir, storesDir, "*", identityFile))
+	if err != nil {
+		return err
+	}
+	var errs error
+	for _, p := range append([]string{filepath.Join(dir, identityFile)}, paths...) {
+		if err := tunnel.SealIdentityFile(ctx, p, kr); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("%s: %w", p, err))
+		}
+	}
+	return errs
 }
 
 // sealedFromTheStart makes the keyring that a join with --kms-key asks for, before the join token is used: what is wrong with
@@ -129,12 +150,17 @@ func sealKeyring(ctx context.Context, dir, kmsKey string, opts options, stdout i
 	if err := kr.Seal(ctx, keyringRole, by); err != nil {
 		return err
 	}
+	// After the keyring, so that the key that wraps them never lies in a plain file beside them.
+	if err := sealIdentities(ctx, dir, kr); err != nil {
+		return fmt.Errorf("the keyring is sealed, but not every identity file: run this command again: %w", err)
+	}
 	_, _ = fmt.Fprintf(stdout, "The keyring is sealed by %s: from now on this folder works only while that key answers.\n", kmsKey)
 	if !sealed {
-		_, _ = fmt.Fprintln(stdout, "Older copies of the plain file, in backups or freed disk blocks, still open the credentials stored until now:\n"+
-			"delete them. If somebody else may have one, end those credentials at their services and connect the accounts again.")
+		_, _ = fmt.Fprintln(stdout, "Older copies of the plain file, in backups or freed disk blocks, still open the credentials stored until now,\n"+
+			"and connect as this broker: delete them. If somebody else may have one, revoke the broker, end those credentials at their\n"+
+			"services and connect the accounts again.")
 	}
-	_, err = fmt.Fprintln(stdout, "There is no copy of these keys elsewhere. If the KMS key is lost, every account has to be connected again.\n"+
-		"The broker's identity isn't sealed: after a disk or a backup is lost, still revoke the broker.")
+	_, err = fmt.Fprintln(stdout, "There is no copy of these keys elsewhere. If the KMS key is lost, this broker has to join anew and\n"+
+		"every account has to be connected again.")
 	return err
 }

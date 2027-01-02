@@ -5,6 +5,8 @@
 package tunnel
 
 import (
+	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -16,9 +18,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/cose"
+	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/sas"
 )
 
@@ -29,12 +33,30 @@ type Identity struct {
 	Sealing *ecdh.PrivateKey
 }
 
-// identityFile is the on-disk form; the file is mode 0600 inside the 0700 state directory.
-type identityFile struct {
-	V       int    `json:"v"`
-	Signing []byte `json:"ed25519_seed"`
-	Sealing []byte `json:"x25519"`
+// PublicIdentity is the public half: what a command needs that only says who the broker is.
+type PublicIdentity struct {
+	signing ed25519.PublicKey
+	sealing []byte
 }
+
+// identityFile is the on-disk form; the file is mode 0600 inside the 0700 state directory. It has either the private keys or,
+// where a key service seals the keyring, Wrapped: each of the two under a key of that keyring. The public keys then lie
+// beside it, so that who the broker is can be said without the key service.
+type identityFile struct {
+	V          int          `json:"v"`
+	Signing    []byte       `json:"ed25519_seed,omitempty"`
+	Sealing    []byte       `json:"x25519,omitempty"`
+	SigningPub []byte       `json:"ed25519_pub,omitempty"`
+	SealingPub []byte       `json:"x25519_pub,omitempty"`
+	Wrapped    *wrappedKeys `json:"wrapped,omitempty"`
+}
+
+type wrappedKeys struct {
+	Signing keywrap.WrappedKey `json:"ed25519_seed_wrapped"`
+	Sealing keywrap.WrappedKey `json:"x25519_wrapped"`
+}
+
+var errIdentityFile = errors.New("tunnel: identity file is malformed")
 
 // NewIdentity generates a fresh identity.
 func NewIdentity() (*Identity, error) {
@@ -49,39 +71,133 @@ func NewIdentity() (*Identity, error) {
 	return &Identity{Signing: priv, Sealing: seal}, nil
 }
 
-// LoadIdentity reads an identity file. The error never includes the file's content.
+// LoadIdentity reads an identity file whose keys aren't wrapped. The error never includes the file's content.
 func LoadIdentity(path string) (*Identity, error) {
-	fi, err := os.Stat(path)
+	return OpenIdentity(context.Background(), path, nil)
+}
+
+// OpenIdentity reads an identity file. kw opens one whose keys are wrapped, and isn't used for another.
+func OpenIdentity(ctx context.Context, path string, kw keywrap.KeyWrapper) (*Identity, error) {
+	f, err := readIdentity(path)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { clear(f.Signing); clear(f.Sealing) }()
+	if f.Wrapped == nil {
+		return f.identity()
+	}
+	if kw == nil {
+		return nil, errors.New("tunnel: the identity file is sealed, and the keyring that opens it isn't there")
+	}
+	pub := f.public()
+	signing, err := kw.Unwrap(ctx, f.Wrapped.Signing, pub.aad("signing"))
+	if err != nil {
+		return nil, fmt.Errorf("tunnel: open the sealed identity: %w", err)
+	}
+	defer clear(signing)
+	sealing, err := kw.Unwrap(ctx, f.Wrapped.Sealing, pub.aad("sealing"))
+	if err != nil {
+		return nil, fmt.Errorf("tunnel: open the sealed identity: %w", err)
+	}
+	defer clear(sealing)
+	id, err := identityFile{Signing: signing, Sealing: sealing}.identity()
+	if err != nil {
+		return nil, err
+	}
+	if got := id.PublicIdentity(); !got.signing.Equal(pub.signing) || !bytes.Equal(got.sealing, pub.sealing) {
+		return nil, errIdentityFile
+	}
+	return id, nil
+}
+
+// LoadPublicIdentity reads who a broker is. It needs no key, also when the private keys are wrapped.
+func LoadPublicIdentity(path string) (PublicIdentity, error) {
+	f, err := readIdentity(path)
+	if err != nil {
+		return PublicIdentity{}, err
+	}
+	if f.Wrapped != nil {
+		return f.public(), nil
+	}
+	defer func() { clear(f.Signing); clear(f.Sealing) }()
+	id, err := f.identity()
+	if err != nil {
+		return PublicIdentity{}, err
+	}
+	return id.PublicIdentity(), nil
+}
+
+func readIdentity(path string) (identityFile, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return identityFile{}, err
+	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("tunnel: %s is readable by others (mode %v); chmod 600 it", path, fi.Mode().Perm())
+		return identityFile{}, fmt.Errorf("tunnel: %s is readable by others (mode %v); chmod 600 it", path, fi.Mode().Perm())
 	}
 	b, err := os.ReadFile(path) //nolint:gosec // G304: the operator's state directory
 	if err != nil {
-		return nil, err
+		return identityFile{}, err
 	}
 	defer clear(b)
 	var f identityFile
-	if err := json.Unmarshal(b, &f); err != nil || f.V != 1 || len(f.Signing) != ed25519.SeedSize {
-		return nil, errors.New("tunnel: identity file is malformed")
+	if err := json.Unmarshal(b, &f); err != nil || f.V != 1 {
+		return identityFile{}, errIdentityFile
 	}
-	defer clear(f.Signing)
-	defer clear(f.Sealing)
+	private, public := len(f.Signing)+len(f.Sealing) > 0, len(f.SigningPub) == ed25519.PublicKeySize && len(f.SealingPub) == 32
+	if f.Wrapped != nil && (private || !public) {
+		return identityFile{}, errIdentityFile
+	}
+	return f, nil
+}
+
+func (f identityFile) identity() (*Identity, error) {
+	if len(f.Signing) != ed25519.SeedSize {
+		return nil, errIdentityFile
+	}
 	seal, err := ecdh.X25519().NewPrivateKey(f.Sealing)
 	if err != nil {
-		return nil, errors.New("tunnel: identity file is malformed")
+		return nil, errIdentityFile
 	}
 	return &Identity{Signing: ed25519.NewKeyFromSeed(f.Signing), Sealing: seal}, nil
 }
 
-// Save writes the identity to path with mode 0600, refusing to overwrite an existing file.
-func (id *Identity) Save(path string) error {
-	f := identityFile{V: 1, Signing: id.Signing.Seed(), Sealing: id.Sealing.Bytes()}
+func (f identityFile) public() PublicIdentity {
+	return PublicIdentity{signing: f.SigningPub, sealing: f.SealingPub}
+}
+
+// aad binds a wrapped key to its use and to the broker that it is of.
+func (p PublicIdentity) aad(use string) []byte {
+	return slices.Concat([]byte("kelso broker identity v1 "+use+"\x00"), p.signing, p.sealing)
+}
+
+// Save writes the identity to path with mode 0600, refusing to overwrite an existing file. With kw its private keys are
+// wrapped.
+func (id *Identity) Save(ctx context.Context, path string, kw keywrap.KeyWrapper) error {
+	signing, sealing := id.Signing.Seed(), id.Sealing.Bytes()
+	defer func() { clear(signing); clear(sealing) }()
+	f := identityFile{V: 1}
+	if kw == nil {
+		f.Signing, f.Sealing = signing, sealing
+	} else {
+		ref, err := kw.Current(ctx, keywrap.WorkspaceDeployment, keywrap.PurposeBrokerIdentity)
+		if errors.Is(err, keywrap.ErrNotFound) {
+			ref, err = kw.Rotate(ctx, keywrap.WorkspaceDeployment, keywrap.PurposeBrokerIdentity)
+		}
+		if err != nil {
+			return fmt.Errorf("tunnel: the key for the broker's identity: %w", err)
+		}
+		pub := id.PublicIdentity()
+		var w wrappedKeys
+		if w.Signing, err = kw.Wrap(ctx, ref, signing, pub.aad("signing")); err == nil {
+			w.Sealing, err = kw.Wrap(ctx, ref, sealing, pub.aad("sealing"))
+		}
+		if err != nil {
+			return fmt.Errorf("tunnel: seal the broker's identity: %w", err)
+		}
+		f.SigningPub, f.SealingPub, f.Wrapped = pub.signing, pub.sealing, &w
+	}
 	b, err := json.Marshal(f)
-	clear(f.Signing)
-	clear(f.Sealing)
 	if err != nil {
 		return err
 	}
@@ -102,6 +218,51 @@ func (id *Identity) Save(path string) error {
 		return err
 	}
 	return fh.Close()
+}
+
+// SealIdentityFile wraps the private keys of an identity file, and leaves one alone whose keys are wrapped. A crash leaves the
+// old file or the new one.
+func SealIdentityFile(ctx context.Context, path string, kw keywrap.KeyWrapper) error {
+	f, err := readIdentity(path)
+	if err != nil {
+		return err
+	}
+	if f.Wrapped != nil {
+		return nil
+	}
+	defer func() { clear(f.Signing); clear(f.Sealing) }()
+	id, err := f.identity()
+	if err != nil {
+		return err
+	}
+	tmp := path + ".sealing"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := id.Save(ctx, tmp, kw); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+// PublicIdentity returns the public half.
+func (id *Identity) PublicIdentity() PublicIdentity {
+	return PublicIdentity{signing: id.Public(), sealing: id.SealingPublic()}
+}
+
+// BrokerID returns brk_… derived from the identity key.
+func (p PublicIdentity) BrokerID() string { return grant.BrokerID(p.signing) }
+
+// SAS returns the short authentication string the operator compares with the admin UI.
+func (p PublicIdentity) SAS(gid []byte, joinTokenID string) (string, error) {
+	return sas.Derive(p.signing, p.sealing, gid, joinTokenID)
 }
 
 // Public returns the identity public key.
@@ -125,7 +286,7 @@ func (id *Identity) SealingSignature() []byte {
 
 // SAS returns the short authentication string the operator compares with the admin UI.
 func (id *Identity) SAS(gid []byte, joinTokenID string) (string, error) {
-	return sas.Derive(id.Public(), id.SealingPublic(), gid, joinTokenID)
+	return id.PublicIdentity().SAS(gid, joinTokenID)
 }
 
 // CSR returns a PKCS#10 request (DER) for the broker certificate, CN = broker id, signed with the identity key.

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/tunnel"
 	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/pkg/gatewayid"
@@ -26,6 +27,23 @@ func sealedIn(t *testing.T, dir string) bool {
 	sealed := bytes.Contains(b, []byte(`"sealed"`))
 	if sealed && bytes.Contains(b, []byte(`"secret"`)) {
 		t.Fatal("a sealed keyring shows keys")
+	}
+	return sealed
+}
+
+// identityIn says whether an identity file is sealed; one that shows its private keys although it is fails the test.
+func identityIn(t *testing.T, dir string) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, identityFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := bytes.Contains(b, []byte(`"wrapped"`))
+	if sealed && (bytes.Contains(b, []byte(`"ed25519_seed"`)) || bytes.Contains(b, []byte(`"x25519"`))) {
+		t.Fatal("a sealed identity shows its private keys")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, identityFile+".sealing")); !os.IsNotExist(err) {
+		t.Fatalf("a copy is left beside it: %v", err)
 	}
 	return sealed
 }
@@ -55,9 +73,30 @@ func TestBrokerKeysSeal(t *testing.T) {
 	if _, errs, code := h.cmd("", "keys", "seal", "--kms-key", awskmstest.EncryptOnlyKey); code == 0 || !strings.Contains(errs, "AccessDeniedException") || sealedIn(t, h.dir) {
 		t.Fatalf("a key that this machine may not open with: %d %s", code, errs)
 	}
+	before := h.ok("", "status")
+	plain, err := os.ReadFile(filepath.Join(h.dir, identityFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identityIn(t, h.dir) {
+		t.Fatal("the identity is sealed although nobody asked for it")
+	}
 	h.ok("", "keys", "seal", "--kms-key", awskmstest.BrokerKey)
-	if !sealedIn(t, h.dir) {
+	if !sealedIn(t, h.dir) || !identityIn(t, h.dir) {
 		t.Fatal("keys seal left a plain file")
+	}
+	works()
+	asked := len(kms.Calls())
+	if after := h.ok("", "status"); after != before || len(kms.Calls()) != asked {
+		t.Fatalf("who the broker is needs no key: %s, before %s, %d calls to KMS", after, before, len(kms.Calls())-asked)
+	}
+	// The command was cut short after the keyring, or a backup put the plain identity back: the same command seals it.
+	if err := os.WriteFile(filepath.Join(h.dir, identityFile), plain, 0o600); err != nil { //nolint:gosec // G703: the folder of this test
+		t.Fatal(err)
+	}
+	h.ok("", "keys", "seal", "--kms-key", awskmstest.BrokerKey)
+	if !identityIn(t, h.dir) {
+		t.Fatal("keys seal, run again, left the identity plain")
 	}
 	works()
 	for _, c := range kms.Calls() {
@@ -85,6 +124,9 @@ func TestBrokerKeysSeal(t *testing.T) {
 	}
 	kms.Disable(awskmstest.BrokerKey, true)
 	works()
+	if b, err := tunnel.OpenIdentity(t.Context(), filepath.Join(h.dir, identityFile), nil); err == nil || b != nil {
+		t.Fatal("the identity opens without the keyring")
+	}
 }
 
 // join --kms-key never has a plain file, and a key that doesn't work is found before the join token is used.
@@ -102,8 +144,8 @@ func TestJoinSealed(t *testing.T) {
 		}
 	}
 	h.join("--kms-key", awskmstest.BrokerKey)
-	if !sealedIn(t, h.dir) {
-		t.Fatal("join --kms-key made a plain keyring")
+	if !sealedIn(t, h.dir) || !identityIn(t, h.dir) {
+		t.Fatal("join --kms-key made a plain keyring or identity")
 	}
 	h.ok("", "connection", "list")
 	h.rejoin("--kms-key", awskmstest.BrokerKey) // the same again
@@ -160,6 +202,13 @@ func TestPoolKeysSeal(t *testing.T) {
 	}
 	if !sealedIn(t, h.dir) {
 		t.Fatal("a change made the keyring plain")
+	}
+	if !identityIn(t, h.dir) || !identityIn(t, filepath.Join(h.dir, storesDir, ws)) {
+		t.Fatal("keys seal left the identity of the pool or of its store plain")
+	}
+	other := h.want(t, f)
+	if !identityIn(t, filepath.Join(h.dir, storesDir, other)) {
+		t.Fatal("a new store of a sealed pool has a plain identity")
 	}
 	sub := *h
 	sub.dir = filepath.Join(h.dir, storesDir, ws)

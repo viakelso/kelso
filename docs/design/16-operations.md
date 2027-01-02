@@ -443,7 +443,7 @@ database and the state directory hold only ciphertext and public values, and the
    `tar --numeric-owner` to keep the owner).
 4. **The broker's state directory** (`KELSO_BROKER_HOME`; compose: the `broker` volume; binary install:
    `$DIR/broker`). It holds the broker's identity and keyring next to its encrypted store, so a copy opens every
-   credential on it, unless [a KMS key seals the keyring](../setup/aws-kms.md#a-broker-or-a-broker-pool): copy it only while the broker is stopped, encrypt the copy, and keep it as you keep the
+   credential on it and connects as that broker, unless [a KMS key seals the keyring](../setup/aws-kms.md#a-broker-or-a-broker-pool): copy it only while the broker is stopped, encrypt the copy, and keep it as you keep the
    credentials themselves. A copy restores the broker as it was: a credential set or a connection changed since must
    be set again. Without a copy, join a new broker (`kelso-gateway admin join-token`, `kelso-broker join`) and set
    the credentials again (`kelso-broker credential set`).

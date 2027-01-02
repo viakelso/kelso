@@ -86,12 +86,13 @@ gateway's, with these differences:
 
 What is different from the gateway:
 
-- **There is no export.** A copy of the folder works only together with the KMS key. If that key is lost, every account on the
-  broker has to be connected again.
-- **The broker's identity isn't sealed.** Whoever has a copy of the folder can't open its credentials, but can still
-  [connect as that broker](../design/04-threat-model.md#tb2--tb3-gateway-to-broker). Revoke the broker when a disk or a backup is lost.
-- **Older copies of the plain file** still open the credentials stored until then. Delete them. If somebody else may have one,
-  end those credentials at their services and connect the accounts again.
+- **There is no export.** A copy of the folder works only together with the KMS key. If that key is lost, the host needs
+  a new broker, and every account has to be connected again.
+- **The identity file is sealed with it,** and those of a pool's stores. So whoever has a copy of the folder can't
+  [connect as that broker](../design/04-threat-model.md#tb2--tb3-gateway-to-broker) either. `status` still says who the broker is,
+  without asking KMS. After `keys unseal` the identity file needs the keyring beside it.
+- **Older copies of the plain files** still open the credentials stored until then, and connect as the broker. Delete them. If
+  somebody else may have one, revoke the broker, end those credentials at their services and connect the accounts again.
 - **A destroyed credential** is destroyed at once, also while KMS is away. An older copy of a pool's folder still opens what it held,
   for whoever may use the KMS key. So [keep a pool's keyring out of its stores' backup](../design/37-managed-workspaces.md#after-a-restore),
   sealed or not.

@@ -470,7 +470,7 @@ func TestAnUnfinishedJoinKeepsItsKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := errors.Join(id.Save(filepath.Join(b.dir, identityFile)), savePendingJoin(b.dir, pendingJoin{V: 1, Gateway: g.URL,
+		if err := errors.Join(id.Save(context.Background(), filepath.Join(b.dir, identityFile), nil), savePendingJoin(b.dir, pendingJoin{V: 1, Gateway: g.URL,
 			GatewayIdentity: gatewayid.Fingerprint(g.Identity), Token: tunneltest.JoinToken, TokenID: tunneltest.JoinTokenID, Pool: pool,
 			TrustBundleHash: base64.RawURLEncoding.EncodeToString(g.TrustBundleHash)})); err != nil {
 			t.Fatal(err)

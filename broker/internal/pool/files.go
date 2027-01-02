@@ -82,9 +82,9 @@ func (p *Pool) prepare(t *member) (*files, error) {
 			return nil, err
 		}
 	}
-	id, err := tunnel.LoadIdentity(filepath.Join(dir, identityFile))
+	id, err := tunnel.OpenIdentity(p.lifetime(), filepath.Join(dir, identityFile), p.keys)
 	if errors.Is(err, fs.ErrNotExist) && e.State == Reserved && e.Broker == "" {
-		id, err = newIdentity(filepath.Join(dir, identityFile))
+		id, err = p.newIdentity(filepath.Join(dir, identityFile))
 	}
 	if errors.Is(err, fs.ErrNotExist) && e.State == Reserved && e.Broker != "" {
 		// The identity is on the disk before the register names it, so it went with drop, unless there is a store.
@@ -297,7 +297,7 @@ func (p *Pool) namesGateway(b bindingNote) error {
 	return nil
 }
 
-func newIdentity(path string) (*tunnel.Identity, error) {
+func (p *Pool) newIdentity(path string) (*tunnel.Identity, error) {
 	id, err := tunnel.NewIdentity()
 	if err != nil {
 		return nil, err
@@ -306,7 +306,11 @@ func newIdentity(path string) (*tunnel.Identity, error) {
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if err := id.Save(tmp); err != nil {
+	var seal keywrap.KeyWrapper
+	if p.c.SealIdentities {
+		seal = p.keys
+	}
+	if err := id.Save(p.lifetime(), tmp, seal); err != nil {
 		return nil, err
 	}
 	return id, errors.Join(os.Rename(tmp, path), syncDir(filepath.Dir(path)))
