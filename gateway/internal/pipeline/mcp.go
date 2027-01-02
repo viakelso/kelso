@@ -431,7 +431,7 @@ func (r *run) toolNow(ctx context.Context, d core.Descriptor) (core.Descriptor, 
 // but a call that isn't bound to one runs when it is made again.
 func (r *run) toolChanged(err error) error {
 	var ke *kelso.Error
-	if r.mcp == nil || r.pinned || !errors.As(err, &ke) || ke.Refusal != grant.RefusalDefinitionChanged {
+	if r.mcp == nil || r.pinned || !errors.As(err, &ke) || ke.Refusal != grant.RefusalDefinitionChanged || ke.Unanswered {
 		return err
 	}
 	c := *ke

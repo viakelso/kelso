@@ -165,6 +165,11 @@ func TestReachedServiceHint(t *testing.T) {
 	if e := FromProblem(&kelso.Problem{Code: "policy_denied", ReachedService: "unknown"}); !strings.Contains(e.Hint, "kelso policy explain") {
 		t.Errorf("the code's own hint is gone: %+v", e)
 	}
+	for _, code := range []problem.Code{problem.BrokerUnavailable, problem.UnknownOutcome} {
+		if e := FromProblem(&kelso.Problem{Code: string(code), Detail: "No response to the service's question was sent.", ReachedService: "unknown", Unanswered: true}); e.Hint != "" {
+			t.Errorf("the detail says what became of the call: %+v", e)
+		}
+	}
 	if e := FromProblem(&kelso.Problem{Code: "transient", ReachedService: "no"}); e.ReachedService != "no" || e.Hint != "retry later" {
 		t.Errorf("not reached: %+v", e)
 	}

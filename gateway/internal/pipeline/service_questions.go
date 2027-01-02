@@ -94,7 +94,7 @@ func (r *run) holdService(ctx context.Context, rr core.RunRequest, res core.RunR
 	}
 	h := core.HoldRequest{Call: r.call, Descriptor: r.desc, Decision: dec, DH: r.dh, N: 1, Input: r.input,
 		Origin: r.origin(), Scopes: r.def.Scopes, TiedHistory: r.def.TiedHistory,
-		Summary: "The service asks for a person's response", Service: &core.ServiceHold{Question: *res.ServiceQuestion, OriginalApproval: saved.Parent, Version: version, Payload: payload}}
+		Summary: questionSummary(r.summary, r.desc), Service: &core.ServiceHold{Question: *res.ServiceQuestion, OriginalApproval: saved.Parent, Version: version, Payload: payload}}
 	if rr.MCP != nil {
 		h.RH = rr.MCP.AH
 	}
@@ -112,6 +112,15 @@ func (r *run) holdService(ctx context.Context, rr core.RunRequest, res core.RunR
 	return CallResponse{Call: r.call, Status: StatusApprovalRequired, Decision: r.decision, DH: r.dh, Approval: &a}, nil
 }
 
+// questionSummary names the call the service asks about. A tool's name is the service's own text, shown as such like any summary.
+func questionSummary(call string, d core.Descriptor) string {
+	const asks = "The service asks for a person's response"
+	if call == "" {
+		return asks
+	}
+	return SafeSummary(asks+": "+call, targetIDs(d.Targets)...)
+}
+
 func serviceHeld(resp CallResponse) bool {
 	return resp.Status == StatusApprovalRequired && resp.Approval != nil && resp.Approval.Kind == "service"
 }
@@ -121,11 +130,15 @@ func serviceRunError(err error) error {
 	switch {
 	case errors.Is(err, core.ErrJournalUnknown), errors.Is(err, core.ErrJournalPersistence):
 		if ke, ok := errors.AsType[*kelso.Error](err); ok && errors.Is(err, core.ErrOutcomeExplained) {
-			return &kelso.Error{Code: problem.UnknownOutcome, Sent: true, Reached: kelso.ReachedUnknown, Detail: ke.Detail, Refusal: ke.Refusal}
+			return &kelso.Error{Code: problem.UnknownOutcome, Sent: true, Reached: kelso.ReachedUnknown, Detail: ke.Detail, Refusal: ke.Refusal, Unanswered: ke.Unanswered}
 		}
 		return &kelso.Error{Code: problem.UnknownOutcome, Sent: true, Reached: kelso.ReachedUnknown, Detail: "the interrupted call's outcome is unknown; do not repeat it"}
-	case errors.Is(err, core.ErrJournalChanged), errors.Is(err, core.ErrJournalLimit), errors.Is(err, core.ErrJournalParallel):
-		return kelso.New(problem.Conflict, err.Error())
+	case errors.Is(err, core.ErrJournalChanged):
+		return kelso.Wrap(problem.Conflict, err, "the call no longer takes the same steps as when the service asked")
+	case errors.Is(err, core.ErrJournalLimit):
+		return kelso.Wrap(problem.Conflict, err, "the call is too large to be held for a person's response")
+	case errors.Is(err, core.ErrJournalParallel):
+		return kelso.Wrap(problem.Conflict, err, "the call did several things at once, so it can't be held for a person's response")
 	default:
 		return err
 	}

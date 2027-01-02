@@ -60,19 +60,20 @@ type journalSnapshot struct {
 // sealed-store writer. Each new intent is then committed before its callback; a missing result is never replayed as
 // permission to repeat the effect. Concurrent ordinary steps still run, but their trace cannot be used to hold a call.
 type CallJournal struct {
-	mu        sync.Mutex
-	snapshot  func() *journalSnapshot
-	maxBytes  int
-	bytes     int
-	position  int
-	active    int
-	discarded bool
-	parallel  bool
-	stopped   bool
-	restored  bool
-	ready     bool
-	recovery  bool
-	persist   func(context.Context, []byte) error
+	mu         sync.Mutex
+	snapshot   func() *journalSnapshot
+	maxBytes   int
+	bytes      int
+	position   int
+	active     int
+	discarded  bool
+	parallel   bool
+	stopped    bool
+	restored   bool
+	ready      bool
+	recovery   bool
+	dispatched bool
+	persist    func(context.Context, []byte) error
 }
 
 func NewCallJournal(started time.Time, maxBytes int) *CallJournal {
@@ -131,6 +132,9 @@ func validJournal(saved journalSnapshot) error {
 func (j *CallJournal) AnswerReady()   { j.mu.Lock(); j.ready = true; j.mu.Unlock() }
 func (j *CallJournal) RecoveryReady() { j.mu.Lock(); j.recovery = true; j.mu.Unlock() }
 func (j *CallJournal) Durable() bool  { j.mu.Lock(); defer j.mu.Unlock(); return j.restored }
+
+// Dispatched reports whether a request may have left since the journal was restored.
+func (j *CallJournal) Dispatched() bool { j.mu.Lock(); defer j.mu.Unlock(); return j.dispatched }
 func (j *CallJournal) Started() time.Time {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -367,6 +371,7 @@ func (j *CallJournal) BeforeDispatch(ctx context.Context, meta json.RawMessage) 
 	if step.State != "intent" {
 		return ErrJournalChanged
 	}
+	j.dispatched = true
 	if step.Held != nil {
 		step.Held.Meta = append(json.RawMessage(nil), meta...)
 	} else {

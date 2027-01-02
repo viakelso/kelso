@@ -19,6 +19,7 @@ import (
 
 // Defines values for ApprovalDecisionInputVerdict.
 const (
+	ApprovalDecisionInputVerdictAnswer  ApprovalDecisionInputVerdict = "answer"
 	ApprovalDecisionInputVerdictApprove ApprovalDecisionInputVerdict = "approve"
 	ApprovalDecisionInputVerdictDeny    ApprovalDecisionInputVerdict = "deny"
 )
@@ -26,6 +27,8 @@ const (
 // Valid indicates whether the value is a known member of the ApprovalDecisionInputVerdict enum.
 func (e ApprovalDecisionInputVerdict) Valid() bool {
 	switch e {
+	case ApprovalDecisionInputVerdictAnswer:
+		return true
 	case ApprovalDecisionInputVerdictApprove:
 		return true
 	case ApprovalDecisionInputVerdictDeny:
@@ -510,7 +513,7 @@ type AgentRules struct {
 	Rules            []AgentRule `json:"rules"`
 }
 
-// ApprovalDecisionInputVerdict defines model for ApprovalDecisionInput.Verdict.
+// ApprovalDecisionInputVerdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
 type ApprovalDecisionInputVerdict string
 
 // ApprovalFileDeliver Downloads only.
@@ -783,7 +786,7 @@ type Connection struct {
 	// ManagementMode How much of the broker the gateway may manage, as the connected broker reports it (set only on its host: kelso-broker manage set; docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md). remote: the gateway creates connections and sets credentials; confirmed: every connection it creates needs an owner's passkey confirmation; local: it may only narrow, disable and re-authorise the account a connection already pins. A mode this gateway doesn't know is shown as local. Absent while the broker isn't connected.
 	ManagementMode *BrokerManagementMode `json:"management_mode,omitempty"`
 
-	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise.
+	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"); update_first lists it while the connection doesn't have it yet. Signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise.
 	McpSignInSlot *string `json:"mcp_sign_in_slot,omitempty"`
 
 	// NoAccess On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise.
@@ -817,6 +820,9 @@ type Connection struct {
 
 	// StoredCeiling The broker ceiling (api/cddl/broker-local.cddl).
 	StoredCeiling *Ceiling `json:"stored_ceiling,omitempty"`
+
+	// UpdateFirst What the connector's present version has and this connection can't use before it is updated to it (refreshConnection). Absent when nothing waits for that, or when the gateway doesn't have the broker's record.
+	UpdateFirst *ConnectionUpdateFirst `json:"update_first,omitempty"`
 }
 
 // ConnectionAbilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
@@ -1410,7 +1416,7 @@ type SealTarget struct {
 // ServiceQuestionAnswersAction defines model for ServiceQuestionAnswers.Action.
 type ServiceQuestionAnswersAction string
 
-// ServiceQuestionView The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+// ServiceQuestionView The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported.
 type ServiceQuestionView struct {
 	// Continuation The broker's local question identifier, never the service's opaque continuation state.
 	Continuation string `json:"continuation"`
@@ -2155,7 +2161,7 @@ type ServerInterface interface {
 	// BuildClientApprovalStatement Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
 	// (POST /v1/approvals/{approval}/client-statement)
 	BuildClientApprovalStatement(w http.ResponseWriter, r *http.Request, approval ApprovalPath)
-	// DecideApproval Approve with a passkey assertion over the statement, or deny.
+	// DecideApproval Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 	// (POST /v1/approvals/{approval}/decision)
 	DecideApproval(w http.ResponseWriter, r *http.Request, approval ApprovalPath)
 	// CheckApprovalReturn Check a return_to URL for the approval page.

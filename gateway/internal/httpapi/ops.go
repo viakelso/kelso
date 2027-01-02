@@ -103,18 +103,27 @@ func (s *Server) CallOp(ctx context.Context, req gen.CallOpRequestObject) (gen.C
 	return withAccount(res, s.explicitAccount(ctx, p, string(req.Connection))), nil // Every result names its account
 }
 
+// approvalRequired says that call waits for a, and where.
+func (s *Server) approvalRequired(ctx context.Context, a core.Approval, call string) (gen.ApprovalRequired, error) {
+	p, err := principal(ctx)
+	if err != nil {
+		return gen.ApprovalRequired{}, err
+	}
+	out := gen.ApprovalRequired{Status: gen.ApprovalRequiredStatusApprovalRequired, Call: nonEmpty(call)}
+	out.Approval.Id, out.Approval.Summary, out.Approval.ExpiresAt = string(a.ID), a.Summary, a.ExpiresAt
+	out.Approval.WaitUrl, out.Approval.PageUrl = s.waitURL(a.ID), nonEmpty(core.ApprovalPage(s.cfg.PublicOrigin, p, a.ID))
+	info(ctx).header.Set("Location", out.Approval.WaitUrl)
+	return out, nil
+}
+
 // callResponse renders a pipeline response: 202 for a held call, 200 otherwise.
 func (s *Server) callResponse(ctx context.Context, resp pipeline.CallResponse) (gen.CallOpResponseObject, error) {
 	if resp.Status == pipeline.StatusApprovalRequired {
 		if resp.Approval == nil {
 			return nil, kelso.New(problem.Internal, "")
 		}
-		a := resp.Approval
-		out := gen.ApprovalRequired{Status: gen.ApprovalRequiredStatusApprovalRequired, Call: nonEmpty(string(resp.Call))}
-		out.Approval.Id, out.Approval.Summary, out.Approval.ExpiresAt = string(a.ID), a.Summary, a.ExpiresAt
-		out.Approval.WaitUrl = s.waitURL(a.ID)
-		info(ctx).header.Set("Location", out.Approval.WaitUrl)
-		return gen.CallOp202JSONResponse(out), nil
+		out, err := s.approvalRequired(ctx, *resp.Approval, string(resp.Call))
+		return gen.CallOp202JSONResponse(out), err
 	}
 	cr, err := callResult(resp)
 	if err != nil {

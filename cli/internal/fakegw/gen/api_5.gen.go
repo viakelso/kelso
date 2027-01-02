@@ -1340,6 +1340,9 @@ type Problem struct {
 
 	// Type https://viakelso.com/errors/<code>
 	Type string `json:"type"`
+
+	// Unanswered true: the service asked a question during the call, and no response to it was sent. With unknown_outcome the service had begun the call, which may have had an effect; with any other code it was waiting for the response and had not carried the request out. Anything the call did before the question stays done. The detail says why nothing was sent. Absent otherwise.
+	Unanswered *bool `json:"unanswered,omitempty"`
 }
 
 // PublicKeys Public keys by use. Members for other uses may be added.
@@ -1607,14 +1610,16 @@ type DecideApprovalBatchJSONBody struct {
 	ChallengeId *string  `json:"challenge_id,omitempty"`
 	Comment     *string  `json:"comment,omitempty"`
 
-	// Credential AuthenticationResponseJSON over the statement's challenge (approve only).
+	// Credential AuthenticationResponseJSON over the statement's challenge (approve and answer).
 	Credential *JSONObject `json:"credential,omitempty"`
 
 	// Method Upstream when challenge_id names a challenge the upstream callback confirmed (then credential is absent, or carries the passkey half of a floor action).
-	Method        *ConfirmMethod                     `json:"method,omitempty"`
-	PreviewMs     *int                               `json:"preview_ms,omitempty"`
-	PreviewOpened *bool                              `json:"preview_opened,omitempty"`
-	Verdict       DecideApprovalBatchJSONBodyVerdict `json:"verdict"`
+	Method        *ConfirmMethod `json:"method,omitempty"`
+	PreviewMs     *int           `json:"preview_ms,omitempty"`
+	PreviewOpened *bool          `json:"preview_opened,omitempty"`
+
+	// Verdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+	Verdict DecideApprovalBatchJSONBodyVerdict `json:"verdict"`
 }
 
 // CallGraphQLParams defines parameters for CallGraphQL.

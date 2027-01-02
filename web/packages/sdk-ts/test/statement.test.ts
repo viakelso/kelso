@@ -95,7 +95,7 @@ describe("approval statement", () => {
   it.each([
     ["an unknown field", (s: Record<string, unknown>) => ({ ...s, extra: "x" })],
     ["version 1", (s: Record<string, unknown>) => ({ ...s, v: 1 })],
-    ['dec other than "approve"', (s: Record<string, unknown>) => ({ ...s, dec: "deny" })],
+    ['dec other than "approve" and "answer"', (s: Record<string, unknown>) => ({ ...s, dec: "deny" })],
     ["a lifetime over 600 s", (s: Record<string, unknown>) => ({ ...s, exp: (s.iat as number) + 601 })],
     ["exp before iat", (s: Record<string, unknown>) => ({ ...s, exp: (s.iat as number) - 1 })],
     ["an unknown effect", (s: Record<string, unknown>) => ({ ...s, eff: ["outward", "teleport"] })],
@@ -106,6 +106,12 @@ describe("approval statement", () => {
     ["a non-boolean floor", (s: Record<string, unknown>) => ({ ...s, floor: 1 })],
   ])("refuses %s", (_, mutate) => {
     expect(() => decodeStatement(cborEncode(mutate(base()) as never))).toThrow(StatementError);
+  });
+
+  it("reads an answer to a service, and refuses one in a batch", () => {
+    const answer = { ...base(), dec: "answer" };
+    expect(decodeStatement(cborEncode(answer as never)).items[0].dec).toBe("answer");
+    expect(() => decodeStatement(cborEncode({ v: 2, items: [base(), answer] } as never))).toThrow(/never in a batch/);
   });
 
   it("property: a flipped byte never passes checkStatement with the original challenge", async () => {

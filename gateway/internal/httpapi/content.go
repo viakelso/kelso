@@ -39,9 +39,6 @@ func (s *Server) RequestContentRelease(ctx context.Context, req gen.RequestConte
 	if err != nil {
 		return nil, err
 	}
-	out := gen.ApprovalRequired{Status: gen.ApprovalRequiredStatusApprovalRequired, Call: nonEmpty(string(a.Call))}
-	out.Approval.Id, out.Approval.Summary, out.Approval.ExpiresAt = string(a.ID), a.Summary, a.ExpiresAt
-	out.Approval.WaitUrl = s.waitURL(a.ID)
-	info(ctx).header.Set("Location", out.Approval.WaitUrl)
-	return gen.RequestContentRelease202JSONResponse(out), nil
+	out, err := s.approvalRequired(ctx, a, string(a.Call))
+	return gen.RequestContentRelease202JSONResponse(out), err
 }

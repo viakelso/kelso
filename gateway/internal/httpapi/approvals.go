@@ -100,7 +100,7 @@ func genApproval(a core.Approval, canDecide *bool) gen.Approval {
 	out := gen.Approval{Id: string(a.ID), Call: string(a.Call), Connection: string(a.Connection), Target: a.Target(), Op: a.Op,
 		Tier: gen.ApprovalTier(a.Tier), Effects: a.Effects, Critical: a.Critical, Summary: a.Summary,
 		Status: gen.ApprovalStatus(a.Status), CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt, CanDecide: canDecide,
-		Session: nonEmpty(string(a.Session)), ConnectionLabel: nonEmpty(a.ConnectionLabel)}
+		Session: nonEmpty(string(a.Session)), ConnectionLabel: nonEmpty(a.ConnectionLabel), Tool: nonEmpty(a.Tool)}
 	if out.Effects == nil {
 		out.Effects = []string{}
 	}
@@ -154,18 +154,20 @@ func genApproval(a core.Approval, canDecide *bool) gen.Approval {
 	}
 	if len(a.Decisions) > 0 {
 		ds := make([]struct {
-			ActingUser *gen.ActingUser              `json:"acting_user,omitempty"`
-			At         gen.Time                     `json:"at"`
-			By         string                       `json:"by"`
-			Comment    *string                      `json:"comment,omitempty"`
-			Level      *gen.Level                   `json:"level,omitempty"`
-			Verdict    gen.ApprovalDecisionsVerdict `json:"verdict"`
-			ViaApp     *string                      `json:"via_app,omitempty"`
+			ActingUser     *gen.ActingUser              `json:"acting_user,omitempty"`
+			At             gen.Time                     `json:"at"`
+			By             string                       `json:"by"`
+			Comment        *string                      `json:"comment,omitempty"`
+			Level          *gen.Level                   `json:"level,omitempty"`
+			ServiceAnswers *gen.ServiceQuestionAnswers  `json:"service_answers,omitempty"`
+			Verdict        gen.ApprovalDecisionsVerdict `json:"verdict"`
+			ViaApp         *string                      `json:"via_app,omitempty"`
 		}, len(a.Decisions))
 		for i, d := range a.Decisions {
 			ds[i].At, ds[i].By, ds[i].Comment = d.At, string(d.By), nonEmpty(d.Comment)
 			ds[i].ViaApp = nonEmpty(string(d.ViaApp))
 			ds[i].Verdict = gen.ApprovalDecisionsVerdict(d.Verdict)
+			ds[i].ServiceAnswers = genServiceAnswers(d.Answers)
 			if d.Level != "" {
 				l := gen.Level(d.Level)
 				ds[i].Level = &l
@@ -479,9 +481,10 @@ func (s *Server) evidenceOf(p core.Principal, challengeID string, credential gen
 
 // decide runs a decision and, for every approval it made approved, starts the approved call.
 func (s *Server) decide(ctx context.Context, p core.Principal, in core.DecisionInput, credential *gen.JSONObject) (core.Approval, error) {
-	if in.Verdict == "approve" {
+	confirmed := in.Verdict != "deny"
+	if confirmed {
 		if credential == nil || in.ChallengeID == "" {
-			return core.Approval{}, kelso.New(problem.InvalidInput, "credential and challenge_id are required to approve")
+			return core.Approval{}, kelso.New(problem.InvalidInput, "credential and challenge_id are required to approve or answer")
 		}
 		ev, err := s.evidenceOf(p, in.ChallengeID, *credential)
 		if err != nil {
@@ -493,7 +496,7 @@ func (s *Server) decide(ctx context.Context, p core.Principal, in core.DecisionI
 	if err != nil {
 		return core.Approval{}, err
 	}
-	if in.Verdict == "approve" {
+	if confirmed {
 		s.statements.drop(p.Workspace, in.ChallengeID)
 	}
 	return a, nil

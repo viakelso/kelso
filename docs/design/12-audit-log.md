@@ -269,6 +269,11 @@ never mentions the loss, and only the lines in the gateway's own log remain.
 | Gateway vs broker | admin | [reconciliation](#reconciliation) |
 | An approval decision | the approver, an auditor | `kelso audit verify-approval <apr>`: checkpoint, inclusion, statement, passkey assertion. For a personal connection, its owner; an auditor with `--export` |
 
+The decision of an approval's entry is `approve`, `answer` or `deny`. `answer` is a person's response to a service's own
+question, which may say no. `verify-approval` proves it like an approval, checks that the signed statement says `answer`
+too, and lists what was chosen as `service_answers` ("choice 2"). The service's words for it aren't in the log. Entries
+from before this word existed say `approve`, and still verify.
+
 **Redacted entries.** The API shows some readers less than the committed body: an entry on another member's personal
 connection is metadata only ([14 Shared and personal connections](14-team-mode.md#shared-and-personal-connections)),
 and no view carries the `evidence` of a decision confirmed at the identity provider, which holds the approver's ID

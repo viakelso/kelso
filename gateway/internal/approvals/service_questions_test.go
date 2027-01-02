@@ -326,7 +326,7 @@ func TestAnExpiredUnansweredServiceQuestionIsEndedWithoutInventingAResponse(t *t
 }
 
 func TestAnAuthorizedOutsideAppAnswersTheExactServiceChoice(t *testing.T) {
-	for _, verdict := range []string{"approve", "reject"} {
+	for _, verdict := range []string{"answer", "reject"} {
 		t.Run(verdict, func(t *testing.T) {
 			w, h := serviceWorld(t)
 			client := newClientApp(w)
@@ -355,7 +355,7 @@ func TestAnAuthorizedOutsideAppAnswersTheExactServiceChoice(t *testing.T) {
 				t.Fatal("the client decision lost its bound response", err)
 			}
 			answer := reply.Answers[0]
-			if verdict == "approve" && (answer.Action != "accept" || answer.Choice == nil || *answer.Choice != one) {
+			if verdict == "answer" && (answer.Action != "accept" || answer.Choice == nil || *answer.Choice != one) {
 				t.Fatal("client selection was replaced")
 			}
 			if verdict == "reject" && (answer.Action != "decline" || answer.Choice != nil || !claimed.Declined) {
@@ -496,6 +496,9 @@ func TestAServiceAnswerStillNeedsItsPersonWhenKelsoPolicyAllowsTheCall(t *testin
 			if kelso.CodeOf(cl.Refusal) != problem.PolicyDenied {
 				t.Fatal("a no-longer-eligible person's response could be sent", cl.Refusal)
 			}
+			if said := core.Unanswered(cl.Refusal, false).Error(); !strings.Contains(said, "The person who answered is no longer eligible to decide this service question. No response") {
+				t.Fatal("nobody reads why", said)
+			}
 		})
 	}
 }
@@ -551,7 +554,7 @@ func TestTheActualServiceDecidersSettingsRightStillHoldsAtEveryDispatch(t *testi
 							if e != nil {
 								t.Fatal(e)
 							}
-							_, err = w.svc.ClientDecide(w.ctx, person, a.ID, client.sign(w.aliceID, st, "approve", nil))
+							_, err = w.svc.ClientDecide(w.ctx, person, a.ID, client.sign(w.aliceID, st, "answer", nil))
 						} else {
 							st, e := w.svc.ServiceStatement(w.ctx, person, a.ID, answers)
 							if e != nil {

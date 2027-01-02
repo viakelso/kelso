@@ -211,6 +211,9 @@ func FailureReason(err error) string {
 		return ""
 	}
 	d := strings.TrimSpace(ke.Detail)
+	if ke.Unanswered { // it says why in words
+		return d
+	}
 	if ke.Refusal != "" && !strings.HasPrefix(d, ke.Refusal) {
 		if d == "" {
 			d = ke.Refusal

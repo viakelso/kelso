@@ -175,11 +175,23 @@ func (s *Service) endServiceQuestion(ctx context.Context, wsp core.WorkspaceID, 
 
 const serviceStoppedWaiting = "the service no longer waits for this answer"
 
-// unansweredLive is why a live question ended before its answer was on its way.
-func unansweredLive(rec record) error {
-	detail := serviceStoppedWaiting
-	if rec.status() == core.ApprovalUnknown {
-		detail = deref(rec.row.ResultSummary)
+// endedUnanswered is why a question ended before a response was on its way.
+func endedUnanswered(rec record) error {
+	live := rec.ctx.ServiceBrokerRun > 0
+	code, detail := problem.ApprovalClosed, deref(rec.row.ResultSummary)
+	switch {
+	case rec.status() == core.ApprovalExpired && live:
+		detail = serviceStoppedWaiting
+	case rec.status() == core.ApprovalExpired:
+		code, detail = problem.ApprovalExpired, "nobody responded in time"
+	case deref(rec.row.ResultCode) == codeCancelled: // the summary is what someone typed
+		detail = "the request was cancelled"
+	case detail == "":
+		detail = "the question was closed"
 	}
-	return core.UnansweredLive(kelso.New(problem.ApprovalClosed, detail))
+	err := kelso.New(code, detail)
+	if live {
+		return core.UnansweredLive(err)
+	}
+	return err
 }

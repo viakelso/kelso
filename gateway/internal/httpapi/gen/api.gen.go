@@ -786,14 +786,16 @@ type ApprovalDecisionInput struct {
 	ChallengeId *string `json:"challenge_id,omitempty"`
 	Comment     *string `json:"comment,omitempty"`
 
-	// Credential AuthenticationResponseJSON over the statement's challenge (approve only).
+	// Credential AuthenticationResponseJSON over the statement's challenge (approve and answer).
 	Credential *JSONObject `json:"credential,omitempty"`
 
 	// Method Upstream when challenge_id names a challenge the upstream callback confirmed (then credential is absent, or carries the passkey half of a floor action).
-	Method        *ConfirmMethod               `json:"method,omitempty"`
-	PreviewMs     *int                         `json:"preview_ms,omitempty"`
-	PreviewOpened *bool                        `json:"preview_opened,omitempty"`
-	Verdict       ApprovalDecisionInputVerdict `json:"verdict"`
+	Method        *ConfirmMethod `json:"method,omitempty"`
+	PreviewMs     *int           `json:"preview_ms,omitempty"`
+	PreviewOpened *bool          `json:"preview_opened,omitempty"`
+
+	// Verdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+	Verdict ApprovalDecisionInputVerdict `json:"verdict"`
 }
 
 // ApprovalFile The file block of a held download's or upload's card (25 Approvals). For a download the file name is the preview's text, masked like any preview; the statement binds the file route's parameters (bind) with n = 3 and no rh. For an upload (direction upload) the block holds the staged file's facts, computed by kelso from the staged bytes (the name is the client's), and the statement binds file.stage and file.sha256. An upload of several files sums them up here (the name says how many, the size is the total, findings of any) and lists each in files; the statement then binds files.<i>.stage and files.<i>.sha256 for every file.

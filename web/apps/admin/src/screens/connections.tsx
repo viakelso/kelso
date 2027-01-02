@@ -33,6 +33,7 @@ import { isManager } from "./users";
 import { useFirstAccountAccess } from "./first-account-access";
 import { FirstAgent } from "./first-agent";
 import { DraftsEnded, DraftsWaiting } from "./drafts";
+import { lacksSlot, UpdateFirst } from "./update-first";
 import { VendorTools } from "./vendor-tools";
 import { HeldMail, holdsMail } from "./held-mail";
 import { ConnectionWatches } from "./watches";
@@ -1418,11 +1419,13 @@ function Adopt({ c, onDone }: { c: Connection; onDone: () => void }) {
 /**
  * useSealing holds the seal target from before the person types: the credential is sealed for the servers the form shows,
  * and the broker refuses it once the connection goes to others. It is fetched again when the broker's record changes. A
- * broker that isn't connected is told here, before anything is typed.
+ * broker that isn't connected is told here, before anything is typed. A slot the connection doesn't have yet is not asked
+ * for: the broker could only refuse it.
  */
 function useSealing(c: Connection, slot: string) {
   const { api } = useSession();
-  return useLoad(() => sealTarget(api, c.id, slot), [api, c.id, c.record_digest, slot]);
+  const lacks = lacksSlot(c, slot);
+  return useLoad(() => (lacks ? Promise.resolve(undefined) : sealTarget(api, c.id, slot)), [api, c.id, c.record_digest, slot, lacks]);
 }
 
 /**
@@ -1511,6 +1514,7 @@ function AppCredentialForm({ c, slot = "app", onDone }: { c: Connection; slot?: 
     setClientId("");
     onDone();
   });
+  if (lacksSlot(c, slot)) return <UpdateFirst />;
   return (
     <form
       className="flex flex-col gap-3 rounded-md border p-3"
@@ -1891,7 +1895,7 @@ function MCPSignIn({ c, signIn, onDone }: { c: Connection; signIn: SignIn; onDon
         <CardTitle id="mcp-sign-in-h">{t.mcpSignInTitle}</CardTitle>
         <CardDescription>{ownApp ? t.mcpOwnAppBody(serviceName(c.connector)) : t.mcpSignInBody(serviceName(c.connector), slot)}</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      {lacksSlot(c, slot) ? <CardContent><UpdateFirst /></CardContent> : <CardContent className="flex flex-col gap-3">
         {status ? (
           <p className="text-sm" data-testid="mcp-slot-status">
             {status}
@@ -1914,7 +1918,7 @@ function MCPSignIn({ c, signIn, onDone }: { c: Connection; signIn: SignIn; onDon
             <SignInProgress signIn={signIn} />
           </>
         ) : null}
-      </CardContent>
+      </CardContent>}
     </Card>
   );
 }
@@ -2088,7 +2092,7 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
             )}
           </Field>
         )}
-        <SealedSecret sealing={sealing} slot={slot} ref={secret} name="secret" label={t.token} hint={t.tokenHint} onFilledChange={setFilled} />
+        {lacksSlot(c, slot) ? <UpdateFirst /> : <SealedSecret sealing={sealing} slot={slot} ref={secret} name="secret" label={t.token} hint={t.tokenHint} onFilledChange={setFilled} />}
         <ErrorAlert error={put.error} />
         <div>
           <Button type="submit" disabled={put.busy || !filled}>
@@ -2296,7 +2300,7 @@ function Refresh({ c, signIn, onDone }: { c: Connection; signIn: SignIn; onDone:
   if (!pl) return null;
   const stale = !pl.up_to_date;
   return (
-    <Card data-testid="connection-refresh">
+    <Card id="connector-updates" data-testid="connection-refresh" className="scroll-mt-20">
       <CardHeader>
         <CardTitle>{t.title}</CardTitle>
         <CardDescription>{t.description}</CardDescription>

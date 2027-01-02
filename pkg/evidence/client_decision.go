@@ -110,7 +110,7 @@ func VerifyClientDecision(compact string, jwkRaw []byte) (ClientDecision, error)
 		Jti      string   `json:"jti"`
 	}
 	if err := json.Unmarshal(pb, &c); err != nil || c.Iat == nil || c.Exp == nil || len(c.AMR) == 0 ||
-		(c.Decision != "approve" && c.Decision != "reject") {
+		(c.Decision != DecisionApprove && c.Decision != DecisionAnswer && c.Decision != "reject") {
 		return d, clientErr("claims")
 	}
 	var st []byte
@@ -133,7 +133,7 @@ type ClientDecisionWant struct {
 	App       string // the entry's app: the decision's issuer
 	Decider   string // the entry's decider: the decision's subject
 	Approval  string
-	Decision  string // the entry's decision: approve or deny
+	Decision  string // the entry's decision: approve, answer or deny
 	Statement []byte // the entry's statement bytes; none for a reject that names no statement
 	JKT       string // the entry's client_key.jkt
 	At        time.Time

@@ -34,7 +34,7 @@ func (sess *session) release(ctx context.Context, req *mcp.CallToolRequest) *mcp
 	if err != nil {
 		return sess.errorResult(ctx, err)
 	}
-	return approvalRequired("", ap, nil, nil)
+	return sess.approvalRequired("", ap, nil, nil)
 }
 
 // ContentReleaseUnavailable is the detail of kelso_content_release when the gateway has no content release.

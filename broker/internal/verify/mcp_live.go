@@ -187,7 +187,7 @@ func (e *Executor) reportEnd(end *brokerv1.ServiceQuestionEnd) {
 	}
 }
 
-// DropServiceQuestion ends the live question id, which the gateway gave up. No notice goes back. An id that isn't
+// DropServiceQuestion ends the question id, which the gateway gave up, and frees its place. No notice goes back. An id that isn't
 // waiting, an answer being sent included, changes nothing.
 func (e *Executor) DropServiceQuestion(id string) {
 	e.live.mu.Lock()
@@ -195,6 +195,13 @@ func (e *Executor) DropServiceQuestion(id string) {
 	e.live.mu.Unlock()
 	if entry != nil {
 		e.forgetLive(id, entry)
+		return
+	}
+	if e.c.State == nil {
+		return
+	}
+	if err := e.c.State.Store().DropMCPQuestion(id, mcpclient.StatelessVersion); err != nil {
+		e.c.Log.Warn("an MCP question nobody will answer could not be removed")
 	}
 }
 

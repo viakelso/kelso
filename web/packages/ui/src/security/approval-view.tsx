@@ -3,7 +3,7 @@
 // display-escaped preview. Statement values are raw: the page escapes them as the gateway does (sdk display), so both
 // render alike and the targets can be compared with the approval's display-escaped bind. Nothing is a link.
 
-import { b64url, display, type Schemas, type statement } from "@kelso/sdk-ts";
+import { answerBind, b64url, display, type Schemas, type statement } from "@kelso/sdk-ts";
 import type { ReactNode } from "react";
 
 import { Badge } from "../components/feedback";
@@ -24,7 +24,10 @@ export function inconsistencies(a: Approval, s: Statement): string[] {
   if ([...s.eff].sort().join(",") !== want) out.push("the statement lists other effects");
   // The approval's bind is display-escaped (keys and values, EscapeLine); the statement's is raw.
   const shown = a.bind ?? {};
-  const signed = Object.entries(s.bind).map(([k, v]) => [display.escapeLine(k).text, display.escapeLine(v).text] as const);
+  const service = a.kind === "service";
+  if ((s.dec === "answer") !== service) out.push(service ? "the statement is an approval, not an answer to the service" : "the statement is an answer to a service, not an approval");
+  // The names of the chosen answers are the statement's own; checkServiceStatement compares them with the choice.
+  const signed = Object.entries(s.bind).filter(([k]) => !service || !k.startsWith(answerBind)).map(([k, v]) => [display.escapeLine(k).text, display.escapeLine(v).text] as const);
   if (signed.length !== Object.keys(shown).length || signed.some(([k, v]) => !Object.hasOwn(shown, k) || shown[k] !== v)) {
     out.push("the statement binds other targets");
   }
@@ -51,11 +54,35 @@ const effectStyle: Record<string, "destructive" | "warning" | "secondary"> = {
   cost: "warning",
 };
 
+/** ChosenAnswer is one answer as its statement and record name it ("choice 2"), with the service's own words for it
+ * where this person may see the question. */
+export function ChosenAnswer({ answer, form }: { answer: string; form?: Schemas["ServiceQuestionView"]["questions"][number] }) {
+  const n = /^choice ([1-9]\d*)$/.exec(answer)?.[1];
+  const label = n ? form?.choices[Number(n) - 1]?.label : undefined;
+  if (answer === "decline") return <>decline</>;
+  if (answer === "accept") return <>accept</>;
+  if (!n) return <PlainText text={answer} />;
+  return label === undefined ? <>choice {n}</> : <>{n}. “<PlainText escaped={label} max={200} />”</>;
+}
+
 /** StatementFields shows every field of one decoded statement. */
 export function StatementFields({ s, approval, now }: { s: Statement; approval?: Approval; now: number }) {
   const left = Math.max(0, s.exp - Math.floor(now / 1000));
+  const answers = s.dec === "answer" ? Object.entries(s.bind).filter(([k]) => k.startsWith(answerBind)) : [];
+  const targets = Object.entries(s.bind).filter((t) => !answers.some(([k]) => k === t[0]));
   return (
     <dl data-testid="statement-fields">
+      {answers.length ? (
+        <Row label={answers.length > 1 ? "Your answers" : "Your answer"}>
+          <ul className="font-medium">
+            {answers.map(([k, v]) => (
+              <li key={k}>
+                <ChosenAnswer answer={v} form={approval?.service_question?.questions[Number(k.slice(answerBind.length)) - 1]} />
+              </li>
+            ))}
+          </ul>
+        </Row>
+      ) : null}
       <Row label="Operation">
         <PlainText text={s.op} mono />
       </Row>
@@ -74,9 +101,9 @@ export function StatementFields({ s, approval, now }: { s: Statement; approval?:
         )}
       </Row>
       <Row label="Targets">
-        {Object.keys(s.bind).length ? (
+        {targets.length ? (
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-            {Object.entries(s.bind).map(([k, v]) => (
+            {targets.map(([k, v]) => (
               <div key={k} className="contents">
                 <dt className="font-mono text-xs text-muted-foreground">
                   <PlainText text={k} />

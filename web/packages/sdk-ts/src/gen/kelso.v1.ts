@@ -1547,7 +1547,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approve with a passkey assertion over the statement, or deny. */
+        /** Approve, or answer a service's question, with a passkey assertion over the statement, or deny. */
         post: operations["decideApproval"];
         delete?: never;
         options?: never;
@@ -1614,8 +1614,8 @@ export interface paths {
          * Approve or reject an approval with a client app's signed decision (35 Client approvals).
          * @description decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
          *     whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-         *     (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
-         *     or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+         *     (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve,
+         *     answer for a service's own question, or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
          *     the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
          *     with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
          *     under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -5081,6 +5081,8 @@ export interface components {
              * @enum {string}
              */
             reached_service?: "no" | "unknown";
+            /** @description true: the service asked a question during the call, and no response to it was sent. With unknown_outcome the service had begun the call, which may have had an effect; with any other code it was waiting for the response and had not carried the request out. Anything the call did before the question stays done. The detail says why nothing was sent. Absent otherwise. */
+            unanswered?: boolean;
             /** @description Seconds. */
             retry_after?: number | null;
             /** @description user_disabled, and the refusals of a managed workspace (37 Refusals): whether the same request may succeed later as it is. Absent where the problem doesn't say, as for a call or an approval that ended with user_disabled, which is over. */
@@ -6356,7 +6358,8 @@ export interface components {
             local_credential_command?: string;
             /** @description The connector's credential slots (default for most connectors; app for an OAuth app's client secret; mcp_app for that of a second OAuth app, which only the sign-in to the connector's MCP servers uses). Absent when the gateway doesn't know the connector's manifest. */
             credential_slots?: string[];
-            /** @description The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise. */
+            update_first?: components["schemas"]["ConnectionUpdateFirst"];
+            /** @description The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"); update_first lists it while the connection doesn't have it yet. Signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise. */
             mcp_sign_in_slot?: string;
             slot_check?: components["schemas"]["ConnectionSlotCheck"];
             /** @description What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none. */
@@ -6576,6 +6579,13 @@ export interface components {
             credential: {
                 [key: string]: unknown;
             };
+        };
+        /** @description What the connector's present version has and this connection can't use before it is updated to it (refreshConnection). Absent when nothing waits for that, or when the gateway doesn't have the broker's record. */
+        ConnectionUpdateFirst: {
+            /** @description The credential slots that are missing. A credential or a sign-in for one is a conflict until the update. */
+            slots: string[];
+            /** @description The tools of the connector's MCP servers wait too: their sign-in is in a missing slot. */
+            tools: boolean;
         };
         /** @description Only in the answer of a check of a slot that isn't the connection's own credential: the MCP server's, or a stream's app-level token. Nothing of it is recorded. */
         ConnectionSlotCheck: {
@@ -7097,6 +7107,8 @@ export interface components {
                 summary: string;
                 expires_at: components["schemas"]["Time"];
                 wait_url: string;
+                /** @description Kelso's page where a person decides, to pass on to them: opening it needs their sign-in and decides nothing. Absent in a managed workspace, whose people decide in the product. */
+                page_url?: string;
             };
         };
         /** @description One explicit response for every question, in original order. Only an eligible person or their authorized approval app supplies this. Choices use their original zero-based indexes, never their displayed labels. A service question is always prepared on its own. Closing its page sends no response. */
@@ -7131,7 +7143,7 @@ export interface components {
             accept_available: boolean;
             accept_reason?: string;
         };
-        /** @description The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet. */
+        /** @description The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. */
         ServiceQuestionView: {
             /** @description The broker's local question identifier, never the service's opaque continuation state. */
             continuation: string;
@@ -7196,6 +7208,8 @@ export interface components {
             target: string;
             connection_label?: string;
             op: string;
+            /** @description The vendor MCP tool an mcp.tool call uses, in its server's words: untrusted text, display-escaped. Absent for another operation. */
+            tool?: string;
             /** @enum {string} */
             tier: "op" | "mcp" | "http" | "graphql";
             pending_reason?: components["schemas"]["PendingReason"];
@@ -7230,8 +7244,13 @@ export interface components {
             decisions?: {
                 by: string;
                 level?: components["schemas"]["Level"];
-                /** @enum {string} */
-                verdict: "approve" | "deny";
+                /**
+                 * @description answer: the person chose a response to a service's own question, which may itself say no.
+                 * @enum {string}
+                 */
+                verdict: "approve" | "answer" | "deny";
+                /** @description What was chosen in answer to the service's question, as the person signed it. Only for who may decide the approval. */
+                service_answers?: components["schemas"]["ServiceQuestionAnswers"];
                 comment?: string;
                 at: components["schemas"]["Time"];
                 /** @description The client app that decided for the person with a signed decision (35 Client approvals). */
@@ -7327,11 +7346,14 @@ export interface components {
             expires_at: components["schemas"]["Time"];
         };
         ApprovalDecisionInput: {
-            /** @enum {string} */
-            verdict: "approve" | "deny";
+            /**
+             * @description answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+             * @enum {string}
+             */
+            verdict: "approve" | "answer" | "deny";
             comment?: string;
             challenge_id?: string;
-            /** @description AuthenticationResponseJSON over the statement's challenge (approve only). */
+            /** @description AuthenticationResponseJSON over the statement's challenge (approve and answer). */
             credential?: components["schemas"]["JSONObject"];
             /** @description Upstream when challenge_id names a challenge the upstream callback confirmed (then credential is absent, or carries the passkey half of a floor action). */
             method?: components["schemas"]["ConfirmMethod"];

@@ -973,16 +973,20 @@ func (inv *invocation) held(ctx context.Context, ar *api.ApprovalRequired) error
 			on += " (" + output.Clean(s) + ")"
 		}
 	}
+	where := "in kelso"
+	if ar.Approval.PageUrl != nil {
+		where = "at " + output.Clean(*ar.Approval.PageUrl)
+	}
 	if !inv.flag("_wait") {
 		if err := inv.print(ar, nil); err != nil {
 			return err
 		}
-		inv.note("held for approval %s %s%s. A person allowed to approve this request decides in kelso. Wait: kelso approvals wait %s",
-			ar.Approval.Id, strconv.Quote(output.Clean(ar.Approval.Summary)), on, ar.Approval.Id)
+		inv.note("held for approval %s %s%s. A person allowed to approve this request decides %s. Wait: kelso approvals wait %s",
+			ar.Approval.Id, strconv.Quote(output.Clean(ar.Approval.Summary)), on, where, ar.Approval.Id)
 		return exitStatus(clierr.ExitApprovalPending)
 	}
-	inv.note("held for approval %s %s%s; waiting for an approval in kelso", ar.Approval.Id,
-		strconv.Quote(output.Clean(ar.Approval.Summary)), on)
+	inv.note("held for approval %s %s%s; waiting for a person to decide %s", ar.Approval.Id,
+		strconv.Quote(output.Clean(ar.Approval.Summary)), on, where)
 	inv.ownCall = true
 	return inv.waitApproval(ctx, ar.Approval.Id)
 }
@@ -1026,7 +1030,8 @@ func (inv *invocation) waitApproval(ctx context.Context, id string) error {
 }
 
 func (inv *invocation) finishWait(w *api.ApprovalWait) error {
-	switch w.Approval.Status {
+	status := kelso.CallStatus(w.Approval)
+	switch status {
 	case api.ApprovalStatusExecuted:
 		if (inv.call != nil || inv.ownCall) && w.Result != nil {
 			return inv.printCallResult(context.Background(), w.Result)
@@ -1056,13 +1061,14 @@ func (inv *invocation) finishWait(w *api.ApprovalWait) error {
 		}
 		// Say why, not only "failed": the code and the reason the gateway kept on the approval.
 		if why := approvalFailure(w.Approval); why != "" {
-			inv.note("approval %s %s: %s", w.Approval.Id, w.Approval.Status, why)
+			inv.note("approval %s %s: %s", w.Approval.Id, status, why)
 		}
-		if w.Approval.Status == api.ApprovalStatusFailed && (w.Problem == nil || w.Problem.ReachedService == nil ||
+		said := w.Approval.ServiceDetail != nil || w.Problem != nil && w.Problem.Unanswered != nil // what became of it
+		if status == api.ApprovalStatusFailed && !said && (w.Problem == nil || w.Problem.ReachedService == nil ||
 			*w.Problem.ReachedService != api.ProblemReachedServiceNo) {
 			inv.note("%s", clierr.CheckFirst)
 		}
-		if w.Approval.Status == api.ApprovalStatusUnknown {
+		if status == api.ApprovalStatusUnknown {
 			return exitStatus(clierr.ExitUnknownOutcome)
 		}
 		if code != "" {
@@ -1080,6 +1086,9 @@ func (inv *invocation) finishWait(w *api.ApprovalWait) error {
 
 // approvalFailure is "<code>: <reason>" of an approval whose call failed, from what the gateway kept on it.
 func approvalFailure(a api.Approval) string {
+	if a.ServiceDetail != nil && *a.ServiceDetail != "" {
+		return output.Clean(*a.ServiceDetail)
+	}
 	var parts []string
 	if a.ResultCode != nil && *a.ResultCode != "" {
 		parts = append(parts, *a.ResultCode)

@@ -594,7 +594,7 @@ func (c *Client) ResetAgentKey(ctx context.Context, agent string, params *ResetA
 	return c.Client.Do(req)
 }
 
-// DecideApprovalWithBody Approve with a passkey assertion over the statement, or deny.
+// DecideApprovalWithBody Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 //
 // Takes any type of body and a specified content type.
 //
@@ -611,7 +611,7 @@ func (c *Client) DecideApprovalWithBody(ctx context.Context, approval ApprovalPa
 	return c.Client.Do(req)
 }
 
-// DecideApproval Approve with a passkey assertion over the statement, or deny.
+// DecideApproval Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 //
 // Takes a body of the `application/json` content type.
 //

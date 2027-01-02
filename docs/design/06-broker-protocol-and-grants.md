@@ -578,7 +578,7 @@ or an unknown outcome, never cause another tool dispatch. See [08](08-approvals.
 on a live session. It isn't in the grant: it lets the service ask, and only a signed `act.reply` answers. When a live
 question ends, `Health.service_question_end` names its continuation and a fixed reason, once and best effort. The gateway
 takes broker and run from the tunnel. In the other direction `ServiceQuestionDrop` names a continuation that the gateway
-gave up. It goes only to the session of the broker run that asked ([08](08-approvals.md#a-question-on-a-live-session)).
+gave up, live or stateless. It goes only to the session of the broker run that asked ([08](08-approvals.md#a-question-on-a-live-session)).
 
 
 ### Request hash
@@ -632,7 +632,8 @@ approval-statement = {
   bind: { * tstr => tstr },       ; route parameters (path, query) every request must carry
   ? bh: { * tstr => bstr .size 32 },  ; JSON pointer into the request body => SHA-256(JCS(value))
   n: uint,                        ; grants this approval may authorise (1 for wire:single)
-  dec: "approve"
+  dec: "approve" / "answer"       ; "answer": a response to a service's own question, never in a batch,
+                                  ; named in bind as service_answer.1, .2, …
 }
 approval-batch = { v: 2, items: [+ approval-statement] }
 evidence = { st: bstr, ? i: uint, who: tstr, cred: bstr, wa: { ad: bstr, cdj: bstr, sig: bstr } }

@@ -7,6 +7,7 @@ import { untrustedText } from "../lib/untrusted";
 import { useSession } from "../lib/session";
 import { ErrorAlert } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
+import { UpdateFirst } from "./update-first";
 
 type Connection = Schemas["Connection"];
 type Tool = Schemas["MCPTool"];
@@ -118,7 +119,8 @@ export function VendorTools({ c, lang }: { c: Connection; lang: Lang }) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const tx = text[lang];
-  const list = useLoad(() => api.listMCPTools(c.id), [api, c.id, c.account_id]);
+  const waits = !!c.update_first?.tools;
+  const list = useLoad(() => (waits ? Promise.resolve(undefined) : api.listMCPTools(c.id)), [api, c.id, c.account_id, waits]);
   const needsAccount = toolsNeedCredential(c, list.error);
   const tools = list.data?.tools ?? [];
   const missing = missingServers(list.data, tx.missingWhy);
@@ -152,6 +154,18 @@ export function VendorTools({ c, lang }: { c: Connection; lang: Lang }) {
     list.reload();
   });
 
+  if (waits) {
+    return (
+      <Card data-testid="vendor-tools">
+        <CardHeader>
+          <CardTitle>{tx.title}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <UpdateFirst />
+        </CardContent>
+      </Card>
+    );
+  }
   if (list.loading && !list.data) return null;
   if (list.error instanceof ApiError && list.error.code === "not_found") return null;
   const chosen = tools.filter((t) => selected.has(t.name));

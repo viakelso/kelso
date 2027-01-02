@@ -972,13 +972,14 @@ func TestApproveCountsOnlyTheCallersDecision(t *testing.T) {
 				return
 			}
 			d := []struct {
-				ActingUser *gen.ActingUser              `json:"acting_user,omitempty"`
-				At         gen.Time                     `json:"at"`
-				By         string                       `json:"by"`
-				Comment    *string                      `json:"comment,omitempty"`
-				Level      *gen.Level                   `json:"level,omitempty"`
-				Verdict    gen.ApprovalDecisionsVerdict `json:"verdict"`
-				ViaApp     *string                      `json:"via_app,omitempty"`
+				ActingUser     *gen.ActingUser              `json:"acting_user,omitempty"`
+				At             gen.Time                     `json:"at"`
+				By             string                       `json:"by"`
+				Comment        *string                      `json:"comment,omitempty"`
+				Level          *gen.Level                   `json:"level,omitempty"`
+				ServiceAnswers *gen.ServiceQuestionAnswers  `json:"service_answers,omitempty"`
+				Verdict        gen.ApprovalDecisionsVerdict `json:"verdict"`
+				ViaApp         *string                      `json:"via_app,omitempty"`
 			}{{At: time.Now(), By: tc.by, Verdict: gen.ApprovalDecisionsVerdictApprove}}
 			a.Decisions = &d
 		}

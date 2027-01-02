@@ -20,7 +20,28 @@ func TerminalApprovalStatus(s api.ApprovalStatus) bool {
 	return false
 }
 
-// WaitApproval long-polls GET /v1/approvals/{id}/wait until the approval is terminal or ctx ends. Each poll waits
+// CallStatus is what has become of the call an approval is for. A service's own question ends before its call does: it can be denied
+// or expire, and the call still has its own outcome.
+func CallStatus(a api.Approval) api.ApprovalStatus {
+	if a.ServiceStatus == nil {
+		return a.Status
+	}
+	switch *a.ServiceStatus {
+	case api.ApprovalServiceStatusCompleted:
+		return api.ApprovalStatusExecuted
+	case api.ApprovalServiceStatusRefused:
+		return api.ApprovalStatusFailed
+	case api.ApprovalServiceStatusUnknown:
+		return api.ApprovalStatusUnknown
+	case api.ApprovalServiceStatusPending, api.ApprovalServiceStatusExecuting:
+		if a.Status != api.ApprovalStatusPending && a.Status != api.ApprovalStatusApproved {
+			return api.ApprovalStatusExecuting
+		}
+	}
+	return a.Status
+}
+
+// WaitApproval long-polls GET /v1/approvals/{id}/wait until the approved call is over or ctx ends. Each poll waits
 // at most poll seconds at the gateway (0 means the gateway default, at most 60).
 func (c *Client) WaitApproval(ctx context.Context, id string, poll int) (*api.ApprovalWait, error) {
 	if poll < 0 || poll > 60 {
@@ -40,7 +61,7 @@ func (c *Client) WaitApproval(ctx context.Context, id string, poll int) (*api.Ap
 		}
 		switch {
 		case resp.JSON200 != nil:
-			if TerminalApprovalStatus(resp.JSON200.Approval.Status) {
+			if TerminalApprovalStatus(CallStatus(resp.JSON200.Approval)) {
 				return resp.JSON200, nil
 			}
 			backoff = time.Second

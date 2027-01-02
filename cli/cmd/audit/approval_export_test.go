@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -144,6 +145,41 @@ func TestVerifyApprovalExportPasskey(t *testing.T) {
 	r, _, err := audit.VerifyApproval(context.Background(), srv.Source(), pinned(t, l), &config.AuditState{}, apr)
 	if err != nil || !r.OK || r.Decisions[0].Method != audit.MethodPasskey {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// An answer to a service's question is checked as an approval is, from an export and from the gateway, and shows what was chosen.
+func TestVerifyApprovalServiceAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name, recorded string
+		forged, ok     bool
+	}{{"as signed", evidence.DecisionAnswer, false, true}, {"recorded as an approval", evidence.DecisionApprove, false, false}, {"signed by another key", evidence.DecisionAnswer, true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := audittest.New(t)
+			pk, signer := audittest.NewPasskey(t), audittest.NewPasskey(t)
+			pk.Register(l, alice)
+			if !tc.forged {
+				signer = pk
+			}
+			st := audittest.Answer(t, l.Workspace, apr, evidence.AnswerChoice(2))
+			signer.DecideAs(l, tc.recorded, apr, alice, st, signer.Assert(t, st, alice))
+			l.Checkpoint()
+			var buf bytes.Buffer
+			l.Export(&buf, 1)
+			exported, err := audit.VerifyApprovalExport(context.Background(), &buf, pinned(t, l), nil, apr, audit.ExportOptions{})
+			online, _, err2 := audit.VerifyApproval(context.Background(), audittest.NewServer(l).Source(), pinned(t, l), &config.AuditState{}, apr)
+			for _, got := range []struct {
+				audit.ApprovalResult
+				error
+			}{{exported, err}, {online, err2}} {
+				if (got.error == nil && got.OK) != tc.ok {
+					t.Fatalf("%+v %v", got.ApprovalResult, got.error)
+				}
+				if tc.ok && (got.Decisions[0].Decision != "answer" || !slices.Equal(got.Decisions[0].ServiceAnswers, []string{"choice 2"})) {
+					t.Fatalf("%+v", got.Decisions[0])
+				}
+			}
+		})
 	}
 }
 

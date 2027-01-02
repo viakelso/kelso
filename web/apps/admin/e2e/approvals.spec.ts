@@ -389,8 +389,55 @@ test("service choices keep their original positions and an unbound statement can
   await expect.poll(async () => (await mockLog()).log.filter((e) => e.path === "/v1/approvals/statements").length).toBeGreaterThan(0);
   const builds = (await mockLog()).log.filter((e) => e.path === "/v1/approvals/statements");
   expect(JSON.parse(builds.at(-1)!.requestBody)).toMatchObject({ approvals: [id], service_answers: [{ action: "accept", choice: 1 }] });
-  // The ordinary mock statement has no service bindings; the page must refuse to sign it.
-  await expect(page.getByRole("button", { name: "Approve with passkey", exact: true })).toBeDisabled();
+  // The statement binds the digest of another shown question; the page must refuse to sign it.
+  await expect(page.getByText("another displayed question")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send this answer with passkey", exact: true })).toBeDisabled();
   await go(page, "/approvals");
   expect((await mockLog()).log.filter((e) => e.path === `/v1/approvals/${id}/decision`)).toHaveLength(0);
+});
+
+const asked = (message: string) => ({
+  continuation: "12".repeat(16), question_digest: "34".repeat(32), display_digest: "", deadline: Date.now() + 3600000, local_timeout: false,
+  questions: [{ message, accept_available: true, choices: [
+    { index: 0, label: "Allow once", lifetime: "once", available: true },
+    { index: 1, label: "Don't allow", lifetime: "once", available: true },
+  ] }],
+});
+
+test("a service's question is answered, not approved, and the page says what was chosen", async ({ signedIn: page, mockLog }) => {
+  const id = "apr_servicequestionserviceque";
+  await page.request.post("/__mock/approval", {
+    headers: { "Kelso-Client": "web-admin" },
+    data: { id, op: "mcp.tool@1", tool: "send_message", tier: "mcp", effects: [], summary: "The service asks for a person's response: MCP gmail/send_message", kind: "service", single_reason: "service", service_call: true, service_status: "pending",
+      service_question: asked("Send to ann\\u{2060}\\u{FF20}example.com?") },
+  });
+  await go(page, `/approve/${id}`);
+  const card = page.getByTestId("approval");
+  await expect(card.getByRole("heading").first()).toContainText("send_message");
+  await expect(page.getByTestId("kelso-reading")).toContainText("Send to ann@example.com?");
+  await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+  await axe(page, "a service's question");
+  await page.getByRole("radio").nth(1).check();
+  const signs = page.getByRole("region", { name: "What your passkey signs" });
+  await expect(signs).toContainText("2. “Don't allow”");
+  await page.locator("[data-statement-end]").scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "Send this answer with passkey" }).click();
+  await expect(page.getByTestId("wait-result")).toContainText("You answered: 2. “Don't allow”.");
+  await expect(card).toContainText("answered");
+  await expect(card).not.toContainText(/approved|completed/i);
+  const sent = (await mockLog()).log.find((e) => e.path === `/v1/approvals/${id}/decision`)!;
+  expect(sent.status).toBe(200);
+  expect(JSON.parse(sent.requestBody)).toMatchObject({ verdict: "answer" });
+  await go(page, "/approvals?tab=history");
+  await expect(page.getByTestId(`history-${id}`)).toContainText("answered choice 2 by");
+});
+
+test("the service's question shows on the approved call's page without a reload", async ({ signedIn: page }) => {
+  const id = "apr_callthatasksacallthatasks";
+  const next = "apr_servicequestionserviceque";
+  await page.request.post("/__mock/approval", { headers: { "Kelso-Client": "web-admin" }, data: { id, op: "github.issue.update@1", summary: "Update an issue", asks_next: next } });
+  await go(page, `/approvals/${id}`);
+  await page.locator("[data-statement-end]").scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "Approve with passkey" }).click();
+  await expect(page.getByRole("link", { name: "Open the service's question" })).toHaveAttribute("href", new RegExp(`/approve/${next}$`), { timeout: 12_000 });
 });

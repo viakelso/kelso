@@ -927,3 +927,37 @@ func (q *Queries) ServiceQuestionsDrop(ctx context.Context, workspaceID string, 
 	_, err := q.db.Exec(ctx, serviceQuestionsDrop, workspaceID, now)
 	return err
 }
+
+const serviceQuestionsOpen = `-- name: ServiceQuestionsOpen :many
+SELECT a.id FROM service_question_calls c
+JOIN approvals a ON a.workspace_id = c.workspace_id AND a.id = c.active_approval
+WHERE c.workspace_id = $1 AND c.status = 'pending' AND a.status IN ('pending', 'approved')
+  AND a.expires_at > $2 AND a.id > $3
+ORDER BY a.id LIMIT $4
+`
+
+// Questions that still wait for a person, or for the gateway to send what a person chose.
+func (q *Queries) ServiceQuestionsOpen(ctx context.Context, workspaceID string, now time.Time, after string, lim int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, serviceQuestionsOpen,
+		workspaceID,
+		now,
+		after,
+		lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

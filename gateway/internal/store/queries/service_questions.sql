@@ -146,3 +146,11 @@ WHERE workspace_id = @workspace_id AND call_id = @call_id AND version = @version
 -- A service child links only to the same call's still-executing kelso approval, locked by holdService.
 UPDATE approvals SET context = @context
 WHERE workspace_id = @workspace_id AND id = @id AND call_id = @call_id AND status = 'executing';
+
+-- name: ServiceQuestionsOpen :many
+-- Questions that still wait for a person, or for the gateway to send what a person chose.
+SELECT a.id FROM service_question_calls c
+JOIN approvals a ON a.workspace_id = c.workspace_id AND a.id = c.active_approval
+WHERE c.workspace_id = @workspace_id AND c.status = 'pending' AND a.status IN ('pending', 'approved')
+  AND a.expires_at > @now AND a.id > @after
+ORDER BY a.id LIMIT @lim;

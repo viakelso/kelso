@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"strings"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -16,6 +18,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/mcpwire"
 	"viakelso.com/kelso/pkg/tlog"
 	"viakelso.com/kelso/screen"
 )
@@ -803,6 +806,36 @@ func ApprovalTarget(wsp WorkspaceID, con ConnectionID) string {
 	return string(con)
 }
 
+// CallStatus is what has become of the call a is for. A service's question ends before its call does: it can be denied or expire, and
+// the call still has its own outcome.
+func (a Approval) CallStatus() ApprovalStatus {
+	if !a.ServiceCall {
+		return a.Status
+	}
+	switch a.ServiceStatus {
+	case "completed":
+		return ApprovalExecuted
+	case "refused":
+		return ApprovalFailed
+	case "unknown":
+		return ApprovalUnknown
+	case "pending", "executing":
+		if a.Status != ApprovalPending && a.Status != ApprovalApproved {
+			return ApprovalExecuting
+		}
+	}
+	return a.Status
+}
+
+// ApprovalPage is where a person decides id on kelso's own page, for p to pass on; "" in a managed workspace, whose people
+// decide in the product.
+func ApprovalPage(origin string, p Principal, id ApprovalID) string {
+	if p.Ceiling != nil {
+		return ""
+	}
+	return strings.TrimSuffix(origin, "/") + "/approve/" + url.PathEscape(string(id))
+}
+
 // Target is a's ApprovalTarget.
 func (a Approval) Target() string { return ApprovalTarget(a.Workspace, a.Connection) }
 
@@ -825,18 +858,20 @@ type Approval struct {
 	Session    SessionID    `json:"session,omitempty"`
 	Connection ConnectionID `json:"connection"`
 	// ConnectionLabel is the connection's label when the call was held (display-escaped), for display only.
-	ConnectionLabel string            `json:"connection_label,omitempty"`
-	Op              string            `json:"op"` // op@version
-	Tier            Tier              `json:"tier"`
-	Effects         []string          `json:"effects"`
-	Critical        bool              `json:"critical"`
-	Summary         string            `json:"summary"`
-	Preview         kit.Preview       `json:"preview"`
-	Bind            map[string]string `json:"bind"`
-	Rules           []string          `json:"rules"`
-	Approvers       ApproverSpec      `json:"approvers"`
-	Quorum          int               `json:"quorum"`
-	Status          ApprovalStatus    `json:"status"`
+	ConnectionLabel string `json:"connection_label,omitempty"`
+	// Tool is the vendor MCP tool's name, its server's words (display-escaped); empty for another op.
+	Tool      string            `json:"tool,omitempty"`
+	Op        string            `json:"op"` // op@version
+	Tier      Tier              `json:"tier"`
+	Effects   []string          `json:"effects"`
+	Critical  bool              `json:"critical"`
+	Summary   string            `json:"summary"`
+	Preview   kit.Preview       `json:"preview"`
+	Bind      map[string]string `json:"bind"`
+	Rules     []string          `json:"rules"`
+	Approvers ApproverSpec      `json:"approvers"`
+	Quorum    int               `json:"quorum"`
+	Status    ApprovalStatus    `json:"status"`
 	// PendingReason says why a pending approval can't be decided yet (empty when nothing blocks it).
 	PendingReason PendingReason      `json:"pending_reason,omitempty"`
 	Decisions     []ApprovalDecision `json:"decisions"`
@@ -904,12 +939,14 @@ type ApprovalFile struct {
 type ApprovalDecision struct {
 	By      PrincipalID `json:"by"`
 	Level   Level       `json:"level"`
-	Verdict string      `json:"verdict"` // "approve" | "deny"
+	Verdict string      `json:"verdict"` // "approve" | "answer" | "deny"
 	Comment string      `json:"comment,omitempty"`
 	At      time.Time   `json:"at"`
 	// ViaApp is the client app that decided for By with a signed decision (35 Client approvals); "" on kelso's
 	// own page.
 	ViaApp AppID `json:"via_app,omitempty"`
+	// Answers is what was chosen in answer to a service's question, for those who may decide it.
+	Answers []mcpwire.Answer `json:"service_answers,omitempty"`
 }
 
 // ApprovalFilter narrows List.
@@ -938,13 +975,13 @@ type StatementToSign struct {
 	Floor bool
 }
 
-// DecisionInput is an approve or deny.
+// DecisionInput is an approve, an answer to a service's question, or a deny.
 type DecisionInput struct {
 	IDs         []ApprovalID
-	Verdict     string // "approve" | "deny"
+	Verdict     string // "approve" | "answer" | "deny"
 	Comment     string
 	ChallengeID string
-	Evidence    []byte // dCBOR evidence (approve); a deny needs only a session
+	Evidence    []byte // dCBOR evidence (approve, answer); a deny needs only a session
 	PreviewSeen bool
 	PreviewMS   int
 }

@@ -412,7 +412,8 @@ func TestALiveEndReportCarriesItsAuthenticatedTunnelRun(t *testing.T) {
 	}
 }
 
-// The broker run that asked is told that nobody will answer. Another run, broker or workspace has no such question.
+// The broker run that asked is told that nobody will answer. Another run, broker or workspace has no such question. A question that
+// outlives its run goes to whichever run is connected.
 func TestADroppedQuestionGoesOnlyToTheRunThatAsked(t *testing.T) {
 	w := newWorld(t)
 	b := newBroker(t)
@@ -423,16 +424,23 @@ func TestADroppedQuestionGoesOnlyToTheRunThatAsked(t *testing.T) {
 	w.hub.DropServiceQuestion(w.wsp, "brk_other", 1, "another broker's")
 	w.hub.DropServiceQuestion("wsp_other", b.id, 1, "another workspace's")
 	w.hub.DropServiceQuestion(w.wsp, b.id, 1, "asked")
+	w.hub.DropServiceQuestion(w.wsp, b.id, 0, "outlives its run")
+	for _, want := range []string{"asked", "outlives its run"} {
+		if got := nextDrop(t, session); got != want {
+			t.Fatal("the broker was told to drop", got)
+		}
+	}
+}
+
+func nextDrop(t *testing.T, s stream) string {
+	t.Helper()
 	for {
-		f, err := receive(t, session, "the drop")
+		f, err := receive(t, s, "the drop")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if drop := f.GetServiceQuestionDrop(); drop != nil {
-			if drop.GetContinuation() != "asked" {
-				t.Fatal("the broker was told to drop", drop.GetContinuation())
-			}
-			return
+			return drop.GetContinuation()
 		}
 	}
 }

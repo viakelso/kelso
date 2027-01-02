@@ -5023,7 +5023,7 @@ func (c *ClientWithResponses) ResetAgentKeyWithResponse(ctx context.Context, age
 	return ParseResetAgentKeyResponse(rsp)
 }
 
-// DecideApprovalWithBodyWithResponse Approve with a passkey assertion over the statement, or deny.
+// DecideApprovalWithBodyWithResponse Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -5036,7 +5036,7 @@ func (c *ClientWithResponses) DecideApprovalWithBodyWithResponse(ctx context.Con
 	return ParseDecideApprovalResponse(rsp)
 }
 
-// DecideApprovalWithResponse Approve with a passkey assertion over the statement, or deny.
+// DecideApprovalWithResponse Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

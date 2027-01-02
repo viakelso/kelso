@@ -60,6 +60,7 @@ endpoints. Its HTTP binding permits caching the era and probing again when the a
    not add one where they do not. In every method, evidence binds the question digest, chosen option, continuation,
    requester and expiry. No batch, policy rule or agent can answer. Preserve the authorized outside-app approval
    path and its decision record; the representation must not exclude that path if its UI follows later.
+   Record the response as an answer that names the choice, never as an approval: the choice may say no.
 6. **A lasting choice needs settings permission.** A service's lasting permission can affect everyone using the
    account. Require permission to change the connection's settings, in addition to approval eligibility. Keep
    unavailable choices visible with the reason. A person without settings permission may still make a known

@@ -26,7 +26,7 @@ import { useAction, useLoad, useNow, usePoll } from "../lib/use-async";
 import { statementChallenge, useUpstream } from "./confirm";
 import { internalTitle, isRelease, ReleaseCard } from "./content";
 import { RecoveryKeyPrompt } from "./home";
-import { ServiceQuestion } from "./service-question";
+import { callText, GivenAnswers, SaidToService, ServiceQuestion, statusText, verdictText } from "./service-question";
 
 type Approval = Schemas["Approval"];
 const terminal = new Set(["denied", "expired", "cancelled", "executed", "failed", "unknown"]);
@@ -40,9 +40,24 @@ const pollMs = 5000;
 export function quorumOf(a: Pick<Approval, "quorum" | "decisions">): { have: number; need: number; text: string } | null {
   const need = a.quorum ?? 1;
   if (need <= 1) return null;
-  const have = new Set((a.decisions ?? []).filter((d) => d.verdict === "approve").map((d) => d.by)).size;
+  const have = new Set((a.decisions ?? []).filter((d) => d.verdict !== "deny").map((d) => d.by)).size;
   return { have, need, text: `${have} of ${need}` };
 }
+
+/** ActionName is what a request does, from its op. A vendor tool is named too, in its server's words. */
+function ActionName({ a, titles }: { a: Pick<Approval, "op" | "tool">; titles?: ReadonlyMap<string, string> }) {
+  const name = internalTitle(a.op) ?? opTitle(a.op, titles);
+  return a.tool ? <>{name} <PlainText escaped={a.tool} max={80} mono className="font-normal" /></> : <>{name}</>;
+}
+
+/** Tools names the vendor tools of a group of requests, each once. */
+function Tools({ items }: { items: Pick<Approval, "tool">[] }) {
+  const names = [...new Set(items.flatMap((a) => a.tool ?? []))];
+  return names.map((n, i) => <span key={n}>{i ? ", " : " "}<PlainText escaped={n} max={80} mono className="font-normal" /></span>);
+}
+
+/** unsettled: decided, and its call or its answer still on the way. */
+const unsettled = (a: Approval) => a.status === "approved" || a.status === "executing" || (a.status !== "pending" && (a.service_status === "pending" || a.service_status === "executing"));
 
 /** pendingText says why a request still waits after someone acted on it (the gateway's pending_reason). */
 export function pendingText(r: Schemas["PendingReason"] | undefined): string | undefined {
@@ -182,7 +197,7 @@ function Facts({ a, apps, titles }: { a: Approval; apps: Map<string, string>; ti
       {row(
         "Action",
         <>
-          {internalTitle(a.op) ?? opTitle(a.op, titles)}{" "}
+          <ActionName a={a} titles={titles} />{" "}
           <span className="block text-xs text-muted-foreground sm:inline">
             <PlainText text={a.op} mono max={80} />
           </span>
@@ -517,7 +532,7 @@ function Groups({ items, titles }: { items: Approval[]; titles: Map<string, stri
                 <li key={g.key}>
                   <Link to={g.items.length === 1 ? p`/approvals/${g.items[0]!.id}` : batchHref(g.items.map((a) => a.id))} className={row} data-testid={`group-${g.key}`}>
                     <span className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">
-                      <span className="font-medium">{opTitle(g.action, titles)}</span>
+                      <span className="font-medium">{opTitle(g.action, titles)}<Tools items={g.items} /></span>
                       {where(g.account, g.action, g.service)}
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
@@ -544,7 +559,7 @@ function Groups({ items, titles }: { items: Approval[]; titles: Map<string, stri
                 <li key={a.id}>
                   <Link to={p`/approvals/${a.id}`} className={row} data-testid={`single-${a.id}`}>
                     <span className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">
-                      <span className="font-medium">{opTitle(a.op, titles)}</span>
+                      <span className="font-medium"><ActionName a={a} titles={titles} /></span>
                       {where(a.connection_label ?? a.connection, a.op)}
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
@@ -716,7 +731,7 @@ function WaitingRow({
         ) : (
           <div className="flex flex-wrap gap-2">
             <Button asChild size="sm">
-              <Link to={p`/approvals/${a.id}`}>{a.can_decide === true || a.can_decide_with_passkey === true ? "Review and approve" : "View request"}</Link>
+              <Link to={p`/approvals/${a.id}`}>{a.can_decide === true || a.can_decide_with_passkey === true ? a.kind === "service" ? "Review and answer" : "Review and approve" : "View request"}</Link>
             </Button>
             <Button size="sm" variant="outline" onClick={() => setDenying(true)}>
               Deny…
@@ -835,7 +850,7 @@ function HistoryRow({ a, apps }: { a: Approval; apps: Map<string, string> }) {
           <PlainText escaped={a.summary} max={160} />
         </Link>
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Badge variant={statusVariant(a.status)}>{a.status}</Badge>
+          <Badge variant={statusVariant(a.status)}>{statusText(a)}</Badge>
           <span title={when(a.created_at)}>{relative(a.created_at)}</span>
         </span>
       </div>
@@ -846,7 +861,7 @@ function HistoryRow({ a, apps }: { a: Approval; apps: Map<string, string> }) {
         <ul className="mt-1.5 flex flex-col gap-0.5 text-xs">
           {a.decisions.map((d, j) => (
             <li key={j}>
-              <Badge variant={d.verdict === "approve" ? "secondary" : "destructive"}>{d.verdict === "approve" ? "approved" : "denied"}</Badge> by <PlainText text={d.by} mono /> {relative(d.at)}
+              <Badge variant={d.verdict === "deny" ? "destructive" : "secondary"}>{verdictText(a, d.verdict)}</Badge> <GivenAnswers a={a} d={d} /> by <PlainText text={d.by} mono /> {relative(d.at)}
               {d.comment ? (
                 <>
                   {": "}
@@ -924,9 +939,11 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
   }
   const elsewhere = !decidedHere && items.some((a) => a.status !== "pending" && wasPending.has(a.id));
 
-  // Live: while it waits, the page follows the approval, so a decision made elsewhere shows and ends this one.
+  // Live: while it waits, the page follows the approval, so a decision made elsewhere shows and ends this one. Once
+  // decided it follows the call: a service may ask its own question in the middle of it, and waiting for the
+  // approval's end wouldn't tell.
   usePoll(() => {
-    if ((pending || own) && !decidedHere) approvals.reload({ background: true });
+    if (((pending || own) && !decidedHere) || items.some(unsettled)) approvals.reload({ background: true });
   }, pollMs);
 
   // Only the newest build counts: after quick unticks an older build may answer last.
@@ -1016,13 +1033,13 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
       // In the identity provider method a fresh sign-in there confirms the statement, and its callback records the
       // decision; a floor action asks for the passkey half too (screens/confirm.tsx).
       await upstream({
-        change: { title: chosen.length === 1 ? "Approve this request" : `Approve ${chosen.length} requests`, lines: [{ label: "Statement expires", value: when(st.raw.expires_at) }] },
+        change: { title: service ? "Send this answer" : chosen.length === 1 ? "Approve this request" : `Approve ${chosen.length} requests`, lines: [{ label: "Statement expires", value: when(st.raw.expires_at) }] },
         challenge: () => Promise.resolve(statementChallenge(st.raw)),
       });
       setDecidedHere(true);
     } else {
       const cred = await ceremonies.get(webauthn.requestOptions(st.raw.public_key));
-      const input = { verdict: "approve" as const, challenge_id: st.raw.challenge_id, credential: webauthn.assertionJSON(cred), preview_opened: true, preview_ms: Date.now() - opened, ...(comment.trim() ? { comment: comment.trim() } : {}) };
+      const input = { verdict: service ? ("answer" as const) : ("approve" as const), challenge_id: st.raw.challenge_id, credential: webauthn.assertionJSON(cred), preview_opened: true, preview_ms: Date.now() - opened, ...(comment.trim() ? { comment: comment.trim() } : {}) };
       setDecidedHere(true);
       if (chosen.length === 1) await api.decideApproval(chosen[0]!, input);
       else await api.decideApprovalBatch({ ...input, approvals: chosen });
@@ -1088,7 +1105,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
                   ) : null}
                   {/* The action's name from the op id, not the requester's summary: what the passkey signs comes first. */}
                   <span className="min-w-0 flex-1 basis-40 [overflow-wrap:anywhere]">
-                    {internalTitle(a.op) ?? opTitle(a.op, titles)}
+                    <ActionName a={a} titles={titles} />
                     <span className="font-normal text-muted-foreground">
                       {" · "}
                       {a.connection ? <PlainText text={a.connection_label ?? a.connection} max={60} /> : "this workspace"}
@@ -1097,7 +1114,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
                 </span>
               </CardTitle>
               <CardDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <Badge variant={statusVariant(a.status)}>{a.status}</Badge>
+                <Badge variant={statusVariant(a.status)}>{statusText(a)}</Badge>
                 <span>{a.status === "pending" ? `Expires ${relative(a.expires_at, now)}` : `Created ${relative(a.created_at, now)}`}</span>
                 <span className="font-mono text-xs [overflow-wrap:anywhere]">{a.id}</span>
               </CardDescription>
@@ -1116,7 +1133,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
               <Labels a={a} />
               <Progress a={a} />
               {a.kind === "service" ? a.service_question && !a.withheld ? <ServiceQuestion question={a.service_question} selected={serviceChoices[a.id] ?? {}}
-                disabled={a.status !== "pending" || a.can_decide !== true || multi || approve.busy || deny.busy}
+                now={now} disabled={a.status !== "pending" || a.can_decide !== true || multi || approve.busy || deny.busy}
                 onChoice={(q, choice) => {
                   ++buildSeq.current;
                   setSt(null);
@@ -1124,14 +1141,19 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
                   setServiceChoices((old) => ({ ...old, [a.id]: { ...old[a.id], [q]: choice } }));
                 }} /> : <p>The service's question is not available with your current access.</p>
                 : isRelease(a) ? <ReleaseCard a={a} /> : <ApprovalPreview approval={a} />}
-              {a.service_status ? <p>The interrupted call: {a.service_status === "unknown" ? "outcome unknown" : a.service_status}.{a.service_detail ? ` ${a.service_detail}` : ""}</p> : null}
-              {a.next_approval ? <Link to={`/approve/${encodeURIComponent(a.next_approval)}`} className="underline">Open the service's question</Link> : null}
+              {a.service_status && !waits[a.id] ? <p>{callText(a.service_status)}{a.service_detail ? <> <PlainText escaped={a.service_detail} /></> : null}</p> : null}
+              {nextOf(a, waits[a.id]) ? (
+                <p>
+                  {a.kind === "service" ? "The service asks another question." : "The service now asks a question of its own."}{" "}
+                  <Link to={p`/approve/${nextOf(a, waits[a.id])!}`} className="underline">Open the service's question</Link>
+                </p>
+              ) : null}
               <FileCard approval={a} />
               {a.decisions?.length ? (
                 <ul className="text-sm">
                   {a.decisions.map((d, j) => (
                     <li key={j}>
-                      <Badge variant={d.verdict === "approve" ? "secondary" : "destructive"}>{d.verdict}</Badge> <PlainText text={d.by} mono /> {relative(d.at, now)}
+                      <Badge variant={d.verdict === "deny" ? "destructive" : "secondary"}>{verdictText(a, d.verdict)}</Badge> <GivenAnswers a={a} d={d} /> by <PlainText text={d.by} mono /> {relative(d.at, now)}
                       {d.comment ? (
                         <>
                           {": "}
@@ -1142,7 +1164,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
                   ))}
                 </ul>
               ) : null}
-              {waits[a.id] ? <WaitResult w={waits[a.id]!} /> : a.result_summary ? <PlainText escaped={a.result_summary} /> : null}
+              {waits[a.id] ? <WaitResult w={waits[a.id]!} now={newest(a, waits[a.id]!)} /> : a.result_summary ? <PlainText escaped={a.result_summary} /> : null}
             </CardContent>
           </Card>
         ))}
@@ -1162,7 +1184,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
                 </Button>
               </Alert>
             ) : null}
-            {st && !allSeen && !problems.length ? <p className="text-sm text-muted-foreground">Scroll through {words.signs.charAt(0).toLowerCase() + words.signs.slice(1)} to enable Approve.</p> : null}
+            {st && !allSeen && !problems.length ? <p className="text-sm text-muted-foreground">Scroll through {words.signs.charAt(0).toLowerCase() + words.signs.slice(1)} to enable {service ? "sending the answer" : "Approve"}.</p> : null}
             {/* At the identity provider the gateway's callback records the approval, and nothing carries a
                 comment to it: the page says so before any typing, and again beside a typed one. A denial keeps it. */}
             <Field
@@ -1170,7 +1192,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
               htmlFor="comment"
               hint={
                 viaProvider
-                  ? "Kept with a denial in the audit log; the requester sees it. An approval at your identity provider records no comment."
+                  ? `Kept with a ${service ? "refusal" : "denial"} in the audit log; the requester sees it. An ${service ? "answer" : "approval"} at your identity provider records no comment.`
                   : "Kept with the decision in the audit log; the requester sees it."
               }
             >
@@ -1178,7 +1200,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
             </Field>
             {viaProvider && comment.trim() ? (
               <Alert variant="warning" data-testid="comment-not-recorded">
-                Approving at your identity provider records no comment: this one would be kept only with a denial.
+                {service ? "An answer confirmed" : "Approving"} at your identity provider records no comment: this one would be kept only with a {service ? "refusal" : "denial"}.
               </Alert>
             ) : null}
             <ErrorAlert error={approve.error ?? deny.error} />
@@ -1189,11 +1211,15 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
               {viaProvider
                 ? approve.busy
                   ? "Waiting for your identity provider…"
+                  : service
+                  ? "Send this answer at your identity provider"
                   : chosen.length > 1
                     ? `Approve ${chosen.length} at your identity provider`
                     : "Approve at your identity provider"
                 : approve.busy
                   ? "Waiting for your passkey…"
+                  : service
+                  ? "Send this answer with passkey"
                   : chosen.length > 1
                     ? `Approve ${chosen.length} with passkey`
                     : "Approve with passkey"}
@@ -1227,12 +1253,12 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
  * name is made from, and how many unticked ones stay waiting. Requests no longer waiting count in neither.
  */
 function BatchSummary({ items, chosen, titles }: { items: Approval[]; chosen: string[]; titles: Map<string, string> }) {
-  const by = new Map<string, { account: string; service: string; op: string; n: number }>();
+  const by = new Map<string, { account: string; service: string; op: string; items: Approval[] }>();
   for (const a of items) {
     if (!chosen.includes(a.id)) continue;
     const key = a.group?.key ?? `${a.connection}\u0000${opName(a.op)}`;
-    const e = by.get(key) ?? { account: a.connection_label ?? a.connection, service: a.group?.service || serviceName(serviceOf(a.op)), op: a.op, n: 0 };
-    e.n++;
+    const e = by.get(key) ?? { account: a.connection_label ?? a.connection, service: a.group?.service || serviceName(serviceOf(a.op)), op: a.op, items: [] };
+    e.items.push(a);
     by.set(key, e);
   }
   const waiting = items.filter((a) => a.status === "pending" && a.can_decide === true).length;
@@ -1247,7 +1273,7 @@ function BatchSummary({ items, chosen, titles }: { items: Approval[]; chosen: st
       <ul className="flex flex-col">
         {[...by.entries()].map(([key, g]) => (
           <li key={key} className="[overflow-wrap:anywhere]">
-            {g.n} × {opTitle(g.op, titles)} <span className="text-muted-foreground">on</span> <PlainText text={g.account} max={60} />{" "}
+            {g.items.length} × {opTitle(g.op, titles)}<Tools items={g.items} /> <span className="text-muted-foreground">on</span> <PlainText text={g.account} max={60} />{" "}
             <span className="text-muted-foreground">(<PlainText text={g.service} max={40} />)</span>{" "}
             <span className="text-xs text-muted-foreground">
               <PlainText text={opName(g.op)} mono max={80} />
@@ -1285,28 +1311,34 @@ function ReturnLink({ check, decided }: { check: { data: Schemas["ApprovalReturn
   );
 }
 
-function WaitResult({ w }: { w: Schemas["ApprovalWait"] }) {
+const callEnded = (a: Approval) => (a.service_call ? ["completed", "refused", "unknown"].includes(a.service_status ?? "") : terminal.has(a.status));
+
+/** newest is the later of what the page polled and what its wait returned: the wait answers only once it is over. */
+const newest = (polled: Approval, w: Schemas["ApprovalWait"]): Approval => (polled.status === "pending" || callEnded(w.approval) ? w.approval : polled);
+
+/** nextOf is the service's question that holds a decided call, while it is open. */
+function nextOf(polled: Approval, w: Schemas["ApprovalWait"] | undefined): string | undefined {
+  const a = w ? newest(polled, w) : polled;
+  return callEnded(a) ? undefined : a.next_approval ?? w?.approval.next_approval;
+}
+
+function WaitResult({ w, now: a }: { w: Schemas["ApprovalWait"]; now: Approval }) {
   const { me } = useSession();
-  const by = w.problem?.decided_by && decided({ ...w.problem.decided_by, connection: w.approval.connection, policy: mayRead(me?.scopes, "policy") });
-  const s = w.approval.status;
+  const by = w.problem?.decided_by && decided({ ...w.problem.decided_by, connection: a.connection, policy: mayRead(me?.scopes, "policy") });
+  const s = a.status;
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-3" role="status" data-testid="wait-result">
       <p className="text-sm">
-        {w.approval.service_call
-          ? w.approval.service_status === "unknown" ? "The call's outcome is unknown. Do not repeat it."
-            : w.approval.service_status === "completed" ? "The interrupted call completed."
-              : w.approval.service_status === "refused" ? "The interrupted call ended with a refusal."
-                : "The interrupted call is waiting or running."
-          : s === "executed" ? "Executed." : terminal.has(s) ? `Ended: ${s}.` : `Waiting for execution (${s})…`}
-        {w.approval.result_summary ? (
+        <SaidToService a={a} me={me?.principal} />
+        {a.service_call ? callText(a.service_status) : s === "executed" ? "Executed." : terminal.has(s) ? `Ended: ${s}.` : `Waiting for execution (${s})…`}
+        {a.result_summary ? (
           <>
             {" "}
-            <PlainText escaped={w.approval.result_summary} />
+            <PlainText escaped={a.result_summary} />
           </>
         ) : null}
       </p>
-      {w.approval.service_detail ? <PlainText escaped={w.approval.service_detail} /> : null}
-      {w.approval.next_approval ? <Link to={`/approve/${encodeURIComponent(w.approval.next_approval)}`} className="underline">Open the service's next question</Link> : null}
+      {a.service_detail ? <PlainText escaped={a.service_detail} /> : null}
       {w.problem ? <Alert variant="destructive">
           {describe(new ApiError(w.problem.status, w.problem))}
           {by?.link ? (

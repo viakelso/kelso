@@ -6,6 +6,42 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A service's own question in Approvals is answered, not approved. The button says "Send this answer with passkey", and the
+  page, the history and the audit log name what was chosen, also when it was "Don't allow". Hard to read addresses get a
+  second line, marked as kelso's reading, below the service's exact words. The time until which the service waits is shown
+  as a time, a request of a service's tool names the tool, and the service's question appears on the page of the approved
+  call without a reload.
+
+- Changed contract: a decision on a service's question has the verdict `answer`, with the chosen `service_answers` for
+  those who may decide it. `approve` is refused there, in the gateway's own decision and in an app's signed one, and the
+  statement to sign has `dec: "answer"` and names each choice in `bind` (`service_answer.1`). The event `approval.decided`
+  and the audit entry of that name also say `answer` there instead of `approve`: an app that reads only `approve` and `deny`
+  has to learn it. Audit entries already written stay as they are and still verify.
+
+- No release has had service questions yet. Who runs a build from between releases that has them stops every gateway before
+  this update and starts them after it, rather than one by one: a new gateway refuses the `approve` that an older one's page
+  sends for a question, an older one doesn't count an `answer`, and migration 0107, which renames the decisions already
+  recorded, locks the table of decisions while it runs. A page that had such a question open builds its statement again.
+
+- Questions of a service end when nobody can answer them any more: when the agent or its person loses access, or the use of
+  the account is no longer agreed to. Before, they stayed in Approvals until their deadline and kept their place at the
+  broker. A right or a connection that is taken away ends none: it may be given back in time.
+
+- An agent whose service question got no answer now reads why in a sentence, and that no answer was sent; the problem has
+  `unanswered: true`. Before, it read a code, and that the service may have received the request. `service_code` is empty
+  when nothing failed.
+
+- The answer to a held call (`approval_required`) has `page_url`, kelso's page where a person decides, and agents get it in
+  the text too. Managed workspaces have none.
+
+- An approval has `tool`, the name of the service's tool that the call uses.
+
+- A connection from before its connector had a credential slot says "Update the connector first" on its page, with the way
+  there, and has `update_first` in the API. Before, its page showed "The broker refused the change".
+
+- `kelso-broker connection set` asks for `--account ''` only where the account really has to be named again, not for a
+  setting such as `one_app`.
+
 - Any text can be typed and pasted into a browser profile's live picture: accents, Cyrillic, €, emoji and other scripts,
   also in password fields, the address bar and on pages that forbid pasting. Nothing of it goes through the browser's
   clipboard. A few rare characters can't be typed; the page names them. Run `kelso browser setup` on the worker's machine
@@ -45,8 +81,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   another one. A second installation on one computer needs a `COMPOSE_PROJECT_NAME` of its own: before, two folders could
   share one name and with it their data. The installer now refuses that before it writes anything.
 
-- A change set of permission settings proposed before this update may have to be proposed again, where it loosens a setting
-  for the workspace and for a connection with its own value: the reasons stored with it lack the new "from … to …".
+- A change set of permission settings proposed before this update can still be confirmed. But it may leave out your own personal
+  connection, where that has its own value for a setting that the set loosens: the connection then keeps its stricter settings,
+  because the reasons stored with the set lack the new "from … to …". Propose the change again for that connection.
 
 - The installer doesn't install into a repository any more, as happened when kelso was cloned to `~/kelso`, its default
   folder. An installation that is in one is still updated, with a warning.

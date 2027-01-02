@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"testing"
 
 	"viakelso.com/kelso/pkg/evidence"
@@ -63,11 +64,16 @@ func (a authenticator) assert(t *testing.T, st []byte, who string) []byte {
 
 func statement(t *testing.T, apr string) []byte {
 	t.Helper()
+	return statementOf(t, apr, evidence.DecisionApprove, map[string]string{})
+}
+
+func statementOf(t *testing.T, apr, decision string, bind map[string]string) []byte {
+	t.Helper()
 	h := sha256.Sum256([]byte("h"))
 	st, err := evidence.Statement{
 		V: evidence.Version, Wsp: workspace, Aid: apr, Nonce: bytes.Repeat([]byte{1}, 16), Iat: 1_760_000_000,
 		Exp: 1_760_000_300, Brk: "brk_x", Con: "con_x", Op: "github.issue.comment.create@1", Eff: []string{"outward"},
-		Root: "usr_alice", Ch: h[:], DH: h[:], Bind: map[string]string{}, N: 1, Dec: evidence.DecisionApprove,
+		Root: "usr_alice", Ch: h[:], DH: h[:], Bind: bind, N: 1, Dec: decision,
 	}.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +104,12 @@ func TestVerifyApprovalBundle(t *testing.T) {
 	twoStatements := l.append(map[string]any{"kind": tlog.KindApproval, "event": tlog.EventApprovalDecided, "approval": apr,
 		"decider": "usr_alice", "decision": "approve", "statement": statement(t, "apr_02"),
 		"evidence": alice.assert(t, st, "usr_alice"), "credential_id": cred(alice.cred)})
+	said := statementOf(t, apr, evidence.DecisionAnswer, map[string]string{evidence.AnswerBind + "1": evidence.AnswerChoice(2)})
+	record := func(decision string, st []byte) tlog.Record {
+		return l.append(map[string]any{"kind": tlog.KindApproval, "event": tlog.EventApprovalDecided, "approval": apr,
+			"decider": "usr_alice", "decision": decision, "evidence": alice.assert(t, st, "usr_alice"), "credential_id": cred(alice.cred)})
+	}
+	answer, answerAsApproval, approvalAsAnswer := record("answer", said), record("approve", said), record("answer", st)
 	other := l.append(map[string]any{"summary": "unrelated"})
 	cp := l.checkpoint()
 	size := uint64(len(l.recs))
@@ -127,7 +139,18 @@ func TestVerifyApprovalBundle(t *testing.T) {
 	if got, err := tlog.VerifyApprovalBundle(b, keys); err != nil || len(got) != 2 || got[1].Verified.Statement.Aid != apr {
 		t.Fatalf("the statement only in the evidence: %+v %v", got, err)
 	}
+	b = bundle()
+	b.Decisions[0] = tlog.IncludedRecord{Record: answer, Proof: prove(answer)}
+	if got, err := tlog.VerifyApprovalBundle(b, keys); err != nil || got[0].Decision != "answer" || !slices.Equal(got[0].Verified.Statement.ServiceAnswers(), []string{"choice 2"}) {
+		t.Fatalf("an answer to a service's question: %+v %v", got, err)
+	}
 	cases := map[string]func(b *tlog.ApprovalBundle){
+		"an answer recorded as an approval": func(b *tlog.ApprovalBundle) {
+			b.Decisions[0] = tlog.IncludedRecord{Record: answerAsApproval, Proof: prove(answerAsApproval)}
+		},
+		"an approval recorded as an answer": func(b *tlog.ApprovalBundle) {
+			b.Decisions[0] = tlog.IncludedRecord{Record: approvalAsAnswer, Proof: prove(approvalAsAnswer)}
+		},
 		"another statement beside the evidence": func(b *tlog.ApprovalBundle) {
 			b.Decisions[0] = tlog.IncludedRecord{Record: twoStatements, Proof: prove(twoStatements)}
 		},

@@ -1201,7 +1201,7 @@ func refusal(code string) error {
 			Detail: "the broker can't read its store or its list of products; whoever runs kelso has to look at the broker's host"}
 	case grant.RefusalDefinitionChanged:
 		return &kelso.Error{Code: problem.DefinitionChanged, Refusal: code,
-			Detail: "the tool's definition changed since it was pinned; an admin must review it"}
+			Detail: pinnedChanged}
 	case grant.RefusalCredentialMissing:
 		return &kelso.Error{Code: problem.BrokerRefused, Refusal: code,
 			Detail: "the connection's credential slot is empty: an admin puts a credential in (kelso connections credential)"}
@@ -1219,6 +1219,9 @@ func refusal(code string) error {
 	}
 	return &kelso.Error{Code: problem.BrokerRefused, Detail: code, Refusal: code}
 }
+
+// pinnedChanged is the detail of a tool whose definition is no longer the pinned one.
+const pinnedChanged = "the tool's definition changed since it was pinned; an admin must review it"
 
 // nothingWasSent begins the detail of a refusal of which that is certain.
 const nothingWasSent = "Nothing was sent: "

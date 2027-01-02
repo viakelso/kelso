@@ -155,7 +155,7 @@ func journalFailure(err error) error {
 	if errors.Is(err, core.ErrJournalUnknown) || errors.Is(err, core.ErrJournalPersistence) {
 		code = problem.UnknownOutcome
 		if ke, ok := errors.AsType[*kelso.Error](err); ok && errors.Is(err, core.ErrOutcomeExplained) {
-			return &kelso.Error{Code: code, Detail: ke.Detail, Refusal: ke.Refusal, Err: err}
+			return &kelso.Error{Code: code, Detail: ke.Detail, Refusal: ke.Refusal, Unanswered: ke.Unanswered, Err: err}
 		}
 	}
 	return kelso.Wrap(code, err, err.Error())
