@@ -699,6 +699,141 @@ func TestConnectPageBack(t *testing.T) {
 	}
 }
 
+// What the operator took back after the link was made holds at the click: nothing starts, and the service is never asked.
+func TestConnectPageStartAsksAgain(t *testing.T) {
+	settings := func(s *connectSite, returns string, connectors ...string) {
+		s.Helper()
+		if err := s.reg.SetConnectSettings(s.Context(), s.by.App, managed.ConnectSettings{Name: "Board", ReturnURLs: []string{returns}, Connectors: connectors}); err != nil {
+			s.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		change func(*connectSite)
+		code   int
+	}{
+		"the return address is removed": {func(s *connectSite) { settings(s, returnURL+"/other", "github") }, http.StatusGone},
+		"the connector is turned off":   {func(s *connectSite) { settings(s, returnURL) }, http.StatusGone},
+		"the sides name two apps": {func(s *connectSite) {
+			_, other := s.keyed(managed.SetManage, "m1")
+			s.fix.Exec(`UPDATE workspace_manager SET app_id = $2 WHERE workspace_id = $1`, string(s.workspace.ID), string(other.ID))
+		}, http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newConnectSite(t)
+			c := s.create()
+			b := s.browser()
+			b.get(link(c))
+			tc.change(s)
+			b.press(link(c), "start").has(t, tc.code)
+			if got := s.fix.Scalar(`SELECT state FROM connect_sessions WHERE id = $1`, c.ID); got != "created" || len(s.pool.calls) != 0 {
+				t.Errorf("the session is %v after %d orders", got, len(s.pool.calls))
+			}
+		})
+	}
+}
+
+// The product reads a code in the return address as kelso's: one in its own registered address must not pass for it.
+func TestConnectPageReturnAddressWithACode(t *testing.T) {
+	s := newConnectSite(t)
+	own := returnURL + "?code=theirs&tab=1"
+	if err := s.reg.SetConnectSettings(t.Context(), s.by.App, managed.ConnectSettings{Name: "Board", ReturnURLs: []string{own}, Connectors: []string{"github"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, refused := range []bool{true, false} {
+		c, err := s.engine.Create(t.Context(), s.by, s.workspace.ID, managed.ConnectCreate{User: "u1", Connector: "github", ReturnURL: own, State: strings.Repeat("a", 24)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := url.Values{"state": {""}, "code": {"c"}}
+		if refused {
+			answer = url.Values{"error": {"access_denied"}}
+		}
+		b := s.started(c)
+		answer.Set("state", s.stateOf(c.ID))
+		u, err := url.Parse(b.callback(answer).to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		if q.Get("tab") != "1" || q.Has("code") == refused || slices.Contains(q["code"], "theirs") || len(q["code"]) > 1 {
+			t.Errorf("refused %v: back with %v", refused, q)
+		}
+	}
+}
+
+// A browser reads its ended session for as long as the product can, also where the cleanup hasn't removed it yet.
+func TestConnectPageEndsWithTheSessionsRecord(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	b := s.started(c)
+	b.press(page(c), "back")
+	s.clock.Advance(7*24*time.Hour - time.Minute)
+	b.get(page(c)).has(t, http.StatusOK, "This sign-in was ended")
+	s.clock.Advance(2 * time.Minute)
+	b.get(page(c)).has(t, http.StatusForbidden)
+}
+
+// A code or an issuer of any length would be stored and sent to the broker.
+func TestConnectPageLongCallback(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	b := s.started(c)
+	state := []string{s.stateOf(c.ID)}
+	for _, q := range []url.Values{
+		{"state": state, "code": {strings.Repeat("c", 8193)}},
+		{"state": state, "code": {"c"}, "iss": {strings.Repeat("i", 2049)}},
+	} {
+		if r := b.callback(q); r.to != page(c) {
+			t.Errorf("%d %q", r.code, r.to)
+		}
+		s.is(c.ID, "started", "")
+	}
+	if n := s.orders("staging.stage"); n != 0 {
+		t.Errorf("%d went to the broker", n)
+	}
+	if s.back(c, b.callback(url.Values{"state": state, "code": {strings.Repeat("c", 8192)}, "iss": {strings.Repeat("i", 2048)}})) == "" {
+		t.Error("the longest allowed ones are refused")
+	}
+}
+
+// Broker and connection ids are no secret, so made-up callbacks for a session have a limit over all addresses. The person
+// whose session it is gets through it.
+func TestConnectPageStrangersCallbacks(t *testing.T) {
+	s := newConnectSite(t)
+	c := s.create()
+	own, stranger := s.started(c), s.browser()
+	q := url.Values{"state": {s.stateOf(c.ID)}, "code": {"stolen"}}
+	for range httpapi.DefaultCallbackGlobalLimit.Burst {
+		stranger.callback(q).has(t, http.StatusForbidden)
+	}
+	r := stranger.callback(q)
+	r.has(t, http.StatusTooManyRequests, "reload this page")
+	if r.header.Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	if s.back(c, own.callback(q)) == "" {
+		t.Error("the flood keeps the session's own browser out")
+	}
+}
+
+// A person who closes the tab while kelso talks to the broker doesn't break off the order: its answer would be lost.
+func TestConnectSettleOutlivesItsCaller(t *testing.T) {
+	w := newConnectWorld(t)
+	c := w.create()
+	cookie := browserCookie()
+	if err := w.engine.Start(t.Context(), w.workspace.ID, c.ID, c.URL[strings.LastIndex(c.URL, "/")+1:], cookie); err != nil {
+		t.Fatal(err)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	w.pool.blocked = func(managed.StagingAction) { leave() }
+	w.engine.Settle(ctx, w.workspace.ID, c.ID)
+	p, err := w.engine.View(t.Context(), w.workspace.ID, c.ID, cookie)
+	if err != nil || p.Waiting || p.AuthorizeURL == "" {
+		t.Errorf("the answer got lost with its caller: %+v, %v", p, err)
+	}
+}
+
 // An address the operator removed gets no browser and no code any more, at whatever step the session is.
 func TestConnectPageRemovedReturnAddress(t *testing.T) {
 	s := newConnectSite(t)
