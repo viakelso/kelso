@@ -101,7 +101,7 @@ func (m *Manager) ExecStaging(ctx context.Context, g grant.Grant, a *brokerv1.Cr
 	case grant.OpStagingStage:
 		return m.stage(ctx, binding, fields.Generation, a)
 	case grant.OpStagingActivate:
-		outcome, activateErr := m.c.State.ActivateStaging(ctx, binding, fields.Generation, func(rec brokerlocal.ConnectionRecord, c store.Credential) error {
+		outcome, activateErr := m.c.State.ActivateStaging(ctx, binding, fields.Generation, func(rec brokerlocal.ConnectionRecord, c store.Credential) (bool, error) {
 			return m.checkStagingApp(ctx, rec, c)
 		})
 		err = activateErr
@@ -296,24 +296,27 @@ func (m *Manager) stageFlight(ctx context.Context, session string) (func(), erro
 	}
 }
 
-func (m *Manager) checkStagingApp(ctx context.Context, rec brokerlocal.ConnectionRecord, c store.Credential) error {
+func (m *Manager) checkStagingApp(ctx context.Context, rec brokerlocal.ConnectionRecord, c store.Credential) (forAgents bool, err error) {
 	if c.Kind == store.KindToken {
-		return nil
+		return false, nil
 	}
 	if c.App == nil {
-		return refusal(grant.RefusalChangeRequired, "")
+		return false, refusal(grant.RefusalChangeRequired, "")
 	}
-	if apps, ok := m.c.Apps.(interface{ CanUse(string, string) error }); ok {
-		if err := apps.CanUse(rec.Connector, c.App.Client); err != nil {
-			return refusal(grant.RefusalOAuthClientRejected, "")
+	if apps, ok := m.c.Apps.(interface {
+		CanUse(connector, client string) (forAgents bool, err error)
+	}); ok {
+		forAgents, err = apps.CanUse(rec.Connector, c.App.Client)
+		if err != nil {
+			return false, refusal(grant.RefusalOAuthClientRejected, "")
 		}
-		return nil
+		return forAgents, nil
 	}
 	apps, err := m.c.Apps.Use(ctx, rec.Connector, c.App.Client)
 	for _, app := range apps {
 		app.Secret.Clear()
 	}
-	return err
+	return false, err
 }
 
 func stagingError(err error) error {

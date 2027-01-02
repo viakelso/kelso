@@ -316,6 +316,8 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), which has the stores 
   the keys of secrets that were replaced or removed since are gone for good. Compare `kelso-broker pool oauth-app list` with
   what should be there. Where it names a `problem`, the secret can't be opened: enter it with `set`. Enter the apps that are
   missing. Then repeat each `refuse` and each `remove` made since the backup, because until then the old permissions hold.
+  Compare `for_agents` too, and repeat each `for-agents` and `not-for-agents` made since: by what stands there an account that is
+  connected from now on works at the service's MCP servers or not ([37](37-managed-workspaces.md#oauth-apps)).
   The pool's log names an app that a workspace needed and didn't get.
 - **An older `pool.db` also brings back each managing app's creation cap.** Look at `kelso-broker pool status`, and close again what
   was closed since the backup: `pool managing-app allow APP --allow-changes=false`

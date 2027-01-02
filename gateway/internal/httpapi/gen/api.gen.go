@@ -445,6 +445,16 @@ func (e MCPToolPin) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the ManagedConnectionAgents enum.
+func (e ManagedConnectionAgents) Valid() bool {
+	switch e {
+	case SignInAgain:
+		return true
+	default:
+		return false
+	}
+}
+
 // Valid indicates whether the value is a known member of the ManagedNewAccounts enum.
 func (e ManagedNewAccounts) Valid() bool {
 	switch e {

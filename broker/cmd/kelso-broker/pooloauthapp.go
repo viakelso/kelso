@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/state"
@@ -55,12 +56,43 @@ func (h *poolHost) unknownApp(app string, toUse bool) (string, error) {
 	return note, nil
 }
 
+// unmarkedApp is what a host has to know of an app that isn't stated to be marked for AI agents although the service will let agents in
+// only with one that is; "" when there is nothing to say. An account connected without the statement needs its person to sign in again.
+func unmarkedApp(ms *state.Manifests, a pool.OAuthApp) string {
+	if a.ForAgents {
+		return ""
+	}
+	for _, m := range ms.All() {
+		r := manifest.MarkedAppRule(m.Manifest)
+		if m.Manifest.ID != a.Connector || r == nil {
+			continue
+		}
+		return r.Provider + " lets AI agents in only by its MCP servers from " + r.Since().UTC().Format(time.DateOnly) + " on, with an OAuth app that is " +
+			"marked for them (" + r.URL + "). Mark this app at " + r.Provider + " and state it before the first customer connects: kelso-broker pool oauth-app " +
+			"for-agents " + a.Connector + " --client-id " + a.ClientID + ". Without it no account can be connected from that day on, and the person of every one " +
+			"connected before has to sign in again"
+	}
+	return ""
+}
+
+func (h *poolHost) markNote(in oauthAppArgs) (string, error) {
+	a, err := h.signIn.App(in.Connector, in.ClientID)
+	if err != nil {
+		return "", oauthAppError(err)
+	}
+	if n := unmarkedApp(h.ms, a); n != "" {
+		return ". Note: " + n, nil
+	}
+	return "", nil
+}
+
 type oauthAppArgs struct {
 	Connector   string `json:"connector"`
 	ClientID    string `json:"client_id"`
 	Owner       string `json:"owner,omitempty"`
 	ManagingApp string `json:"managing_app,omitempty"`
 	Allow       bool   `json:"allow,omitempty"`
+	ForAgents   bool   `json:"for_agents,omitempty"`
 	Secret      []byte `json:"secret,omitempty"`
 }
 
@@ -137,15 +169,20 @@ func poolOAuthAppSet(ctx context.Context, h *poolHost, raw json.RawMessage) (any
 		return nil, err
 	}
 	h.notifyApps()
+	more, err := h.markNote(in)
+	if err != nil {
+		return nil, err
+	}
+	note += more
 	to := ". Its secret goes only to " + strings.Join(servers, " and ")
 	switch {
 	case !created:
 		return "the OAuth app has its new secret, in every store at once. The one before is tried too when the service refuses this one, " +
-			"until pool oauth-app forget-previous" + to, nil
+			"until pool oauth-app forget-previous" + to + note, nil
 	case in.Owner != "":
 		return "sign-ins at " + in.Connector + " in the workspaces of " + in.Owner + " use this app from now on" + to + note, nil
 	}
-	return "the host has this OAuth app now. No managing app may use it yet: name those that may with pool oauth-app allow" + to, nil
+	return "the host has this OAuth app now. No managing app may use it yet: name those that may with pool oauth-app allow" + to + note, nil
 }
 
 func poolOAuthAppAllow(_ context.Context, h *poolHost, raw json.RawMessage) (any, error) {
@@ -162,11 +199,39 @@ func poolOAuthAppAllow(_ context.Context, h *poolHost, raw json.RawMessage) (any
 	}
 	h.notifyApps()
 	if in.Allow {
+		more, err := h.markNote(in)
+		if err != nil {
+			return nil, err
+		}
+		note += more
 		return "workspaces of " + in.ManagingApp + " may sign in at " + in.Connector + " with this app. If " + in.ManagingApp +
 			" has an app of its own there, that one is used" + note, nil
 	}
 	return "workspaces of " + in.ManagingApp + " can't sign in with this app any more, and sign-ins made with it aren't renewed. " +
 		"An access token that they hold works until it expires" + note, nil
+}
+
+func poolOAuthAppForAgents(_ context.Context, h *poolHost, raw json.RawMessage) (any, error) {
+	in, err := oauthAppIn(h, raw)
+	if err != nil {
+		return nil, err
+	}
+	if in.ForAgents && !slices.ContainsFunc(h.ms.All(), func(m *state.Manifest) bool {
+		return m.Manifest.ID == in.Connector && manifest.OneClientField(m.Manifest) != ""
+	}) {
+		return nil, fmt.Errorf("%s has no MCP servers that need an OAuth app marked for AI agents, so there is nothing to state", in.Connector)
+	}
+	if err := h.signIn.MarkForAgents(in.Connector, in.ClientID, in.ForAgents); err != nil {
+		return nil, oauthAppError(err)
+	}
+	h.notifyApps()
+	if in.ForAgents {
+		return "accounts connected with this app from now on are used at the MCP servers of " + in.Connector + " too, also for those servers' own tools where an " +
+			"account's ceiling allows them. kelso can't check that the app is marked for AI agents there: if it isn't, the service refuses those calls, and " +
+			"kelso doesn't use the API instead. An account that is connected already follows when its person signs in again", nil
+	}
+	return "accounts connected with this app from now on aren't used at the MCP servers of " + in.Connector + ". One that is connected already still is, until " +
+		"its person signs in again", nil
 }
 
 func poolOAuthAppForget(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
@@ -200,7 +265,9 @@ type oauthAppJSON struct {
 	Owner     string   `json:"owner"`                // "host", or the one managing app whose own it is
 	For       []string `json:"managing_apps"`        // those that may use it
 	Servers   []string `json:"servers"`              // where its secret may go
+	ForAgents bool     `json:"for_agents"`           // the host stated that it is marked for AI agents at the service
 	Previous  bool     `json:"previous_secret_kept"` // the secret before is tried, too
+	Note      string   `json:"note,omitempty"`       // what the host still has to state of it
 	Problem   string   `json:"problem,omitempty"`    // why nobody can sign in with it
 }
 
@@ -218,7 +285,7 @@ func poolOAuthAppList(ctx context.Context, h *poolHost, raw json.RawMessage) (an
 		if a.Owner != "" {
 			owner, who = a.Owner, []string{a.Owner}
 		}
-		x := oauthAppJSON{Connector: a.Connector, ClientID: a.ClientID, Owner: owner, For: who, Servers: a.Servers}
+		x := oauthAppJSON{Connector: a.Connector, ClientID: a.ClientID, Owner: owner, For: who, Servers: a.Servers, ForAgents: a.ForAgents, Note: unmarkedApp(h.ms, a)}
 		secrets, err := h.signIn.Open(ctx, a.Connector, a.ClientID)
 		if errors.Is(err, pool.ErrNoApp) { // removed meanwhile
 			continue
@@ -272,6 +339,9 @@ func poolOAuthAppCommand(name string, rest []string, e *env, fs *flag.FlagSet, c
 		}
 		in.Allow = name == "allow"
 		return call("pool.oauth-app.allow", in)
+	case "for-agents", "not-for-agents":
+		in.ForAgents = name == "for-agents"
+		return call("pool.oauth-app.for-agents", in)
 	case "forget-previous":
 		return call("pool.oauth-app.forget", in)
 	}

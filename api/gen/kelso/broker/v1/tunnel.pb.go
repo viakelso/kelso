@@ -5161,6 +5161,9 @@ type SignInOffer struct {
 	Reason        string                  `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`                                    // empty when offered; no_oauth_app, app_needs_servers, staging_unsupported, destination_not_admitted
 	Method        string                  `protobuf:"bytes,6,opt,name=method,proto3" json:"method,omitempty"`                                    // oauth2 or sealed; empty on older brokers means oauth2
 	MailProviders []*MailProviderDefaults `protobuf:"bytes,7,rep,name=mail_providers,json=mailProviders,proto3" json:"mail_providers,omitempty"` // mail only; editable local hints, never server admission
+	// The host stated that the app is marked for AI agents at the service, so that its sign-ins serve the service's MCP servers too.
+	// Nobody checks it. False also from a broker before this field.
+	ForAgents     bool `protobuf:"varint,8,opt,name=for_agents,json=forAgents,proto3" json:"for_agents,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5242,6 +5245,13 @@ func (x *SignInOffer) GetMailProviders() []*MailProviderDefaults {
 		return x.MailProviders
 	}
 	return nil
+}
+
+func (x *SignInOffer) GetForAgents() bool {
+	if x != nil {
+		return x.ForAgents
+	}
+	return false
 }
 
 type MailProviderDefaults struct {
@@ -6974,7 +6984,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\bsign_ins\x18\x03 \x01(\v2\x1d.kelso.broker.v1.SignInOffersR\asignIns\"g\n" +
 	"\fSignInOffers\x124\n" +
 	"\x06offers\x18\x01 \x03(\v2\x1c.kelso.broker.v1.SignInOfferR\x06offers\x12!\n" +
-	"\fnew_accounts\x18\x02 \x01(\tR\vnewAccounts\"\xf7\x01\n" +
+	"\fnew_accounts\x18\x02 \x01(\tR\vnewAccounts\"\x96\x02\n" +
 	"\vSignInOffer\x12\x1c\n" +
 	"\tconnector\x18\x01 \x01(\tR\tconnector\x12\x14\n" +
 	"\x05major\x18\x02 \x01(\rR\x05major\x12$\n" +
@@ -6982,7 +6992,9 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x03app\x18\x04 \x01(\tR\x03app\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x16\n" +
 	"\x06method\x18\x06 \x01(\tR\x06method\x12L\n" +
-	"\x0email_providers\x18\a \x03(\v2%.kelso.broker.v1.MailProviderDefaultsR\rmailProviders\"\xb7\x03\n" +
+	"\x0email_providers\x18\a \x03(\v2%.kelso.broker.v1.MailProviderDefaultsR\rmailProviders\x12\x1d\n" +
+	"\n" +
+	"for_agents\x18\b \x01(\bR\tforAgents\"\xb7\x03\n" +
 	"\x14MailProviderDefaults\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\adomains\x18\x02 \x03(\tR\adomains\x12I\n" +

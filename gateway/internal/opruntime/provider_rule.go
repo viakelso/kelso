@@ -75,7 +75,7 @@ func (r *Runtime) way(ctx context.Context, m *manifest.Manifest, op manifest.Op,
 		return true, r.toolSignInMissing(ctx, p.Workspace, conn, m, op)
 	}
 	if srv := m.ToolServer(op); byTool && lacks && srv != nil {
-		return true, &kelso.Error{Code: problem.ActorMismatch, Detail: nothingWasSent + toolSignIn(m, srv, conn).Lacks(op)}
+		return true, &kelso.Error{Code: problem.ActorMismatch, Detail: nothingWasSent + r.toolSignIn(ctx, p.Workspace, m, srv, conn).Lacks(op)}
 	}
 	return byTool, nil
 }

@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 const gatewayOrigin, returnURL = "https://gateway.test", "https://product.test/connected"
@@ -1262,6 +1264,14 @@ func TestListManagedConnectors(t *testing.T) {
 	if m := row(in); m["offered"] != true || m["oauth_app"] != "host" || len(m["sign_ins"].([]any)) != 1 {
 		t.Errorf("the host's app: %v", m)
 	}
+	if m := row(in); m["agent_rule"] != nil {
+		t.Errorf("a rule of nobody's: %v", m)
+	}
+	s.pool.offers[0].AgentRule = &manifest.ProviderRule{Use: "agent", Way: manifest.WayTool, From: "2099-02-01T00:00:00Z", Provider: "Demo", URL: "https://demo.example/terms"}
+	if m := row(in); m["offered"] != true || !reflect.DeepEqual(m["agent_rule"], map[string]any{"provider": "Demo", "url": "https://demo.example/terms", "from": "2099-02-01T00:00:00Z"}) {
+		t.Errorf("the product isn't told of the service's rule in time: %v", m)
+	}
+	s.pool.offers[0].AgentRule = nil
 	s.pool.offers[0].App = "product"
 	if m := row(in); m["oauth_app"] != "own" {
 		t.Errorf("the product's app: %v", m)

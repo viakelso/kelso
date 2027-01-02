@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
 	"testing"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/admin"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
@@ -18,6 +20,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 func beginPortProposal(t *testing.T, w *portWorld) {
@@ -297,5 +300,57 @@ func TestConnectPortPublishedCanonicalTargetMayUseAnotherMajor(t *testing.T) {
 	}
 	if c := w.connection(string(target.Connection)); c.Status != "active" || c.ConnectorMajor != 2 {
 		t.Fatal("canonical target changed")
+	}
+}
+
+// The provider's rule about agents goes with an offer exactly while the host hasn't stated that the app is marked for them.
+func TestConnectPortOffersSayWhetherTheAppIsForAgents(t *testing.T) {
+	w := newPortWorldFor(t, "google", "oauth_app")
+	for _, forAgents := range []bool{false, true} {
+		if err := storetest.Exec(t, w.db, `INSERT INTO broker_consents (workspace_id, broker_id, run, number, sign_ins) SELECT workspace_id, id, runs, 1, $3::jsonb FROM brokers WHERE workspace_id = $1 AND id = $2
+			ON CONFLICT (workspace_id, broker_id) DO UPDATE SET sign_ins = excluded.sign_ins`, string(w.wsp), string(w.broker.brk),
+			`{"offers":[{"connector":"google","major":1,"authorization":"oauth_app","app":"shared","forAgents":`+strconv.FormatBool(forAgents)+`}]}`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := w.port.Offers(w.ctx, w.wsp)
+		if err != nil || len(got.List) != 1 || got.List[0].ForAgents != forAgents || (got.List[0].AgentRule == nil) != forAgents {
+			t.Errorf("for agents %t: %+v, %v", forAgents, got, err)
+		}
+	}
+}
+
+// A product sees which accounts have to be connected again for the sake of agents: those from before the host's statement, once
+// it is made, and no others.
+func TestManagedConnectionsSayWhoHasToSignInAgain(t *testing.T) {
+	w := newPortWorldFor(t, "google", "oauth_app")
+	beginPortProposal(t, w)
+	con := w.binding.Connection
+	if err := storetest.Exec(t, w.db, `UPDATE connections SET status = 'active', account_id = '1234' WHERE workspace_id = $1 AND id = $2`, string(w.wsp), string(con)); err != nil {
+		t.Fatal(err)
+	}
+	signedIn, known := false, true
+	cfg := w.cfg
+	cfg.AgentRules = func(_ context.Context, _ core.WorkspaceID, cons ...core.ConnectionID) (map[core.ConnectionID]catalog.AgentRule, error) {
+		return map[core.ConnectionID]catalog.AgentRule{cons[0]: {Server: &manifest.MCP{}, SignedIn: signedIn, Known: known}}, nil
+	}
+	a, err := admin.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ stated, signedIn, known, want bool }{
+		"from before":               {stated: true, known: true, want: true},
+		"the host hasn't stated it": {known: true},
+		"signed in since":           {stated: true, signedIn: true, known: true},
+		"not known yet":             {stated: true},
+	} {
+		if err := storetest.Exec(t, w.db, `INSERT INTO broker_consents (workspace_id, broker_id, run, number, sign_ins) SELECT workspace_id, id, runs, 1, $3::jsonb FROM brokers WHERE workspace_id = $1 AND id = $2
+			ON CONFLICT (workspace_id, broker_id) DO UPDATE SET sign_ins = excluded.sign_ins`, string(w.wsp), string(w.broker.brk),
+			`{"offers":[{"connector":"google","major":1,"authorization":"oauth_app","app":"shared","forAgents":`+strconv.FormatBool(c.stated)+`}]}`); err != nil {
+			t.Fatal(err)
+		}
+		signedIn, known = c.signedIn, c.known
+		if got, err := a.ManagedConnection(w.ctx, w.wsp, con); err != nil || got.State != core.ManagedActive || got.AgentsNeedSignIn != c.want {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
 	}
 }

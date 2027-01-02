@@ -187,7 +187,7 @@ func (s *ConnectSessions) Start(ctx context.Context, wsp core.WorkspaceID, id, l
 			return e
 		}
 		offer := connectOffer(offers.List, r.Connector, b.Authorization)
-		if offer == nil || !slices.Contains(settings.Connectors, r.Connector) || !slices.Contains(settings.ReturnURLs, p.ReturnURL) {
+		if offer == nil || s.agentsShutOut(offer) != nil || !slices.Contains(settings.Connectors, r.Connector) || !slices.Contains(settings.ReturnURLs, p.ReturnURL) {
 			return connectLinkInvalid()
 		}
 		b.Major = offer.Major

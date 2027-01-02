@@ -214,6 +214,11 @@ the refusal and the connection's health name. An app in Testing loses this sign-
 
 Until you have signed in there, calls of Google's MCP servers are refused, and so is every call of an agent from that day on. Without `one_app`, kelso never uses the first sign-in for them.
 
+**Accounts that a product's customers connect** ([managed workspaces](../design/37-managed-workspaces.md#oauth-apps)) use the app that the
+broker pool has. Mark it for AI agents at Google, state that once with `kelso-broker pool oauth-app for-agents google --client-id ID`, and every
+account connected afterwards works at the MCP servers. Do it before the first customer connects: without it no account can be connected from
+1 February 2027 on. An account from before follows when its person connects it again, and in the same way back after `not-for-agents`.
+
 Google counts 5,000 calls a day for each project and server, a search of mail as ten, and the connection's health shows about how many are used.
 While kelso holds sign-in codes and links back on the connection, the Gmail server's own tools stay closed, because they don't say what
 kelso recognises such mail by; kelso's operations go on.

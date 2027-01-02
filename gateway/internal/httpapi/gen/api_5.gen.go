@@ -550,6 +550,11 @@ const (
 	MCPToolPinUnpinned MCPToolPin = "unpinned"
 )
 
+// Defines values for ManagedConnectionAgents.
+const (
+	SignInAgain ManagedConnectionAgents = "sign_in_again"
+)
+
 // Defines values for ManagedNewAccounts.
 const (
 	ManagedNewAccountsChangesAllowed ManagedNewAccounts = "changes_allowed"
@@ -1232,6 +1237,9 @@ type KeptSettings struct {
 
 // MCPToolPin Whether the owner pinned this definition, pinned an earlier one (calls are refused unless the connection's tool_definitions is any), or none.
 type MCPToolPin string
+
+// ManagedConnectionAgents sign_in_again: the account was connected before the host of kelso stated that its OAuth app is marked for AI agents at the service (agent_rule of ManagedConnector). Agents can't use it from the date of that rule on until its person connects it again: a connect session with this connection, which stays the same one. Absent when signing in again changes nothing, also while the host hasn't stated it or kelso can't tell yet.
+type ManagedConnectionAgents string
 
 // ManagedNewAccounts What the host of the workspace's broker pool lets an account do that is connected from now on. read_only, it can only be read, whatever the service asks the person for. changes_allowed, the host allows changes too; the sign-in, the ceiling, the policy and a limit of the account can still allow less. It is information for the person, and can change until the account is connected: the connection's own limited says what came of it. Absent: not known, which is no permission.
 type ManagedNewAccounts string

@@ -3212,6 +3212,21 @@ func (e MCPToolPin) Valid() bool {
 	}
 }
 
+// Defines values for ManagedConnectionAgents.
+const (
+	SignInAgain ManagedConnectionAgents = "sign_in_again"
+)
+
+// Valid indicates whether the value is a known member of the ManagedConnectionAgents enum.
+func (e ManagedConnectionAgents) Valid() bool {
+	switch e {
+	case SignInAgain:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedConnectionState.
 const (
 	ManagedConnectionStateActive             ManagedConnectionState = "active"
@@ -3238,16 +3253,19 @@ func (e ManagedConnectionState) Valid() bool {
 
 // Defines values for ManagedConnectorNotOffered.
 const (
-	NeedsOperator  ManagedConnectorNotOffered = "needs_operator"
-	NoOauthApp     ManagedConnectorNotOffered = "no_oauth_app"
-	OutsideCeiling ManagedConnectorNotOffered = "outside_ceiling"
-	TurnedOff      ManagedConnectorNotOffered = "turned_off"
-	Unsupported    ManagedConnectorNotOffered = "unsupported"
+	AppNotForAgents ManagedConnectorNotOffered = "app_not_for_agents"
+	NeedsOperator   ManagedConnectorNotOffered = "needs_operator"
+	NoOauthApp      ManagedConnectorNotOffered = "no_oauth_app"
+	OutsideCeiling  ManagedConnectorNotOffered = "outside_ceiling"
+	TurnedOff       ManagedConnectorNotOffered = "turned_off"
+	Unsupported     ManagedConnectorNotOffered = "unsupported"
 )
 
 // Valid indicates whether the value is a known member of the ManagedConnectorNotOffered enum.
 func (e ManagedConnectorNotOffered) Valid() bool {
 	switch e {
+	case AppNotForAgents:
+		return true
 	case NeedsOperator:
 		return true
 	case NoOauthApp:
@@ -9036,6 +9054,17 @@ type MCPToolList struct {
 	Tools      []MCPTool         `json:"tools"`
 }
 
+// ManagedAgentRule Have it cured before the first customer connects. A rule of the service itself, not of kelso: from `from` on it lets AI agents in only by its MCP servers, with an OAuth app that is marked for them, and kelso's host hasn't stated that this app is (`kelso-broker pool oauth-app for-agents`). Calls of an app that manages workspaces count as an agent's. Until then an account can be connected, but from then on its calls are refused, with broker_refused (refusal credential_missing) where the service's MCP servers would do it and with provider_rule for the rest, until the host has stated it and the person has signed in again (a connect session with the connection); no other can be connected (app_not_for_agents). Once the host has stated it, this is absent, and `agents` of each ManagedConnection says which accounts still have to sign in again. Without a workspace it is absent because kelso can't tell: ask whoever runs kelso, or with the first workspace.
+type ManagedAgentRule struct {
+	From Time `json:"from"`
+
+	// Provider Whose rule it is, such as Google.
+	Provider string `json:"provider"`
+
+	// Url Where the provider says so.
+	Url string `json:"url"`
+}
+
 // ManagedConnection defines model for ManagedConnection.
 type ManagedConnection struct {
 	// AccountHost The service's server, such as gitlab.com. Present only where an account_id is unique within one server (gitlab, mattermost).
@@ -9049,6 +9078,9 @@ type ManagedConnection struct {
 
 	// AccountLabel Text from the service; escape it.
 	AccountLabel string `json:"account_label"`
+
+	// Agents sign_in_again: the account was connected before the host of kelso stated that its OAuth app is marked for AI agents at the service (agent_rule of ManagedConnector). Agents can't use it from the date of that rule on until its person connects it again: a connect session with this connection, which stays the same one. Absent when signing in again changes nothing, also while the host hasn't stated it or kelso can't tell yet.
+	Agents *ManagedConnectionAgents `json:"agents,omitempty"`
 
 	// BackupDays In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
@@ -9089,6 +9121,9 @@ type ManagedConnection struct {
 	User ManagedExternalId `json:"user"`
 }
 
+// ManagedConnectionAgents sign_in_again: the account was connected before the host of kelso stated that its OAuth app is marked for AI agents at the service (agent_rule of ManagedConnector). Agents can't use it from the date of that rule on until its person connects it again: a connect session with this connection, which stays the same one. Absent when signing in again changes nothing, also while the host hasn't stated it or kelso can't tell yet.
+type ManagedConnectionAgents string
+
 // ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
 // but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
 // disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
@@ -9105,12 +9140,14 @@ type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.
 type ManagedConnector struct {
-	Connector string `json:"connector"`
+	// AgentRule Have it cured before the first customer connects. A rule of the service itself, not of kelso: from `from` on it lets AI agents in only by its MCP servers, with an OAuth app that is marked for them, and kelso's host hasn't stated that this app is (`kelso-broker pool oauth-app for-agents`). Calls of an app that manages workspaces count as an agent's. Until then an account can be connected, but from then on its calls are refused, with broker_refused (refusal credential_missing) where the service's MCP servers would do it and with provider_rule for the rest, until the host has stated it and the person has signed in again (a connect session with the connection); no other can be connected (app_not_for_agents). Once the host has stated it, this is absent, and `agents` of each ManagedConnection says which accounts still have to sign in again. Without a workspace it is absent because kelso can't tell: ask whoever runs kelso, or with the first workspace.
+	AgentRule *ManagedAgentRule `json:"agent_rule,omitempty"`
+	Connector string            `json:"connector"`
 
 	// Name The service's name for people.
 	Name string `json:"name"`
 
-	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
+	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. app_not_for_agents, agent_rule holds already: the host states first that the OAuth app is marked for AI agents. unsupported, kelso can't serve it from a pool yet.
 	NotOffered *ManagedConnectorNotOffered `json:"not_offered,omitempty"`
 
 	// OauthApp When offered: whose OAuth app the service's page will name.
@@ -9123,7 +9160,7 @@ type ManagedConnector struct {
 	SignIns *[]ManagedSignIn `json:"sign_ins,omitempty"`
 }
 
-// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
+// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. app_not_for_agents, agent_rule holds already: the host states first that the OAuth app is marked for AI agents. unsupported, kelso can't serve it from a pool yet.
 type ManagedConnectorNotOffered string
 
 // ManagedConnectorOauthApp When offered: whose OAuth app the service's page will name.

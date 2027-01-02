@@ -166,6 +166,8 @@ func TestProviderRuleRefuses(t *testing.T) {
 	}
 	agent := principal
 	agent.Chain.IDs = append(agent.Chain.IDs[:1:1], core.PrincipalID(ids.New(ids.PrefixAgent)))
+	managed := principal // nobody can state the use of an app that manages workspaces
+	managed.Ceiling = &core.AppCeiling{}
 	steps := map[string]func(p core.Principal) error{
 		"describe": func(p core.Principal) error { _, _, err := e.rt.Describe(ctx, p, def, op, in); return err },
 		"preview":  func(p core.Principal) error { _, err := e.rt.Preview(ctx, p, def, op, in); return err },
@@ -179,7 +181,7 @@ func TestProviderRuleRefuses(t *testing.T) {
 		for _, c := range []struct {
 			p      core.Principal
 			states bool
-		}{{principal, true}, {agent, false}} {
+		}{{principal, true}, {agent, false}, {managed, false}} {
 			var ke *kelso.Error
 			if err := step(c.p); !errors.As(err, &ke) || ke.Code != problem.ProviderRule {
 				t.Errorf("%s: %v", name, err)
@@ -407,6 +409,7 @@ func TestProviderRuleFollowsTheSignIn(t *testing.T) {
 		known   map[string]appuse.Slot
 		asked   error
 		toolErr bool
+		hosted  bool
 		want    string // the output's id, else what the refusal says
 		sent    int
 	}{
@@ -414,6 +417,7 @@ func TestProviderRuleFollowsTheSignIn(t *testing.T) {
 		"signed in, the tool fails":   {p: was, at: before, known: map[string]appuse.Slot{"default": own, "mcp": own}, toolErr: true, want: "rejected by the service", sent: 1},
 		"not signed in, before":       {p: was, at: before, known: map[string]appuse.Slot{"default": own}, want: "api", sent: 1},
 		"not signed in, after":        {p: was, at: ruleStart, known: map[string]appuse.Slot{"default": own}, want: "--slot mcp"},
+		"an account of a product":     {p: was, at: ruleStart, known: map[string]appuse.Slot{"default": own}, hosted: true, want: "pool oauth-app for-agents), and after that the account's person connects it again"},
 		"emptied, after":              {p: was, at: ruleStart, known: map[string]appuse.Slot{"default": own, "mcp": {Caller: appuse.CallerNamed}}, want: "--slot mcp"},
 		"nothing reported, after":     {p: was, at: ruleStart, want: "tool", sent: 1},
 		"nobody can say, and it asks": {p: was, at: before, asked: down, want: "down"},
@@ -423,7 +427,9 @@ func TestProviderRuleFollowsTheSignIn(t *testing.T) {
 			principal = c.p
 			e := ruleEnvWith(t, testkit.NewClock(c.at), func(m *manifest.Manifest) {
 				m.Fence[manifest.MCPSignIn], m.MCP[0].Client = []string{"https://mcp.demo.example/docs"}, manifest.MCPClientOwn
+				m.MCP[0].OneClient = "one_app"
 			}, func(cfg *opruntime.Config) {
+				cfg.HostsApp = func(context.Context, core.WorkspaceID, core.ConnectionID) bool { return c.hosted }
 				cfg.SignIns = func(_ context.Context, _ core.WorkspaceID, cons ...core.ConnectionID) (consents.Known, error) {
 					return consents.Known{cons[0]: c.known}, c.asked
 				}
@@ -445,6 +451,9 @@ func TestProviderRuleFollowsTheSignIn(t *testing.T) {
 			got := string(res.Output)
 			if err != nil {
 				got = err.Error()
+			}
+			if c.hosted && (strings.Contains(got, "kelso connections") || strings.Contains(got, "an admin")) {
+				t.Errorf("advice that nobody there can follow: %s", got)
 			}
 			if !strings.Contains(got, c.want) || e.sent() != c.sent {
 				t.Errorf("%s, %d sent; want %q and %d", got, e.sent(), c.want, c.sent)

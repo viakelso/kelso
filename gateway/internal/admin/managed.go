@@ -178,6 +178,13 @@ func (a *Admin) managedConnections(ctx context.Context, wsp core.WorkspaceID, ar
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	again, err := a.connectAgain(ctx, wsp, out)
+	for i := range out {
+		out[i].AgentsNeedSignIn = again[out[i].ID]
+	}
 	return out, err
 }
 

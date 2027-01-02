@@ -116,21 +116,29 @@ func (r *Runtime) mcpRefused(ctx context.Context, wsp core.WorkspaceID, conn cat
 	if slot == brokerlocal.SlotDefault {
 		err = r.hostsApp(ctx, wsp, conn.Ref.ID, err)
 	}
-	in := toolSignIn(m, srv, conn)
+	in, oneApp := r.toolSignIn(ctx, wsp, m, srv, conn), srv.OneClientFor(conn.Config)
 	if told := brokenSignIn(err, m.SlotsOf(srv, conn.Config), in); told != nil {
 		return told
 	}
-	if ke, ok := errors.AsType[*kelso.Error](err); ok && ke.Refusal == grant.RefusalCredentialMissing && srv.OneClientFor(conn.Config) {
-		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Detail: "connection " + conn.Ref.Label + " has no sign-in yet " + core.InSlot(slot) +
-			" that the service's MCP servers take: an admin signs in (" + in.SignInCommand() + ")"}
+	if ke, ok := errors.AsType[*kelso.Error](err); ok && ke.Refusal == grant.RefusalCredentialMissing && (in.Hosted || oneApp) {
+		said := " that the service's MCP servers take"
+		if !oneApp {
+			said += ", and its other one is never used there"
+		}
+		cure := "an admin signs in (" + in.SignInCommand() + ")"
+		if in.Hosted {
+			cure = in.ConnectAgain(oneApp)
+		}
+		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Detail: "connection " + conn.Ref.Label + " has no sign-in yet " + core.InSlot(slot) + said + ": " + cure}
 	}
 	return emptySlot(err, conn.Ref.Label, slot, ownApp(srv, conn.Config))
 }
 
 // toolSignIn is conn's sign-in for srv.
-func toolSignIn(m *manifest.Manifest, srv *manifest.MCP, conn catalog.Connection) core.ToolSignIn {
+func (r *Runtime) toolSignIn(ctx context.Context, wsp core.WorkspaceID, m *manifest.Manifest, srv *manifest.MCP, conn catalog.Connection) core.ToolSignIn {
 	return core.ToolSignIn{Label: conn.Ref.Label, Slot: slotToFill(m, srv, conn.Config), OwnApp: ownApp(srv, conn.Config),
-		Rule: m.WillForbid(grant.UseAgent, manifest.WayAPI)}
+		Rule:   m.WillForbid(grant.UseAgent, manifest.WayAPI),
+		Hosted: srv.OneClient != "" && r.cfg.HostsApp != nil && r.cfg.HostsApp(ctx, wsp, conn.Ref.ID)}
 }
 
 // signInRefused marks the error of a request that an MCP server answered with a 401 or 403, with the slot of the sign-in as the

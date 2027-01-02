@@ -99,6 +99,7 @@ func (o AppsOf) SignIns(manifests []manifest.Manifest) (*brokerv1.SignInOffers, 
 				if app.Owner == o.managingApp {
 					row.App = "product"
 				}
+				row.ForAgents = app.ForAgents && manifest.OneClientField(m) != ""
 			}
 			out.Offers = append(out.Offers, row)
 		}

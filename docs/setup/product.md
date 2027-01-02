@@ -367,7 +367,7 @@ CLIENT=…
 ```
 
 `CLIENT` is the OAuth app's client id. `set` asks for its secret, which stays in the pool: your product and the gateway
-never need it.
+never need it. For Google, [mark the app for AI agents and state it](google.md) before the first customer connects.
 
 ```sh
 ~/kelso/kelso-pool oauth-app allow github --client-id "$CLIENT" --managing-app "$APP"

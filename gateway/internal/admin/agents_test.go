@@ -32,20 +32,26 @@ func TestConnectionAgents(t *testing.T) {
 		r       catalog.AgentRule
 		config  map[string]string
 		managed bool
+		stated  bool // by the host, of its OAuth app
 		next    string
 		way     gen.ConnectionAgentsWay
 	}{
-		"missing":          {r: demoAgentRule(), next: "--slot mcp_app --client-id CLIENT_ID", way: gen.ConnectionAgentsWayApi},
-		"missing, one app": {r: demoAgentRule(), config: map[string]string{"one_app": "yes"}, next: "sign in (kelso connections oauth work).", way: gen.ConnectionAgentsWayApi},
-		"missing, managed": {r: demoAgentRule(), managed: true, next: "Nothing can be done here", way: gen.ConnectionAgentsWayApi},
-		"signed in":        {r: signed, way: gen.ConnectionAgentsWayTool},
-		"lacks":            {r: narrow, next: "signs in again (kelso connections oauth work --slot mcp) and ticks every permission", way: gen.ConnectionAgentsWayTool},
-		"not known":        {r: silent, way: gen.ConnectionAgentsWayApi},
+		"missing":                  {r: demoAgentRule(), next: "--slot mcp_app --client-id CLIENT_ID", way: gen.ConnectionAgentsWayApi},
+		"missing, one app":         {r: demoAgentRule(), config: map[string]string{"one_app": "yes"}, next: "sign in (kelso connections oauth work).", way: gen.ConnectionAgentsWayApi},
+		"missing, managed":         {r: demoAgentRule(), managed: true, next: "pool oauth-app for-agents", way: gen.ConnectionAgentsWayApi},
+		"missing, managed, stated": {r: demoAgentRule(), managed: true, stated: true, next: "The account's person connects it again in the product", way: gen.ConnectionAgentsWayApi},
+		"lacks, managed":           {r: narrow, managed: true, stated: true, next: "connects it again in the product, with a way to sign in that asks for these", way: gen.ConnectionAgentsWayTool},
+		"signed in":                {r: signed, way: gen.ConnectionAgentsWayTool},
+		"not known":                {r: silent, way: gen.ConnectionAgentsWayApi},
+		"lacks":                    {r: narrow, next: "signs in again (kelso connections oauth work --slot mcp) and ticks every permission", way: gen.ConnectionAgentsWayTool},
 	} {
-		got := connectionAgents(c.r, "work", c.config, c.managed)
+		got := connectionAgents(c.r, core.ToolSignIn{Label: "work", Hosted: c.managed}, c.config, c.stated)
 		next := ""
 		if got.NextStep != nil {
 			next = *got.NextStep
+		}
+		if c.managed && (strings.Contains(next, "kelso connections") || strings.Contains(next, "for-agents") == c.stated) {
+			t.Errorf("%s: what nobody there can do, or the host has done: %q", name, next)
 		}
 		if (next == "") != (c.next == "") || !strings.Contains(next, c.next) || got.Way != c.way || (got.SignedIn == nil) == c.r.Known {
 			t.Errorf("%s: %q, %+v", name, next, got)
@@ -93,6 +99,7 @@ func TestHealthOfTheToolsSignIn(t *testing.T) {
 		slot    string // "mcp" when empty
 		stored  time.Time
 		worked  bool // a call since, which may have gone by the API
+		managed bool
 		code    gen.ConnectionHealthIssueCode
 		cmd     string
 	}{
@@ -104,14 +111,16 @@ func TestHealthOfTheToolsSignIn(t *testing.T) {
 		"refused by the server":          {refusal: grant.RefusalUpstreamError, stored: failed.Add(-time.Hour), code: gen.ConnectionHealthIssueCodeCredentialRejected, cmd: "kelso connections oauth work --slot mcp"},
 		"refused, set right since":       {refusal: grant.RefusalUpstreamError, stored: failed.Add(-time.Hour), worked: true},
 		"refused, one app":               {refusal: grant.RefusalUpstreamError, slot: "default", code: gen.ConnectionHealthIssueCodeCredentialRejected, cmd: "kelso connections oauth work"},
+		"refused, managed":               {refusal: grant.RefusalUpstreamError, slot: "default", managed: true, code: gen.ConnectionHealthIssueCodeCredentialRejected},
 	} {
 		t.Run(name, func(t *testing.T) {
 			said := sign
+			said.Hosted = c.managed
 			if c.slot != "" {
 				said.Slot, said.OwnApp = c.slot, false
 			}
 			detail := said.Broken(c.refusal)
-			in := healthInput{now: now, online: true, oauth: true, agents: &rule, mcpSlot: "mcp", mcpOwnApp: true, mcpStored: c.stored,
+			in := healthInput{now: now, online: true, oauth: true, managed: c.managed, agents: &rule, mcpSlot: "mcp", mcpOwnApp: true, mcpStored: c.stored,
 				conn: store.Connection{ID: "con_a", Label: "work", Connector: "demo", Status: "active", Health: "ok", HealthCheckedAt: &checked, BrokerID: &brk, AccountID: &acct},
 				activity: &store.ConnectionActivity{CredentialSource: credentialOAuth, LastErrorAt: &failed, LastErrorCode: string(problem.BrokerRefused),
 					LastErrorRefusal: c.refusal, LastErrorDetail: detail[:min(len(detail), 200)]}} // as the pipeline cuts it
@@ -125,8 +134,12 @@ func TestHealthOfTheToolsSignIn(t *testing.T) {
 				}
 				return
 			}
-			if len(r.Issues) != 1 || r.Issues[0].Code != c.code || r.Issues[0].Fix.Command == nil || *r.Issues[0].Fix.Command != c.cmd || r.Issues[0].Help == nil {
+			if len(r.Issues) != 1 || r.Issues[0].Code != c.code || r.Issues[0].Help == nil ||
+				(r.Issues[0].Fix.Command == nil) != (c.cmd == "") || c.cmd != "" && *r.Issues[0].Fix.Command != c.cmd {
 				t.Fatalf("%+v", r.Issues)
+			}
+			if c.managed && (strings.Contains(*r.Issues[0].Help, "kelso connections") || !strings.Contains(*r.Issues[0].Help, "The host of kelso")) {
+				t.Errorf("help that nobody there can follow: %s", *r.Issues[0].Help)
 			}
 			if r.Credential.State != gen.ConnectionHealthCredentialStateOk {
 				t.Errorf("the connection's own sign-in is %s", r.Credential.State)

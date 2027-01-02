@@ -60,6 +60,8 @@ type Fake struct {
 	link   *link   // the pool's present connection
 	script *script // a case plays the gateway's part (pool_cases.go), nil otherwise
 	stores map[string]*fakeStore
+	// signIns are the sign-ins that each workspace's store reported last, by its tunnel.
+	signIns map[string]*brokerv1.SignInOffers
 }
 
 type authority struct {
@@ -867,10 +869,26 @@ func (s *tunnelService) Connect(ctx context.Context, stream *connect.BidiStream[
 		return err
 	}
 	for {
-		if _, err := stream.Receive(); err != nil {
+		fr, err := stream.Receive()
+		if err != nil {
 			return nil //nolint:nilerr // the broker ended it
 		}
+		if o := fr.GetState().GetConsents().GetSignIns(); o != nil {
+			s.f.mu.Lock()
+			if s.f.signIns == nil {
+				s.f.signIns = map[string]*brokerv1.SignInOffers{}
+			}
+			s.f.signIns[ca] = o
+			s.f.mu.Unlock()
+		}
 	}
+}
+
+// SignIns is what the workspace's store reported last of the sign-ins it offers, nil before it did.
+func (f *Fake) SignIns(workspace string) *brokerv1.SignInOffers {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.signIns[workspace]
 }
 
 func welcome() *brokerv1.GatewayFrame {

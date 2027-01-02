@@ -1161,6 +1161,9 @@ type ManagedConnection struct {
 	// AccountLabel Text from the service; escape it.
 	AccountLabel string `json:"account_label"`
 
+	// Agents sign_in_again: the account was connected before the host of kelso stated that its OAuth app is marked for AI agents at the service (agent_rule of ManagedConnector). Agents can't use it from the date of that rule on until its person connects it again: a connect session with this connection, which stays the same one. Absent when signing in again changes nothing, also while the host hasn't stated it or kelso can't tell yet.
+	Agents *ManagedConnectionAgents `json:"agents,omitempty"`
+
 	// BackupDays In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing.
 	BackupDays *BackupDays `json:"backup_days,omitempty"`
 	Connector  string      `json:"connector"`

@@ -160,6 +160,7 @@ func TestGoogleOffersEachSignInWithTheProductsApp(t *testing.T) {
 	if _, err = s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "first-product", ManagingApp: app1}, {ID: "second-product", ManagingApp: app2}}}, 0); err != nil {
 		t.Fatal(err)
 	}
+	marked := false
 	read := func(managingApp, app, reason string) {
 		t.Helper()
 		offers, err := s.Of(managingApp).SignIns([]manifest.Manifest{m.Manifest})
@@ -169,7 +170,7 @@ func TestGoogleOffersEachSignInWithTheProductsApp(t *testing.T) {
 		var ids []string
 		for _, row := range offers.Offers {
 			ids = append(ids, row.Authorization)
-			if row.App != app || row.Reason != reason {
+			if row.App != app || row.Reason != reason || row.ForAgents != (marked && app != "") {
 				t.Errorf("want %q %q: %s", app, reason, row)
 			}
 		}
@@ -189,6 +190,12 @@ func TestGoogleOffersEachSignInWithTheProductsApp(t *testing.T) {
 	set(tokenServer)
 	read(app1, "", "app_needs_servers")
 	set("https://oauth2.googleapis.com")
+	read(app1, "product", "")
+	read(app2, "", "no_oauth_app")
+	marked = true
+	if err := s.MarkForAgents("google", "google-app", true); err != nil {
+		t.Fatal(err)
+	}
 	read(app1, "product", "")
 	read(app2, "", "no_oauth_app")
 }
@@ -212,9 +219,13 @@ func TestBuildingSignInOffersNeverOpensAnAppSecret(t *testing.T) {
 	if err := s.Allow("github", "shared", app1, true); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.MarkForAgents("github", "shared", true); err != nil {
+		t.Fatal(err)
+	}
 	s.kw = &changingKeys{KeyWrapper: s.kw, meanwhile: func() { t.Fatal("building offers opened a secret") }}
 	offers, err := s.Of(app1).SignIns([]manifest.Manifest{m})
-	if err != nil || len(offers.GetOffers()) == 0 || offers.Offers[0].App != "shared" {
+	// GitHub's servers want no app that is marked for agents, so a statement about one says nothing of its accounts.
+	if err != nil || len(offers.GetOffers()) == 0 || offers.Offers[0].App != "shared" || offers.Offers[0].ForAgents {
 		t.Fatalf("metadata offer: %s, %v", offers, err)
 	}
 }
