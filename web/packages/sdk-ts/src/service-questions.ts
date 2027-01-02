@@ -23,6 +23,12 @@ export function selectedAnswers(question: Question, selected: Readonly<Record<nu
   return answers.length ? answers : undefined;
 }
 
+/** answerBind is how a statement names the answer to each question: "service_answer.1" and so on. */
+export const answerBind = "service_answer.";
+
+/** answerWords is how a statement and the approval's record say an answer: the choice's number as the page shows it. */
+export const answerWords = (a: ServiceAnswers[number]): string => (a.action === "decline" ? "decline" : a.choice === undefined ? "accept" : `choice ${a.choice + 1}`);
+
 const hex = (bytes: Uint8Array): string => [...bytes].map((n) => n.toString(16).padStart(2, "0")).join("");
 
 async function displayedDigest(question: Question): Promise<string> {
@@ -55,6 +61,10 @@ export async function checkServiceStatement(s: Statement, question: Question, an
     } else {
       throw new Error("service question: the selected choice is unavailable");
     }
+  }
+  const named = Object.keys(s.bind).filter((k) => k.startsWith(answerBind));
+  if (s.dec !== "answer" || named.length !== answers.length || answers.some((a, i) => s.bind[`${answerBind}${i + 1}`] !== answerWords(a))) {
+    throw new Error("service question: the statement names another answer");
   }
   const raw = canonicalize({ v: 1, mode: "answer", continuation: question.continuation, question_digest: question.question_digest, answers });
   const digest = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw))));

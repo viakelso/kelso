@@ -31,13 +31,16 @@ type Problem struct {
 	DecidedBy *DecidedBy `json:"decided_by,omitempty"`
 	// ReachedService says whether a request of the refused call may have reached the service: "no" (certainly not)
 	// or "unknown". Read "", and any other value, as "unknown". Neither says that a retry is safe.
-	ReachedService string         `json:"reached_service,omitempty"`
-	RetryAfter     *int           `json:"retry_after,omitempty"`
-	CanPass        *bool          `json:"can_pass,omitempty"`  // whether the same request may succeed later as it is; nil: not said
-	FitCapS        *int           `json:"fit_cap_s,omitempty"` // limit_exceeded poll_budget(_shared): the tightest cap that fits
-	Setting        string         `json:"setting,omitempty"`   // limit_exceeded: the workspace setting that holds the limit
-	Limit          *int           `json:"limit,omitempty"`     // limit_exceeded with Setting: its value in force
-	Errors         []ProblemError `json:"errors,omitempty"`
+	ReachedService string `json:"reached_service,omitempty"`
+	// Unanswered says that the service asked a question during the call and no response to it was sent; Detail says why, and
+	// what became of the call.
+	Unanswered bool           `json:"unanswered,omitempty"`
+	RetryAfter *int           `json:"retry_after,omitempty"`
+	CanPass    *bool          `json:"can_pass,omitempty"`  // whether the same request may succeed later as it is; nil: not said
+	FitCapS    *int           `json:"fit_cap_s,omitempty"` // limit_exceeded poll_budget(_shared): the tightest cap that fits
+	Setting    string         `json:"setting,omitempty"`   // limit_exceeded: the workspace setting that holds the limit
+	Limit      *int           `json:"limit,omitempty"`     // limit_exceeded with Setting: its value in force
+	Errors     []ProblemError `json:"errors,omitempty"`
 	// Choices are the candidates of an ambiguity (account_ambiguous lists the visible connections that could
 	// run the op).
 	Choices []Choice `json:"choices,omitempty"`

@@ -731,3 +731,35 @@ func TestMigrateGivesConfirmedStopsAPlace(t *testing.T) {
 		t.Errorf("lost once an older gateway confirmed a stop: %v", got)
 	}
 }
+
+// 0107 calls the responses recorded before it answers, and leaves the approvals and refusals as they are.
+func TestMigrateCallsServiceResponsesAnswers(t *testing.T) {
+	ctx := context.Background()
+	db := emptyDB(t)
+	owner := ownerPool(t, db)
+	if _, err := store.Migrate(ctx, owner, migrationsBefore(t, "0107")); err != nil {
+		t.Fatal(err)
+	}
+	// Without the rows they refer to.
+	if _, err := db.Admin.Exec(ctx, `BEGIN; SET LOCAL session_replication_role = replica;
+		INSERT INTO approvals (workspace_id, id, call_id, requester_root, requester_leaf, chain, chain_hash, family_id, connection_id, op, tier, dh, summary, policy_version, approvers, expires_at, context)
+			SELECT 'wsp_a', id, 'call_a', 'usr_a', 'usr_a', '{usr_a}', '\x00', 'fam_a', 'con_a', 'github.issue.list@1', 'op', '\x00', '', '\x00', '{}', now(), context::jsonb
+			FROM (VALUES ('apr_question', '{"service_question": true}'), ('apr_declined', '{"service_question": true}'), ('apr_kelso', '{}')) v (id, context);
+		INSERT INTO approval_decisions (workspace_id, id, approval_id, by_principal, level, verdict) VALUES
+			('wsp_a', 'apd_1', 'apr_question', 'usr_a', 'owner', 'approve'), ('wsp_a', 'apd_2', 'apr_declined', 'usr_a', 'owner', 'deny'),
+			('wsp_a', 'apd_3', 'apr_kelso', 'usr_a', 'owner', 'approve'); COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Migrate(ctx, owner, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	var verdicts []string
+	var forced bool
+	if err := db.Admin.QueryRow(ctx, `SELECT array_agg(verdict ORDER BY id), (SELECT bool_and(relforcerowsecurity) FROM pg_class
+		WHERE oid IN ('approvals'::regclass, 'approval_decisions'::regclass)) FROM approval_decisions`).Scan(&verdicts, &forced); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(verdicts, []string{"answer", "deny", "approve"}) || !forced {
+		t.Error(verdicts, "row-level security forced", forced)
+	}
+}

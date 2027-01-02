@@ -175,6 +175,9 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		Service:   d.Connection.Connector, Rule: rule, TwoPerson: s.ruleOp(op),
 		LongRead: h.LongRead, Origin: &h.Origin,
 	}
+	if d.MCP != nil {
+		rc.Tool = d.MCP.Tool
+	}
 	if h.Service != nil {
 		rc.ServiceBrokerRun = h.Service.Question.Run
 	}

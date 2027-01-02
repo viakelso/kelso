@@ -452,7 +452,7 @@ func (s *ApprovalService) Decide(_ context.Context, p core.Principal, in core.De
 			return core.Approval{}, kelso.New(problem.PolicyDenied, "own chain")
 		}
 		switch in.Verdict {
-		case "approve":
+		case "approve", "answer":
 			if len(in.Evidence) == 0 {
 				return core.Approval{}, kelso.New(problem.StepUpRequired, "evidence")
 			}

@@ -221,7 +221,7 @@ func TestHeldWriteRunsAfterApproval(t *testing.T) {
 	r.json(&ar)
 	id := ar.Approval.Id
 	if ar.Status != gen.ApprovalRequiredStatusApprovalRequired || ar.Approval.WaitUrl != "https://gw.test/v1/approvals/"+id+"/wait" ||
-		r.h.Get("Location") != ar.Approval.WaitUrl {
+		r.h.Get("Location") != ar.Approval.WaitUrl || ar.Approval.PageUrl == nil || *ar.Approval.PageUrl != "https://gw.test/approve/"+id {
 		t.Fatalf("%s %v", r.body, r.h)
 	}
 	if len(w.router.Requests) != 0 {

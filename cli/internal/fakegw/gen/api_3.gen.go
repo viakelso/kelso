@@ -69,6 +69,8 @@ func (e ApprovalCategories) Valid() bool {
 // Valid indicates whether the value is a known member of the ApprovalDecisionsVerdict enum.
 func (e ApprovalDecisionsVerdict) Valid() bool {
 	switch e {
+	case ApprovalDecisionsVerdictAnswer:
+		return true
 	case ApprovalDecisionsVerdictApprove:
 		return true
 	case ApprovalDecisionsVerdictDeny:

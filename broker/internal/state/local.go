@@ -146,7 +146,11 @@ func (s *State) LocalEditConnection(_ context.Context, id string, e LocalEdit) (
 			}
 			next.Config, next.Fence = maps.Clone(e.Config), fence
 			if slot := s.signInMoved(tx, prev, next); slot != "" {
-				return refuse(brokerlocal.CodeInvalidObject, "slot "+slot+" holds a sign-in made at the present host: kelso-broker credential delete first, then make this change with --account ''")
+				again := "then make this change"
+				if e.Account == nil && s.accountStays(prev, next) != nil {
+					again += " with --account ''"
+				}
+				return refuse(brokerlocal.CodeInvalidObject, "slot "+slot+" holds a sign-in made for the servers it reaches now: kelso-broker credential delete first, "+again)
 			}
 			if e.Account == nil {
 				if err := s.accountStays(prev, next); err != nil {

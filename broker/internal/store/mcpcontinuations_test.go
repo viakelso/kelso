@@ -478,3 +478,29 @@ func TestOnlyAnUnansweredMCPContinuationCanBeDropped(t *testing.T) {
 		t.Fatal("the answered one changed")
 	}
 }
+
+// A question on a live session is given up through its session alone, so its id by itself frees only one without a session.
+func TestAQuestionIsGivenUpByItsIDOnlyWithoutASession(t *testing.T) {
+	const stateless = "2026-07-28"
+	s, _ := openContinuationStore(t)
+	pasted(t, s)
+	b := continuationBinding(t, s)
+	kept := putContinuation(t, s, b, []byte("waiting"))
+	given := putContinuation(t, s, b, []byte("waiting"))
+	b.Protocol, b.Run = "2025-11-25", "run-1"
+	live := putContinuation(t, s, b, []byte("waiting"))
+	for _, id := range []string{live, given} {
+		if err := s.DropMCPQuestion(id, stateless); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]bool{live: true, given: false, kept: true} {
+		c, err := s.MCPContinuation(t.Context(), con1, id)
+		if (err == nil) != want {
+			t.Errorf("live %v: kept %v, want %v", id == live, err == nil, want)
+		}
+		if err == nil {
+			c.Clear()
+		}
+	}
+}

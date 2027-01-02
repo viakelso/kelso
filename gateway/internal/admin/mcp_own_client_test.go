@@ -3,16 +3,22 @@ package admin_test
 import (
 	"encoding/base64"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/manifests"
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/github"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/routing"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/hpke"
 	"viakelso.com/kelso/pkg/manifest"
@@ -117,5 +123,36 @@ func TestAnMCPClientOfItsOwnLeavesTheConnectionAlone(t *testing.T) {
 	}
 	if got := w.get("work"); got.McpSignInSlot == nil || *got.McpSignInSlot != "mcp" || !slices.Contains(*got.CredentialSlots, "mcp_app") {
 		t.Errorf("a connection without the statement: %v, %v", got.McpSignInSlot, got.CredentialSlots)
+	}
+
+	// A connection from before the connector had those places says so, and nothing asks the broker for them.
+	if got := w.get("work"); got.UpdateFirst != nil {
+		t.Errorf("an updated connection waits for an update: %+v", got.UpdateFirst)
+	}
+	id := w.get("work").Id
+	w.broker.mu.Lock()
+	rec := w.broker.records[id]
+	rec.Slots = slices.DeleteFunc(slices.Clone(rec.Slots), func(s string) bool { return s == "mcp" || s == "mcp_app" })
+	rec.Fence = maps.Clone(rec.Fence)
+	delete(rec.Fence, "mcp")
+	w.broker.records[id] = rec
+	asked := len(w.broker.numbered)
+	w.broker.mu.Unlock()
+	obj, err := brokerlocal.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.q(func(q *store.Queries) error {
+		return routing.Reported(w.ctx, q, w.wsp, w.broker.brk, rec, obj, time.Now())
+	})
+	if got := w.get("work").UpdateFirst; got == nil || !got.Tools || !slices.Equal(got.Slots, []string{"mcp", "mcp_app"}) {
+		t.Errorf("a connection from before: %+v", got)
+	}
+	_, err = w.admin.GetSealTarget(w.as(), gen.GetSealTargetRequestObject{Connection: "work", Params: gen.GetSealTargetParams{Slot: ptr("mcp_app")}})
+	if !errors.As(err, &ke) || ke.Code != problem.Conflict || !strings.Contains(ke.Detail, "update the connector first") || !strings.Contains(ke.Detail, "kelso connections refresh work") {
+		t.Errorf("a seal target for a slot it lacks: %v", err)
+	}
+	if n := len(w.broker.numbered); n != asked {
+		t.Errorf("the broker was asked %d times", n-asked)
 	}
 }

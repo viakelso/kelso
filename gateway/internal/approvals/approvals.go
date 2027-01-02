@@ -131,10 +131,13 @@ type Config struct {
 	Passkeys            core.PasskeyKeys
 	Policy              core.PolicyEngine
 	Tokens              core.TokenService
-	Brokers             BrokerPicker
-	Audit               core.AuditLog
-	Clock               core.Clock   // default: the system clock
-	Taint               SessionTaint // optional
+	// Standing says what a family may do now, and starts no session for it; nil: a service question doesn't end with its
+	// requester's access.
+	Standing func(context.Context, core.WorkspaceID, core.FamilyID) (core.Principal, error)
+	Brokers  BrokerPicker
+	Audit    core.AuditLog
+	Clock    core.Clock   // default: the system clock
+	Taint    SessionTaint // optional
 	// Optional hooks. Taints answers the batch check with a session's current taint (nil: the taint recorded at Hold).
 	// Events receives the lifecycle as system events: approval.requested, decided, expired, executed, failed and
 	// cancelled; nil emits nothing.
@@ -203,7 +206,7 @@ type Lease interface {
 type Service struct {
 	cfg Config
 
-	expiring, cancelling jobs.Rows // the parts of Sweep
+	expiring, cancelling, withdrawing jobs.Rows // the parts of Sweep
 
 	mu              sync.Mutex
 	waiters         map[core.ApprovalID][]chan struct{}

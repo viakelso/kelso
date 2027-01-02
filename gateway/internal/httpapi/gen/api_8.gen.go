@@ -766,8 +766,11 @@ type ApprovalRequired struct {
 	Approval struct {
 		ExpiresAt Time   `json:"expires_at"`
 		Id        string `json:"id"`
-		Summary   string `json:"summary"`
-		WaitUrl   string `json:"wait_url"`
+
+		// PageUrl Kelso's page where a person decides, to pass on to them: opening it needs their sign-in and decides nothing. Absent in a managed workspace, whose people decide in the product.
+		PageUrl *string `json:"page_url,omitempty"`
+		Summary string  `json:"summary"`
+		WaitUrl string  `json:"wait_url"`
 	} `json:"approval"`
 	Call   *string                `json:"call,omitempty"`
 	Status ApprovalRequiredStatus `json:"status"`

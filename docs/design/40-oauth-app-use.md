@@ -475,6 +475,7 @@ and which slots hold a credential.
   existing kept-content check and the person's current content profile permit its exact words. Resuming the call checks
   the original actual sign-in's consent before any response or later step. The result is workspace-sealed and readable
   only by its requesting agent, through the same checks as other kept content; withdrawal withholds it without consuming it.
+  A question still open at a withdrawal is cancelled, because no answer to it could be sent.
 - **A call to come needs everything that the broker asks for**, by the first of its slots that holds a credential. That is
   decided before anybody is asked, before signing, and once more in the transaction that records a yes: somebody may have
   withdrawn in between. A no is always recorded. Of an approval from before the gateway kept what its call needs, only the

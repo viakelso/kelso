@@ -753,7 +753,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	apr, err := approvals.New(approvals.Config{Lease: g.lease, Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok,
+	apr, err := approvals.New(approvals.Config{Lease: g.lease, Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok, Standing: tok.Standing,
 		ServiceRetention: f.serviceQuestionRetention,
 		MayChangeConnection: func(ctx context.Context, p core.Principal, con core.ConnectionID) error {
 			return g.admin.MayChangeConnection(ctx, p, con)

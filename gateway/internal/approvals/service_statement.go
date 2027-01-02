@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"maps"
+	"strconv"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -65,6 +66,21 @@ func serviceRecordBinding(rec record, pending mcpwire.Pending, replyRaw []byte) 
 	rec.bh["service_question"] = [32]byte(questionHash)
 	rec.bh["service_display"] = [32]byte(displayHash)
 	rec.bh["service_answer"] = [32]byte(answerHash)
+	// What was chosen stands in the signed words themselves, by its position: the service's own words stay out of the log.
+	rec.bind = maps.Clone(rec.bind)
+	if rec.bind == nil {
+		rec.bind = map[string]string{}
+	}
+	for i, answer := range reply.Answers {
+		said := evidence.AnswerDecline
+		if answer.Action != "decline" {
+			said = evidence.AnswerAccept
+			if answer.Choice != nil {
+				said = evidence.AnswerChoice(*answer.Choice + 1)
+			}
+		}
+		rec.bind[evidence.AnswerBind+strconv.Itoa(i+1)] = said
+	}
 	return rec, nil
 }
 

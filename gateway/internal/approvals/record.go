@@ -25,8 +25,10 @@ type recordContext struct {
 	ConfMax          string           `json:"conf_max,omitempty"`
 	Floor            bool             `json:"floor,omitempty"`
 	ConnectionLabel  string           `json:"connection_label,omitempty"`
-	ConnectionOwner  core.UserID      `json:"connection_owner,omitempty"`
-	Wire             string           `json:"wire,omitempty"`
+	// Tool is the vendor MCP tool an mcp.tool call uses, in its server's words.
+	Tool            string      `json:"tool,omitempty"`
+	ConnectionOwner core.UserID `json:"connection_owner,omitempty"`
+	Wire            string      `json:"wire,omitempty"`
 	// WebSession is the web session of a requester without a token family (a user in the web UI): the re-decision
 	// at claim checks it is still live, as CheckLineage does for a family.
 	WebSession string `json:"web_session,omitempty"`
@@ -261,6 +263,9 @@ func (r record) view(decisions []store.ApprovalDecision, withPreview bool) core.
 	}
 	if r.ctx.ConnectionLabel != "" {
 		a.ConnectionLabel = dp.line("connection_label", r.ctx.ConnectionLabel)
+	}
+	if r.ctx.Tool != "" {
+		a.Tool = dp.line("tool", r.ctx.Tool)
 	}
 	for k, v := range r.bind {
 		key := dp.line("bind key", k)

@@ -624,11 +624,11 @@ func (h *Hub) RenewSource(ctx context.Context, wsp core.WorkspaceID, brk core.Br
 	return s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_SourceRenew{SourceRenew: r}})
 }
 
-// DropServiceQuestion tells the broker run that asked a live question that nobody will answer it. Best effort: another run
-// has no such question, and a broker that isn't connected or is busy keeps its place until the deadline.
+// DropServiceQuestion tells the broker that nobody will answer a question. run is the broker run that asked a live one, which no other
+// run has, and 0 for one that outlives its run. Best effort: a broker that isn't connected or is busy keeps its place until the deadline.
 func (h *Hub) DropServiceQuestion(wsp core.WorkspaceID, brk core.BrokerID, run int64, continuation string) {
 	s := h.live(wsp, brk)
-	if s == nil || run <= 0 || s.run != run || continuation == "" {
+	if s == nil || run < 0 || run > 0 && s.run != run || continuation == "" {
 		return
 	}
 	select {

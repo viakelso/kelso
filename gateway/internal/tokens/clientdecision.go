@@ -28,6 +28,7 @@ const ClientDecisionType = "kelso-approval+jwt"
 // Decisions a client signs.
 const (
 	ClientApprove = "approve"
+	ClientAnswer  = "answer" // the response to a service's own question that the statement names
 	ClientReject  = "reject"
 )
 
@@ -122,7 +123,7 @@ func ParseClientDecision(compact string) (*ClientDecision, error) {
 		return nil, ErrDecisionClaims
 	case st == nil && c.Decision != ClientReject: // a reject may name no statement: kelso builds none for a request too large to approve
 		return nil, ErrDecisionClaims
-	case c.Decision != ClientApprove && c.Decision != ClientReject:
+	case c.Decision != ClientApprove && c.Decision != ClientAnswer && c.Decision != ClientReject:
 		return nil, ErrDecisionClaims
 	case !clientIdent(c.Jti) || len(c.Jti) > maxDecisionJTI || c.Iat == nil || c.Exp == nil:
 		return nil, ErrDecisionClaims

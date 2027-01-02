@@ -113,6 +113,27 @@ func (a *Admin) credentialSlots(c store.Connection) []string {
 	return manifest.UsedSlots(*m, configOf(c))
 }
 
+// updateFirst says what of c's connector works only once the connection is updated to its present version (refresh.go):
+// the credential slots that version has and the broker's record of c doesn't, and the tools of its MCP servers if their
+// sign-in is one of them. Nil when nothing waits, or when the record isn't known.
+func (a *Admin) updateFirst(c store.Connection) *gen.ConnectionUpdateFirst {
+	m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
+	if !ok || !recordKnown(c) {
+		return nil
+	}
+	rec, err := current(c)
+	if err != nil {
+		return nil
+	}
+	lacks := func(slot string) bool { return !slices.Contains(rec.Slots, slot) }
+	slots := slices.DeleteFunc(slices.Clone(manifest.UsedSlots(*m, rec.Config)), func(s string) bool { return !lacks(s) })
+	tools := len(m.MCP) > 0 && !slices.ContainsFunc(m.MCP, func(s manifest.MCP) bool { return !lacks(s.SlotFor(rec.Config)) })
+	if len(slots) == 0 && !tools {
+		return nil
+	}
+	return &gen.ConnectionUpdateFirst{Slots: slots, Tools: tools}
+}
+
 // configOf is c's config, nil without one.
 func configOf(c store.Connection) map[string]string {
 	if config, _ := connectionConfig(c); config != nil {
@@ -297,6 +318,7 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 	if s := a.ownMCPSlot(c); s != "" && v.CredentialSlots != nil && slices.Contains(*v.CredentialSlots, s) {
 		v.McpSignInSlot = ptr(s)
 	}
+	v.UpdateFirst = a.updateFirst(c)
 	v.Setup = a.setupGuide(c)
 	v.Config, v.Fence = connectionConfig(c)
 	if c.BrokerID != nil {

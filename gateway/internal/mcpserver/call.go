@@ -112,7 +112,7 @@ func (sess *session) callResult(ctx context.Context, resp pipeline.CallResponse,
 		if resp.Approval == nil {
 			return sess.errorResult(ctx, kelso.Wrap(problem.Internal, errors.New("held without an approval"), ""))
 		}
-		return approvalRequired(string(resp.Call), *resp.Approval, decisionOf(resp.Decision, resp.DH, false), account)
+		return sess.approvalRequired(string(resp.Call), *resp.Approval, decisionOf(resp.Decision, resp.DH, false), account)
 	}
 	if resp.Internal != nil {
 		return internalResult(resp) // release.go
@@ -150,7 +150,7 @@ func (sess *session) callResult(ctx context.Context, resp pipeline.CallResponse,
 
 // approvalRequired is the result of a held call (08 Agent experience, 24 What agents see about approvals): not an
 // error, and the text says to wait, never to call again (a second call would ask for a second approval).
-func approvalRequired(call string, a core.Approval, decision, account map[string]any) *mcp.CallToolResult {
+func (sess *session) approvalRequired(call string, a core.Approval, decision, account map[string]any) *mcp.CallToolResult {
 	out := map[string]any{"status": pipeline.StatusApprovalRequired, "approval_id": string(a.ID), "summary": a.Summary,
 		"expires_at": a.ExpiresAt.UTC().Format(time.RFC3339)}
 	if call != "" {
@@ -162,13 +162,26 @@ func approvalRequired(call string, a core.Approval, decision, account map[string
 	if account != nil {
 		out["account"] = account
 	}
-	return structured(out, heldText(a))
+	page := core.ApprovalPage(sess.s.origin, sess.p, a.ID)
+	if page != "" {
+		out["page_url"] = page
+	}
+	return structured(out, heldText(a, page))
 }
 
 // heldText is what a held call says to the agent.
-func heldText(a core.Approval) string {
+func heldText(a core.Approval, page string) string {
+	where := ""
+	if page != "" {
+		where = "Tell the person that they decide at " + page + ". "
+	}
+	if a.Kind == "service" {
+		return "The service asks a person something before it goes on with this call: approval " + string(a.ID) + " (‘" +
+			cleanText(a.Summary, maxText) + "’). This is not an error, and the call is not finished. Do not call the tool again: that " +
+			"would begin it anew. " + where + "Call " + ToolApprovalWait + " with approval_id " + string(a.ID) + " to wait for the response and get the result."
+	}
 	return "Held for a person's approval " + string(a.ID) + " (‘" + cleanText(a.Summary, maxText) + "’). This is " +
-		"not an error and the call has not run. Do not call the tool again: that would ask for a second approval. " +
+		"not an error and the call has not run. Do not call the tool again: that would ask for a second approval. " + where +
 		"Call " + ToolApprovalWait + " with approval_id " + string(a.ID) + " to wait for the decision and get the result."
 }
 
@@ -384,6 +397,7 @@ func (sess *session) wait(ctx context.Context, req *mcp.CallToolRequest) *mcp.Ca
 // raised, once.
 func (sess *session) waited(ctx context.Context, w pipeline.Waited) *mcp.CallToolResult {
 	ap := w.Approval
+	ap.Status = ap.CallStatus()
 	switch ap.Status {
 	case core.ApprovalPending, core.ApprovalApproved, core.ApprovalExecuting:
 		out := map[string]any{"status": "approval_pending", "approval_id": string(ap.ID),

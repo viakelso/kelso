@@ -155,6 +155,8 @@ A held call is followed to where its approval is now, so the answer moves from `
 ```
 
 `202` with `{"status": "approval_required", "approval": {...}}` when held ([08](08-approvals.md#agent-experience)).
+`approval.page_url` is kelso's page where a person decides, to pass on to them. Opening it needs their sign-in and decides
+nothing. A managed workspace has none: its people decide in the product.
 
 ### Errors
 
@@ -193,6 +195,10 @@ connection or an operation the caller can't see must not be told from one that d
 `Idempotency-Key` names the layer without the rule and without `caller`. A problem without it isn't the refusal of one of
 these limits, or doesn't say; a missing scope or role is named in `detail`. The MCP text and the CLI's hint are made from
 it. Values may be added.
+
+`unanswered: true` says that the service asked a question in the middle of the call and no response to it was sent. With
+`unknown_outcome` the service had begun the call, which may have had an effect; with another code it was waiting for the
+response and hadn't carried the request out. `detail` says why.
 
 `reached_service` says whether a request of the refused call may have reached the service:
 

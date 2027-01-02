@@ -18,11 +18,12 @@ approval-statement = {
   root: tstr, ch: bstr .size 32,  ; requester chain root and chain hash, equal to the grant's chain
   dh: bstr .size 32,              ; descriptor hash
   ? rh: bstr .size 32,            ; exact write request, for wire:single ops
-  bind: { * tstr => tstr },       ; route parameters (path, query) every request must carry
+  bind: { * tstr => tstr },       ; route parameters (path, query) every request must carry; for an answer also
+                                  ; service_answer.1, .2, …: "choice 1", "choice 2", … or "accept" or "decline"
   ? bh: { * tstr => bstr .size 32 },  ; JSON pointer into the request body => SHA-256(JCS(value))
   n: uint,                        ; grants this approval may authorise (1 for wire:single)
   ? floor: true,                  ; ADR-0027 §7: a floor action; absent otherwise, never false
-  dec: "approve"
+  dec: "approve" / "answer"       ; answer: a person's response to a service's own question, never in a batch
 }
 
 approval-batch = { v: 2, items: [+ approval-statement] }

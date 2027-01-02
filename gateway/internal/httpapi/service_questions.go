@@ -42,3 +42,14 @@ func genServiceQuestion(v core.ServiceQuestionView) *gen.ServiceQuestionView {
 	}
 	return out
 }
+
+func genServiceAnswers(in []mcpwire.Answer) *gen.ServiceQuestionAnswers {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(gen.ServiceQuestionAnswers, len(in))
+	for i, a := range in {
+		out[i].Action, out[i].Choice = gen.ServiceQuestionAnswersAction(a.Action), a.Choice
+	}
+	return &out
+}

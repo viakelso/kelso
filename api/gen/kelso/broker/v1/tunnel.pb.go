@@ -2148,8 +2148,8 @@ func (x *ServiceQuestionEnd) GetReason() ServiceQuestionEnd_Reason {
 	return ServiceQuestionEnd_REASON_UNSPECIFIED
 }
 
-// A live question this session's broker run asked and the gateway gave up. Best effort, sent once; the broker frees what
-// it holds for it and sends no ServiceQuestionEnd. One that isn't waiting changes nothing.
+// A question the gateway gave up: a live one goes only to the broker run that asked it. Best effort, sent once; the broker frees
+// what it holds for it and sends no ServiceQuestionEnd. One that isn't waiting changes nothing.
 type ServiceQuestionDrop struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Continuation  string                 `protobuf:"bytes,1,opt,name=continuation,proto3" json:"continuation,omitempty"`

@@ -313,7 +313,11 @@ func (w *world) evidence(p core.Principal, key *webauthntest.Key, sts core.State
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return core.DecisionInput{IDs: list, Verdict: approvals.VerdictApprove, ChallengeID: sts.ChallengeID, Evidence: ev,
+	verdict := approvals.VerdictApprove
+	if st, err := evidence.DecodeStatement(sts.Statement); err == nil {
+		verdict = st.Dec
+	}
+	return core.DecisionInput{IDs: list, Verdict: verdict, ChallengeID: sts.ChallengeID, Evidence: ev,
 		PreviewSeen: true, PreviewMS: 1200}
 }
 

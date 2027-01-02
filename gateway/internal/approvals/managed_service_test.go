@@ -14,7 +14,7 @@ func TestAProductsActKeyAnswersOnlyItsPersonsExactServiceQuestion(t *testing.T) 
 		verdict  string
 		name     string
 		position int
-	}{{"approve", "one-time", 1}, {"approve", "lasting", 2}, {"reject", "one-time", 1}, {"reject", "lasting", 2}} {
+	}{{"answer", "one-time", 1}, {"answer", "lasting", 2}, {"reject", "one-time", 1}, {"reject", "lasting", 2}} {
 		t.Run(choice.verdict+" "+choice.name, func(t *testing.T) {
 			verdict := choice.verdict
 			w, h := serviceWorld(t)
@@ -65,7 +65,7 @@ func TestAProductsActKeyAnswersOnlyItsPersonsExactServiceQuestion(t *testing.T) 
 				t.Fatal("product decision lost its exact answer", err)
 			}
 			answer := reply.Answers[0]
-			if verdict == "approve" && (answer.Action != "accept" || answer.Choice == nil || *answer.Choice != one) {
+			if verdict == "answer" && (answer.Action != "accept" || answer.Choice == nil || *answer.Choice != one) {
 				t.Fatal("product's selected position changed")
 			}
 			if verdict == "reject" && (answer.Action != "decline" || answer.Choice != nil || !claimed.Declined) {

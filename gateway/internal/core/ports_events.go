@@ -936,7 +936,7 @@ type ClientDecision struct {
 	Spend         func(context.Context) error
 	App           AppID
 	JWS           string    // the compact JWS as received
-	Decision      string    // approve | reject
+	Decision      string    // approve | answer | reject
 	StatementHash []byte    // SHA-256 of the statement bytes; nil for a reject that names no statement
 	AMR           []string  // step-up methods
 	AuthTime      time.Time // zero for a step-up of none

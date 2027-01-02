@@ -36,7 +36,8 @@ export interface Statement {
   n: number;
   /** ADR-0027 §7: the statement is a floor action's. Absent otherwise, never false. */
   floor?: true;
-  dec: "approve";
+  /** An approval, or a person's answer to a service's own question: its bind then names what was chosen. */
+  dec: "approve" | "answer";
 }
 
 /** Decoded is a single statement or a batch, with its items in signing order. */
@@ -67,7 +68,9 @@ export function decodeStatement(st: Uint8Array<ArrayBuffer>): Decoded {
     const items = m.get("items");
     if (!Array.isArray(items) || items.length === 0) throw new StatementError("batch items must be a non-empty array");
     if (items.length > 20) throw new StatementError("batch has more than 20 items");
-    return { kind: "batch", items: items.map((x, i) => statementFrom(asMap(x, `items[${i}]`))) };
+    const out = items.map((x, i) => statementFrom(asMap(x, `items[${i}]`)));
+    if (out.some((s) => s.dec === "answer")) throw new StatementError("an answer to a service is signed on its own, never in a batch");
+    return { kind: "batch", items: out };
   }
   return { kind: "statement", items: [statementFrom(m)] };
 }
@@ -75,7 +78,8 @@ export function decodeStatement(st: Uint8Array<ArrayBuffer>): Decoded {
 function statementFrom(m: CBORMap): Statement {
   for (const k of m.keys()) if (!statementKeys.has(k)) throw new StatementError(`unknown field ${JSON.stringify(k)}`);
   if (m.get("v") !== 2) throw new StatementError("version is not 2");
-  if (m.get("dec") !== "approve") throw new StatementError('dec is not "approve"');
+  const dec = m.get("dec");
+  if (dec !== "approve" && dec !== "answer") throw new StatementError('dec is not "approve" or "answer"');
   const iat = uint(m, "iat");
   const exp = uint(m, "exp");
   if (exp < iat || exp - iat > maxLifetimeSeconds) throw new StatementError("exp - iat outside 0..600");
@@ -106,7 +110,7 @@ function statementFrom(m: CBORMap): Statement {
     dh: bytes(m, "dh", 32),
     bind,
     n: uint(m, "n"),
-    dec: "approve",
+    dec,
   };
   if (m.has("rh")) s.rh = bytes(m, "rh", 32);
   if (m.has("floor")) {

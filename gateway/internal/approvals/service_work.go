@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -118,8 +117,6 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 			if e != nil || hashErr != nil || !bytes.Equal(digest, answer.AnswerDigest) || held.Pending.CheckAnswer(reply) != nil {
 				return internal("service response recovery binding", errBadRecord)
 			}
-		} else {
-			out.Refusal = kelso.New(problem.ApprovalClosed, "the service question ended without a response; nothing was sent")
 		}
 		next := row
 		next.Status, next.Executor, next.Version, next.DropAt = "executing", &holder, row.Version+1, s.now().Add(s.serviceRetention())
@@ -155,22 +152,15 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 	}
 	descriptor, decision, err := s.redecide(ctx, rec, held.Call, s.now(), nil)
 	if err != nil {
-		if no := (*runRefusal)(nil); errors.As(err, &no) {
-			err = no.cause
-		}
-		out.Refusal = err
+		out.Refusal = refusalCause(err)
 	}
-	if st := rec.status(); out.Live && !out.Recover && (st == core.ApprovalUnknown || st == core.ApprovalExpired) {
-		// The service stopped waiting. What has changed in kelso since isn't why.
-		out.Refusal = unansweredLive(rec)
+	if !out.Recover { // it ended before anyone's response was on its way; what has changed in kelso since isn't why
+		out.Refusal = endedUnanswered(rec)
 	}
 	out.Claimed = core.Claimed{Approval: rec.view(nil, true), Descriptor: descriptor, Decision: decision, Input: held.Call.Input, RH: rec.row.Rh,
 		Again: func(ctx context.Context, conn core.ConnectionNow) (core.Principal, error) {
 			d, _, e := s.redecide(ctx, rec, held.Call, s.now(), conn)
-			if no := (*runRefusal)(nil); errors.As(e, &no) {
-				e = no.cause
-			}
-			return d.Principal, e
+			return d.Principal, refusalCause(e)
 		}}
 	return out, nil
 }

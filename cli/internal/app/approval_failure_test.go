@@ -47,6 +47,40 @@ func TestApprovalFailureReason(t *testing.T) {
 	}
 }
 
+// A call that a service's question held has its own outcome, whatever became of the question, and says so without guessing.
+func TestQuestionedCallOutcome(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	const apr = "apr_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	kind := gen.ApprovalKindService
+	detail := "The access was removed. No response to the service's question was sent, so the call stopped there."
+	for _, tc := range []struct {
+		status  gen.ApprovalStatus
+		service gen.ApprovalServiceStatus
+		exit    int
+		says    string
+	}{
+		{gen.ApprovalStatusDenied, gen.ApprovalServiceStatusCompleted, 0, ""},
+		{gen.ApprovalStatusCancelled, gen.ApprovalServiceStatusRefused, clierr.ExitOther, detail},
+		{gen.ApprovalStatusExpired, gen.ApprovalServiceStatusUnknown, clierr.ExitUnknownOutcome, detail},
+	} {
+		a := approval(apr, "Send the message")
+		a.Kind, a.Status, a.ServiceStatus = &kind, tc.status, &tc.service
+		w := gen.ApprovalWait{}
+		if tc.says != "" {
+			a.ServiceDetail = &detail
+		} else {
+			w.Result = &gen.CallResult{Call: "call_1", Status: gen.CallResultStatusOk, Data: map[string]any{"said": "no"}}
+		}
+		w.Approval = *a
+		h.g.WaitResult[apr] = w
+		r := h.run("approvals", "wait", apr)
+		if r.code != tc.exit || !strings.Contains(r.err, tc.says) || strings.Contains(r.err, clierr.CheckFirst) {
+			t.Errorf("%s, %s: exit %d: %s", tc.status, tc.service, r.code, r.err)
+		}
+	}
+}
+
 // kelso approvals wait --json prints exactly one JSON document on stdout on every terminal path, and an
 // executed approval's document carries the call's result (the object the held write made); diagnostics go to stderr.
 func TestApprovalsWaitOneDocument(t *testing.T) {

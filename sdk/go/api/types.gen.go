@@ -223,6 +223,7 @@ func (e ApprovalCategories) Valid() bool {
 
 // Defines values for ApprovalDecisionsVerdict.
 const (
+	ApprovalDecisionsVerdictAnswer  ApprovalDecisionsVerdict = "answer"
 	ApprovalDecisionsVerdictApprove ApprovalDecisionsVerdict = "approve"
 	ApprovalDecisionsVerdictDeny    ApprovalDecisionsVerdict = "deny"
 )
@@ -230,6 +231,8 @@ const (
 // Valid indicates whether the value is a known member of the ApprovalDecisionsVerdict enum.
 func (e ApprovalDecisionsVerdict) Valid() bool {
 	switch e {
+	case ApprovalDecisionsVerdictAnswer:
+		return true
 	case ApprovalDecisionsVerdictApprove:
 		return true
 	case ApprovalDecisionsVerdictDeny:
@@ -334,6 +337,7 @@ func (e ApprovalTier) Valid() bool {
 
 // Defines values for ApprovalDecisionInputVerdict.
 const (
+	ApprovalDecisionInputVerdictAnswer  ApprovalDecisionInputVerdict = "answer"
 	ApprovalDecisionInputVerdictApprove ApprovalDecisionInputVerdict = "approve"
 	ApprovalDecisionInputVerdictDeny    ApprovalDecisionInputVerdict = "deny"
 )
@@ -341,6 +345,8 @@ const (
 // Valid indicates whether the value is a known member of the ApprovalDecisionInputVerdict enum.
 func (e ApprovalDecisionInputVerdict) Valid() bool {
 	switch e {
+	case ApprovalDecisionInputVerdictAnswer:
+		return true
 	case ApprovalDecisionInputVerdictApprove:
 		return true
 	case ApprovalDecisionInputVerdictDeny:
@@ -4993,6 +4999,7 @@ func (e CreateAgentLoginJSONBodyResources) Valid() bool {
 
 // Defines values for DecideApprovalBatchJSONBodyVerdict.
 const (
+	DecideApprovalBatchJSONBodyVerdictAnswer  DecideApprovalBatchJSONBodyVerdict = "answer"
 	DecideApprovalBatchJSONBodyVerdictApprove DecideApprovalBatchJSONBodyVerdict = "approve"
 	DecideApprovalBatchJSONBodyVerdictDeny    DecideApprovalBatchJSONBodyVerdict = "deny"
 )
@@ -5000,6 +5007,8 @@ const (
 // Valid indicates whether the value is a known member of the DecideApprovalBatchJSONBodyVerdict enum.
 func (e DecideApprovalBatchJSONBodyVerdict) Valid() bool {
 	switch e {
+	case DecideApprovalBatchJSONBodyVerdictAnswer:
+		return true
 	case DecideApprovalBatchJSONBodyVerdictApprove:
 		return true
 	case DecideApprovalBatchJSONBodyVerdictDeny:
@@ -5647,12 +5656,17 @@ type Approval struct {
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
 		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
-		ActingUser *ActingUser              `json:"acting_user,omitempty"`
-		At         Time                     `json:"at"`
-		By         string                   `json:"by"`
-		Comment    *string                  `json:"comment,omitempty"`
-		Level      *Level                   `json:"level,omitempty"`
-		Verdict    ApprovalDecisionsVerdict `json:"verdict"`
+		ActingUser *ActingUser `json:"acting_user,omitempty"`
+		At         Time        `json:"at"`
+		By         string      `json:"by"`
+		Comment    *string     `json:"comment,omitempty"`
+		Level      *Level      `json:"level,omitempty"`
+
+		// ServiceAnswers What was chosen in answer to the service's question, as the person signed it. Only for who may decide the approval.
+		ServiceAnswers *ServiceQuestionAnswers `json:"service_answers,omitempty"`
+
+		// Verdict answer: the person chose a response to a service's own question, which may itself say no.
+		Verdict ApprovalDecisionsVerdict `json:"verdict"`
 
 		// ViaApp The client app that decided for the person with a signed decision (35 Client approvals).
 		ViaApp *string `json:"via_app,omitempty"`
@@ -5722,7 +5736,7 @@ type Approval struct {
 	// ServiceDetail A value-free explanation for the person and requester; never service text or a result.
 	ServiceDetail *string `json:"service_detail,omitempty"`
 
-	// ServiceQuestion The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+	// ServiceQuestion The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported.
 	ServiceQuestion *ServiceQuestionView `json:"service_question,omitempty"`
 
 	// ServiceStatus The interrupted call's outcome, separate from the person's approval or denial. Unknown never means failed.
@@ -5740,6 +5754,9 @@ type Approval struct {
 	Target string       `json:"target"`
 	Tier   ApprovalTier `json:"tier"`
 
+	// Tool The vendor MCP tool an mcp.tool call uses, in its server's words: untrusted text, display-escaped. Absent for another operation.
+	Tool *string `json:"tool,omitempty"`
+
 	// Withheld Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential.
 	Withheld *Withheld `json:"withheld,omitempty"`
 }
@@ -5750,7 +5767,7 @@ type ApprovalAction string
 // ApprovalCategories defines model for Approval.Categories.
 type ApprovalCategories string
 
-// ApprovalDecisionsVerdict defines model for Approval.Decisions.Verdict.
+// ApprovalDecisionsVerdict answer: the person chose a response to a service's own question, which may itself say no.
 type ApprovalDecisionsVerdict string
 
 // ApprovalKind A service's own question; absent for kelso's own approval.
@@ -5770,17 +5787,19 @@ type ApprovalDecisionInput struct {
 	ChallengeId *string `json:"challenge_id,omitempty"`
 	Comment     *string `json:"comment,omitempty"`
 
-	// Credential AuthenticationResponseJSON over the statement's challenge (approve only).
+	// Credential AuthenticationResponseJSON over the statement's challenge (approve and answer).
 	Credential *JSONObject `json:"credential,omitempty"`
 
 	// Method Upstream when challenge_id names a challenge the upstream callback confirmed (then credential is absent, or carries the passkey half of a floor action).
-	Method        *ConfirmMethod               `json:"method,omitempty"`
-	PreviewMs     *int                         `json:"preview_ms,omitempty"`
-	PreviewOpened *bool                        `json:"preview_opened,omitempty"`
-	Verdict       ApprovalDecisionInputVerdict `json:"verdict"`
+	Method        *ConfirmMethod `json:"method,omitempty"`
+	PreviewMs     *int           `json:"preview_ms,omitempty"`
+	PreviewOpened *bool          `json:"preview_opened,omitempty"`
+
+	// Verdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+	Verdict ApprovalDecisionInputVerdict `json:"verdict"`
 }
 
-// ApprovalDecisionInputVerdict defines model for ApprovalDecisionInput.Verdict.
+// ApprovalDecisionInputVerdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
 type ApprovalDecisionInputVerdict string
 
 // ApprovalEvidence defines model for ApprovalEvidence.
@@ -5884,8 +5903,11 @@ type ApprovalRequired struct {
 	Approval struct {
 		ExpiresAt Time   `json:"expires_at"`
 		Id        string `json:"id"`
-		Summary   string `json:"summary"`
-		WaitUrl   string `json:"wait_url"`
+
+		// PageUrl Kelso's page where a person decides, to pass on to them: opening it needs their sign-in and decides nothing. Absent in a managed workspace, whose people decide in the product.
+		PageUrl *string `json:"page_url,omitempty"`
+		Summary string  `json:"summary"`
+		WaitUrl string  `json:"wait_url"`
 	} `json:"approval"`
 	Call   *string                `json:"call,omitempty"`
 	Status ApprovalRequiredStatus `json:"status"`
@@ -7360,7 +7382,7 @@ type Connection struct {
 	// ManagementMode How much of the broker the gateway may manage, as the connected broker reports it (set only on its host: kelso-broker manage set; docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md). remote: the gateway creates connections and sets credentials; confirmed: every connection it creates needs an owner's passkey confirmation; local: it may only narrow, disable and re-authorise the account a connection already pins. A mode this gateway doesn't know is shown as local. Absent while the broker isn't connected.
 	ManagementMode *BrokerManagementMode `json:"management_mode,omitempty"`
 
-	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise.
+	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"); update_first lists it while the connection doesn't have it yet. Signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise.
 	McpSignInSlot *string `json:"mcp_sign_in_slot,omitempty"`
 
 	// NoAccess On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise.
@@ -7394,6 +7416,9 @@ type Connection struct {
 
 	// StoredCeiling The broker ceiling (api/cddl/broker-local.cddl).
 	StoredCeiling *Ceiling `json:"stored_ceiling,omitempty"`
+
+	// UpdateFirst What the connector's present version has and this connection can't use before it is updated to it (refreshConnection). Absent when nothing waits for that, or when the gateway doesn't have the broker's record.
+	UpdateFirst *ConnectionUpdateFirst `json:"update_first,omitempty"`
 }
 
 // ConnectionAccountKind Chat actors: the account's kind from the identity probe (a person's or a bot's token); absent when the connector doesn't say, which counts as a person.
@@ -7845,6 +7870,15 @@ type ConnectionState string
 
 // ConnectionStatus defines model for ConnectionStatus.
 type ConnectionStatus string
+
+// ConnectionUpdateFirst What the connector's present version has and this connection can't use before it is updated to it (refreshConnection). Absent when nothing waits for that, or when the gateway doesn't have the broker's record.
+type ConnectionUpdateFirst struct {
+	// Slots The credential slots that are missing. A credential or a sign-in for one is a conflict until the update.
+	Slots []string `json:"slots"`
+
+	// Tools The tools of the connector's MCP servers wait too: their sign-in is in a missing slot.
+	Tools bool `json:"tools"`
+}
 
 // ConnectorConfigField defines model for ConnectorConfigField.
 type ConnectorConfigField struct {
@@ -10217,6 +10251,9 @@ type Problem struct {
 
 	// Type https://viakelso.com/errors/<code>
 	Type string `json:"type"`
+
+	// Unanswered true: the service asked a question during the call, and no response to it was sent. With unknown_outcome the service had begun the call, which may have had an effect; with any other code it was waiting for the response and had not carried the request out. Anything the call did before the question stays done. The detail says why nothing was sent. Absent otherwise.
+	Unanswered *bool `json:"unanswered,omitempty"`
 }
 
 // ProblemReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, one refused before its Idempotency-Key was looked at or for its DPoP proof, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
@@ -10622,7 +10659,7 @@ type ServiceQuestionForm struct {
 	Title   *string `json:"title,omitempty"`
 }
 
-// ServiceQuestionView The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+// ServiceQuestionView The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported.
 type ServiceQuestionView struct {
 	// Continuation The broker's local question identifier, never the service's opaque continuation state.
 	Continuation string `json:"continuation"`
@@ -12343,14 +12380,16 @@ type DecideApprovalBatchJSONBody struct {
 	ChallengeId *string  `json:"challenge_id,omitempty"`
 	Comment     *string  `json:"comment,omitempty"`
 
-	// Credential AuthenticationResponseJSON over the statement's challenge (approve only).
+	// Credential AuthenticationResponseJSON over the statement's challenge (approve and answer).
 	Credential *JSONObject `json:"credential,omitempty"`
 
 	// Method Upstream when challenge_id names a challenge the upstream callback confirmed (then credential is absent, or carries the passkey half of a floor action).
-	Method        *ConfirmMethod                     `json:"method,omitempty"`
-	PreviewMs     *int                               `json:"preview_ms,omitempty"`
-	PreviewOpened *bool                              `json:"preview_opened,omitempty"`
-	Verdict       DecideApprovalBatchJSONBodyVerdict `json:"verdict"`
+	Method        *ConfirmMethod `json:"method,omitempty"`
+	PreviewMs     *int           `json:"preview_ms,omitempty"`
+	PreviewOpened *bool          `json:"preview_opened,omitempty"`
+
+	// Verdict answer sends the response chosen in buildApprovalStatement or buildClientApprovalStatement to a service's own question (kind service), which is never approved; any other approval is never answered. deny declines either.
+	Verdict DecideApprovalBatchJSONBodyVerdict `json:"verdict"`
 }
 
 // DecideApprovalBatchJSONBodyVerdict defines model for DecideApprovalBatchJSONBody.Verdict.

@@ -1942,8 +1942,8 @@ type ClientInterface interface {
 	//
 	// decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 	// whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
-	// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve,
+	// answer for a service's own question, or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 	// the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 	// with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 	// under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -1962,8 +1962,8 @@ type ClientInterface interface {
 	//
 	// decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 	// whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
-	// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+	// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve,
+	// answer for a service's own question, or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 	// the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 	// with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 	// under the floor or human_only a step-up other than none), the statement (built by this app for this
@@ -2014,14 +2014,14 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
 	BuildClientApprovalStatement(ctx context.Context, approval ApprovalPath, body BuildClientApprovalStatementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DecideApprovalWithBody Approve with a passkey assertion over the statement, or deny.
+	// DecideApprovalWithBody Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/approvals/{approval}/decision (the `DecideApproval` operationId).
 	DecideApprovalWithBody(ctx context.Context, approval ApprovalPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DecideApproval Approve with a passkey assertion over the statement, or deny.
+	// DecideApproval Approve, or answer a service's question, with a passkey assertion over the statement, or deny.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -4208,8 +4208,8 @@ func (c *Client) DecideApprovalBatch(ctx context.Context, body DecideApprovalBat
 //
 // decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 // whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
-// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve,
+// answer for a service's own question, or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 // the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 // with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 // under the floor or human_only a step-up other than none), the statement (built by this app for this

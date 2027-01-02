@@ -146,4 +146,15 @@ func TestConfigChangeKeepsASignInOnItsServers(t *testing.T) {
 			t.Errorf("another %s: %v, want %q", tc.field, err, tc.want)
 		}
 	}
+	// Only a change that takes the pinned account to another instance needs the account named anew.
+	if _, err := e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Account: ptr("1")}); err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string]bool{"host": true, "files": false} {
+		_, err := e.st.LocalEditConnection(ctx, rec.ID, state.LocalEdit{Config: config(field, "other.example.org")})
+		why := state.ReasonOf(err)
+		if !strings.Contains(why, "credential delete first") || strings.Contains(why, "--account ''") != want {
+			t.Errorf("another %s: %q, want the account named: %v", field, why, want)
+		}
+	}
 }

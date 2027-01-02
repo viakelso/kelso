@@ -158,6 +158,31 @@ func TestServiceQuestionContinuesOnceAndRetainsItsResult(t *testing.T) {
 	}
 }
 
+// A question that isn't bound to a session keeps its place until the gateway gives it up. One that was answered keeps its result.
+func TestAQuestionTheGatewayGivesUpFreesItsPlaceWithoutASession(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 24*time.Hour)
+	continued := questionService(t, w, "Allow?", nil)
+	con, tool, args := w.cons["allow"], fakes.MCPToolWrite, `{"title":"synthetic"}`
+	pin := w.toolHash(tool)
+	given, answered := heldQuestion(t, w, con, tool, manifest.KindWrite, pin, args), heldQuestion(t, w, con, tool, manifest.KindWrite, pin, args)
+	expectStatus(t, w.answerQuestion(con, tool, manifest.KindWrite, pin, args, selected(answered, false), nil), brokerv1.ExecResult_OK, "")
+	for _, id := range []string{strings.Repeat("0", 32), answered.Continuation} {
+		w.harness.exec.DropServiceQuestion(id)
+		if n := w.keptQuestions(con); n != 2 {
+			t.Fatal("another question or a kept result was dropped", n)
+		}
+	}
+	w.harness.exec.DropServiceQuestion(given.Continuation)
+	if n := w.keptQuestions(con); n != 1 {
+		t.Fatal("the question kept its place", n)
+	}
+	before := w.out.count()
+	if r := w.answerQuestion(con, tool, manifest.KindWrite, pin, args, selected(given, false), nil); r.Frame.GetStatus() == brokerv1.ExecResult_OK || w.out.count() != before || continued.Load() != 1 {
+		t.Fatal("a dropped question took an answer", r.Frame.GetStatus())
+	}
+}
+
 // Losing the result after the service executed leaves the durable claim unknown, including for a read. Neither a
 // duplicate answer nor a result lookup may send it again merely to find out what happened.
 func TestAServiceAnswerWithNoKnownResultIsNotRepeated(t *testing.T) {
@@ -178,7 +203,13 @@ func TestAServiceAnswerWithNoKnownResultIsNotRepeated(t *testing.T) {
 			p := heldQuestion(t, w, con, tool, kind, pin, args)
 			r := selected(p, false)
 			fail.Store(true)
+			service := w.out.answer
+			w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) { // a gateway without the path connects meanwhile
+				w.harness.exec.SetServiceQuestions(0, 0)
+				return service(c, secret)
+			}
 			expectStatus(t, w.answerQuestion(con, tool, kind, pin, args, r, nil), brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError)
+			w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 0)
 			before := w.out.count()
 			expectStatus(t, w.answerQuestion(con, tool, kind, pin, args, r, nil), brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError)
 			if continued.Load() != 1 || w.out.count() != before || w.env.GitHubMCP.CallCount(tool) != 1 {

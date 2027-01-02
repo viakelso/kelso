@@ -5121,8 +5121,8 @@ func (c *ClientWithResponses) CancelApprovalWithResponse(ctx context.Context, ap
 //
 // decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
 // whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
-// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
+// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve,
+// answer for a service's own question, or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
 // the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
 // with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
 // under the floor or human_only a step-up other than none), the statement (built by this app for this

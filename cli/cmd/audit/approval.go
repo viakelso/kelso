@@ -39,15 +39,17 @@ func uncovered(b tlog.ApprovalBundle, size uint64) bool {
 
 // Decision is one verified approval decision, for display.
 type Decision struct {
-	Seq        uint64 `json:"seq"`
-	Decider    string `json:"decider"`
-	Decision   string `json:"decision"`
-	Method     string `json:"method"`          // MethodPasskey, MethodUpstream, MethodBoth or MethodClient: what confirmed it
-	Floor      bool   `json:"floor,omitempty"` // the decision entry marks a floor action
-	Passkey    uint64 `json:"passkey_entry"`   // the passkey.registered entry the assertion verified against
-	Credential string `json:"credential_id"`   // base64url
-	UV         bool   `json:"user_verified"`
-	SignCount  uint32 `json:"sign_count"`
+	Seq      uint64 `json:"seq"`
+	Decider  string `json:"decider"`
+	Decision string `json:"decision"`
+	// ServiceAnswers is what an answer to a service's question says was chosen, one member for each question.
+	ServiceAnswers []string `json:"service_answers,omitempty"`
+	Method         string   `json:"method"`          // MethodPasskey, MethodUpstream, MethodBoth or MethodClient: what confirmed it
+	Floor          bool     `json:"floor,omitempty"` // the decision entry marks a floor action
+	Passkey        uint64   `json:"passkey_entry"`   // the passkey.registered entry the assertion verified against
+	Credential     string   `json:"credential_id"`   // base64url
+	UV             bool     `json:"user_verified"`
+	SignCount      uint32   `json:"sign_count"`
 	// Upstream is the upstream confirmation of an upstream decision (verified from an export).
 	Upstream *UpstreamDecision `json:"upstream,omitempty"`
 	// App, ClientKey (the verifying key's RFC 7638 thumbprint), AMR and AuthTime describe a client decision; AMR and
@@ -211,7 +213,8 @@ func verifyBundle(b tlog.ApprovalBundle, log Log) (ApprovalResult, error) {
 		res.Decisions = append(res.Decisions, Decision{
 			Seq: d.Seq, Decider: d.Decider, Decision: d.Decision, Method: MethodPasskey, Passkey: d.Passkey,
 			Credential: credential(b, d.Seq), UV: v.Flags&evidence.FlagUV != 0, SignCount: v.SignCount, InBatch: v.InBatch,
-			Op: v.Statement.Op, Connection: v.Statement.Con, Broker: v.Statement.Brk, Effects: v.Statement.Eff,
+			ServiceAnswers: v.Statement.ServiceAnswers(),
+			Op:             v.Statement.Op, Connection: v.Statement.Con, Broker: v.Statement.Brk, Effects: v.Statement.Eff,
 			IssuedAt: unix(v.Statement.Iat), ExpiresAt: unix(v.Statement.Exp),
 		})
 	}

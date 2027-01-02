@@ -26,7 +26,8 @@ Approval = {
   status, decisions: Decision[],
   created_at, expires_at, executed_at?, result_summary?
 }
-Decision = { by: principal, level, verdict: "approve" | "deny", comment?, evidence?: bytes, at }
+Decision = { by: principal, level, verdict: "approve" | "answer" | "deny", comment?, evidence?: bytes, at }
+// "answer": a person chose a response to a service's own question, which may itself say no
 ```
 
 `input_sealed` uses AAD that binds workspace, approval id, connection, op and descriptor hash. A sealed input moved to
@@ -107,7 +108,13 @@ A further question creates a new approval for the same held call.
 The existing connection eligibility resolver, current content and consent checks, confirmation method and outside-app
 signed-decision path all apply. No agent, policy rule or standing permission answers. The displayed words and choices
 belong to the service; kelso renders plain text, makes control and direction characters visible, and numbers choices
-by their original position. Nothing is selected automatically. Unsupported forms and oversized questions are refused
+by their original position. Where the only things in the way are harmless invisible characters (a word joiner, a zero-width
+space) and wide forms of ordinary characters, as in an address that a service keeps from becoming a link, the page adds a
+line below the exact words: "Kelso's reading", with how many characters it left out or changed. It says that these aren't the
+service's words. There is no such line for a text with anything else hidden in it, such as a direction character or a
+look-alike letter. A joiner, a soft hyphen or a variation selector is left out only between ASCII characters: beside others, as
+in Persian or in an emoji, it changes what people see, so that text gets no such line either. The line is not part of what is
+signed. Nothing is selected automatically. Unsupported forms and oversized questions are refused
 with a named reason. Closing the page sends nothing. A person can always decline through the protocol's refusal action,
 without inventing a service choice or requiring an extra passkey.
 
@@ -117,13 +124,22 @@ that the service, rather than kelso, remembers the permission. Current settings 
 and confirming the exact response. Each statement nonce has its own sealed selection; another tab cannot replace it.
 Evidence binds the question digest, escaped display, original choice positions, call, requester and expiry.
 
+**A response is an answer, not an approval.** Choosing "Don't allow" sends a choice like any other, so its verdict is
+`answer`; the protocol's refusal is `deny`, and nothing of this kind is ever `approve`. The statement has
+`dec: "answer"` and names each choice in `bind`: `service_answer.1` is `choice 2`, `accept` or `decline`, counted as the
+page shows them. The page checks that against the choice before it asks for the passkey, and shows it with the service's
+own words for it. The decision, the audit log and the finished page name the choice the same way, for those who may decide
+the approval. The requester learns that it was answered, not how. An approval signed for an answer or the other way
+around is refused.
+
 The service's deadline is retained; a documented duration may supply it. Otherwise a 24-hour local timeout is labelled
 as local. Every late response is refused before dispatch. Current access, policy and actual-sign-in consent are checked
 after the person's decision. The recorded human decision must still satisfy the current connection eligibility check.
 A lasting choice also rechecks the actual decider's current settings permission at claim and before each later dispatch, including decisions
 given through an outside app.
 If these checks no longer permit the call, neither an answer nor a fresh original call is sent,
-and both the person and requester receive a value-free reason. A service decision never satisfies a newly asking
+and both the person and requester receive a value-free reason, in a sentence. The agent's error then has `unanswered`:
+no response to the question was sent, whatever became of the call before it. A service decision never satisfies a newly asking
 kelso policy.
 
 The broker's local sealed record binds the endpoint, protocol, tool, original arguments, definition, sign-in lineage,
@@ -133,6 +149,13 @@ A journal reuses completed steps; a durable intent is written before each later 
 can only retrieve a result; another uncertain step ends unknown. Restart never grants permission to repeat a request.
 A run whose closing transaction fails releases that call to durable recovery while its gateway remains alive; failed handoff writes are retried by the existing recovery job.
 Declared reads retain their separate audit ids and grants. The log records action, ordinal and digest, not service text.
+
+**A question that nobody can answer any more ends at once.** When the agent, its person or its app loses access, or the
+agreement to this use of the account is withdrawn, the question is cancelled with the reason and its place at the broker
+is freed. This is so for both forms of question. A right, a role or a rule that changes doesn't cancel it, and neither does
+taking away a connection, even the only one: each can change back before the deadline, and counts when the answer is to be sent.
+An access that reaches nothing for now still ends its questions when its person is disabled, its time runs out or the
+agreement is withdrawn.
 
 ### A question on a live session
 
@@ -174,7 +197,7 @@ current definition and the sign-in. The result, or the next question, comes from
   waits and that nothing was sent.
 - **A refused answer.** If access, policy, consent, the definition or the sign-in no longer allow the answer, nothing is
   sent, and person and agent read why. The call's outcome is still unknown, because the service had begun it.
-- **A question given up.** When the agent cancels, the answer is refused or the gateway can't hold the question, it tells
+- **A question given up.** When the agent cancels, the question is [cancelled](#the-services-own-question), the answer is refused or the gateway can't hold the question, it tells
   the broker run that asked (`ServiceQuestionDrop`), once and best effort. The broker closes the stream, frees the place
   and deletes the record, and sends no notice back. An unknown question, or one whose answer is on its way, is left alone.
   An older broker ignores the frame and keeps the place until the deadline.

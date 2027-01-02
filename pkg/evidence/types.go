@@ -10,6 +10,8 @@
 // TypeScript produce the same statement bytes and challenge.
 package evidence
 
+import "strconv"
+
 // Version is the approval statement version (the v field).
 const Version = 2
 
@@ -18,9 +20,21 @@ const (
 	MaxLifetimeSeconds = 600 // exp - iat
 	ChallengeTag       = "kelso-approval-v2"
 	DecisionApprove    = "approve"
+	DecisionAnswer     = "answer" // a person's response to a service's own question, whatever they chose
 )
 
-// Statement is what a human approves with a passkey.
+// AnswerBind begins the bind members of an answer: service_answer.1 is the response to the first question, as AnswerChoice,
+// AnswerAccept or AnswerDecline.
+const (
+	AnswerBind    = "service_answer."
+	AnswerAccept  = "accept"
+	AnswerDecline = "decline"
+)
+
+// AnswerChoice names the choice at position n, counted from 1 as a person sees it.
+func AnswerChoice(n int) string { return "choice " + strconv.Itoa(n) }
+
+// Statement is what a human confirms with a passkey.
 type Statement struct {
 	V     uint              `cbor:"v"`
 	Wsp   string            `cbor:"ten"`
@@ -43,7 +57,7 @@ type Statement struct {
 	// both evidences under floor_passkey whatever the log entry says. Absent when false, so every other statement
 	// encodes without it.
 	Floor bool   `cbor:"floor,omitempty"`
-	Dec   string `cbor:"dec"` // always "approve"
+	Dec   string `cbor:"dec"` // "approve", or "answer" for a service's own question
 }
 
 // Batch is one passkey touch over several statements (untainted sessions only, 08 Approval fatigue).

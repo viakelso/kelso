@@ -1157,3 +1157,20 @@ test("MCP server sign-in: the card begins the sign-in for the server's own slot"
   await expect(page.locator("#credential").getByRole("button", { name: "Continue to mcp.example" })).toHaveCount(0);
   await axe(page, "connection page with an MCP sign-in");
 });
+
+// A connection from before its connector had a slot can't be given it, and the broker would only refuse: the page says
+// what comes first, and asks neither for a place to seal to nor for the tools behind that slot.
+test("an older connection says that its connector is updated first", async ({ signedIn: page, mockLog }) => {
+  const headers = { "Kelso-Client": "web-admin" };
+  await page.request.post("/__mock/connection", { headers, data: { id: github, health: "ok", opened: true, mcp_sign_in_slot: "mcp", update_first: { slots: ["mcp", "mcp_app"], tools: true } } });
+  await go(page, `/connections/${github}`);
+  for (const card of ["mcp-sign-in", "vendor-tools"]) {
+    await expect(page.getByTestId(card).getByTestId("update-first")).toContainText("Update the connector first");
+  }
+  await expect(page.getByRole("button", { name: "Sign in to the MCP server" })).toHaveCount(0);
+  await page.getByTestId("vendor-tools").getByRole("link", { name: "Go to Connector updates" }).click();
+  await expect(page.getByTestId("connection-refresh")).toBeInViewport();
+  const asked = (await mockLog()).log.filter((e) => e.path.endsWith("/mcp/tools") || (e.path.includes("seal-target") && e.path.includes("mcp")));
+  expect(asked).toEqual([]);
+  await axe(page, "a connection that waits for its connector's update");
+});

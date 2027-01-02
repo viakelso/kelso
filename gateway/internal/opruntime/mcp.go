@@ -109,6 +109,9 @@ func slotToFill(m *manifest.Manifest, srv *manifest.MCP, config map[string]strin
 // mcpRefused is err, a refusal of a request to server srv, as people are told it. A sign-in of the server's own has no app of a
 // broker pool's host (hostsApp).
 func (r *Runtime) mcpRefused(ctx context.Context, wsp core.WorkspaceID, conn catalog.Connection, m *manifest.Manifest, srv *manifest.MCP, err error) error {
+	if ke, ok := errors.AsType[*kelso.Error](err); ok && ke.Unanswered {
+		return err // its detail is the whole account
+	}
 	slot := slotToFill(m, srv, conn.Config)
 	if slot == brokerlocal.SlotDefault {
 		err = r.hostsApp(ctx, wsp, conn.Ref.ID, err)
@@ -185,18 +188,22 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 	out, notSent, err = journalSend(c, "mcp", identity, func(request core.JournalRequest) ([]byte, bool, error) {
 		next := brokerv1.McpCall{Server: a.Server, Tool: a.Tool, Arguments: a.Arguments, ToolDefinitionHash: a.ToolDefinitionHash, Egress: a.Egress,
 			CanAsk: core.CanHoldQuestion(c)}
+		earlier := false
 		if request.Phase != core.JournalFresh {
 			reply, err := c.questionReply(request)
 			if err != nil {
 				return nil, false, err
 			}
 			next.Reply = reply
+			c.mu.Lock()
+			earlier = len(c.grants) > 1 // the last is the one the service asked under
+			c.mu.Unlock()
 		}
 		value, notSent, err := c.sendMCPAction(&next, ah, op, id)
 		if err != nil && request.Phase != core.JournalFresh {
 			var held journalResponse[[]byte]
 			_ = json.Unmarshal(request.Held.Data, &held) // questionReply read it already
-			err = &serviceResponseError{liveReplyError(request.Phase, held.Value, err)}
+			err = &serviceResponseError{replyError(request.Phase, held.Value, notSent, earlier, err)}
 		}
 		return value, notSent, err
 	}, func(raw []byte) bool { _, err := mcpwire.ReadPending(raw); return err == nil })
@@ -238,16 +245,43 @@ func (c *runCtx) questionReply(request core.JournalRequest) ([]byte, error) {
 	return serviceReply(c, request.Phase, held.Value)
 }
 
-// liveReplyError is err of the answer to the question in raw. See core.UnansweredLive for a live one.
-func liveReplyError(phase core.JournalPhase, raw []byte, err error) error {
+// replyError is err of the response to the question in raw. notSent says for certain that the service never got it, and earlier
+// that the call sent other requests before the service asked.
+func replyError(phase core.JournalPhase, raw []byte, notSent, earlier bool, err error) error {
 	pending, readErr := mcpwire.ReadPending(raw)
 	switch {
-	case err == nil || readErr != nil || !pending.Live:
+	case err == nil || readErr != nil:
+		return err
+	case !pending.Live:
+		if notSent && phase == core.JournalAnswer {
+			return core.Unanswered(replyReason(err), earlier)
+		}
 		return err
 	case phase == core.JournalRecover: // an earlier run may have sent the answer
 		return &kelso.Error{Code: problem.UnknownOutcome, Err: err}
 	}
-	return core.UnansweredLive(ErrorFor(err))
+	return core.UnansweredLive(replyReason(err))
+}
+
+// replyReason is err without an ordinary call's advice that doesn't fit a question: no review of the changed tool brings it back,
+// and its credential may have been replaced rather than be missing.
+func replyReason(err error) error {
+	err = ErrorFor(err)
+	if ke, ok := errors.AsType[*kelso.Error](err); ok && (ke.Refusal == grant.RefusalCredentialMissing || ke.Detail == pinnedChanged) {
+		told := *ke
+		told.Detail = ""
+		return &told
+	}
+	return err
+}
+
+// replyRefused is the broker's refusal of a grant with a person's response. The broker refuses one only before it sends the
+// response, and calls every later failure unknown. A grant that was used before says nothing of its first use.
+func replyRefused(r *brokerv1.ExecResult) (notSent bool, err error) {
+	if r.GetRefusal() == grant.RefusalGrantReplayed {
+		return false, &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
+	}
+	return true, mcpRefusal(r)
 }
 
 func serviceReply(ctx context.Context, phase core.JournalPhase, raw []byte) ([]byte, error) {
@@ -345,6 +379,10 @@ func (c *runCtx) sendMCPAction(a *brokerv1.McpCall, ah []byte, op, id string) (o
 	switch r.GetStatus() {
 	case brokerv1.ExecResult_OK:
 	case brokerv1.ExecResult_REFUSED:
+		if len(a.Reply) > 0 {
+			notSent, err = replyRefused(r)
+			return nil, notSent, err
+		}
 		return nil, false, mcpRefusal(r)
 	case brokerv1.ExecResult_FAILED:
 		return nil, false, requestFailed(r)

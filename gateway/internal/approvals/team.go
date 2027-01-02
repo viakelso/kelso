@@ -59,7 +59,7 @@ func (r record) counts(u string) bool {
 func (r record) approvals(decs []store.ApprovalDecision) int {
 	seen := map[string]bool{}
 	for _, d := range decs {
-		if d.Verdict == VerdictApprove && r.counts(d.ByPrincipal) {
+		if d.Verdict == r.yes() && r.counts(d.ByPrincipal) {
 			seen[d.ByPrincipal] = true
 		}
 	}

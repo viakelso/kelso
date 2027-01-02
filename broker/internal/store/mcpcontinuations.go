@@ -418,6 +418,30 @@ func (s *Store) DropMCPContinuation(con, id string) error {
 	})
 }
 
+// DropMCPQuestion is DropMCPContinuation for a question of the protocol version stateless, whose connection the caller doesn't know.
+func (s *Store) DropMCPQuestion(id, stateless string) error {
+	con := ""
+	err := s.View(func(tx *Tx) error {
+		cursor := tx.tx.Bucket(bucketMCPContinuations).Cursor()
+		for key, raw := cursor.First(); key != nil; key, raw = cursor.Next() {
+			at, of, _ := strings.Cut(string(key), "\x00")
+			if of != id {
+				continue
+			}
+			row, err := decodeMCPContinuation(raw, at, id)
+			if err == nil && row.Meta.Binding.Protocol == stateless {
+				con = at
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil || con == "" {
+		return err
+	}
+	return s.DropMCPContinuation(con, id)
+}
+
 // SweepMCPContinuations removes material after its retention deadline, never making a round available to send again.
 func (s *Store) SweepMCPContinuations() error {
 	return s.Update(func(tx *Tx) error { return tx.sweepMCPContinuations(s.now()) })

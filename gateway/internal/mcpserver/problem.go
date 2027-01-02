@@ -28,8 +28,10 @@ type Problem struct {
 	RetryAfter *int       `json:"retry_after,omitempty"`
 	// ReachedService is "no" or "unknown": whether a request of the call may have reached the service.
 	ReachedService *string `json:"reached_service,omitempty"`
-	CanPass        *bool   `json:"can_pass,omitempty"` // whether the same request may succeed later as it is
-	History        *string `json:"history,omitempty"`  // of the database the refusal was read from (37)
+	// Unanswered says that the service asked a question during the call and no response to it was sent; the detail says why.
+	Unanswered bool    `json:"unanswered,omitempty"`
+	CanPass    *bool   `json:"can_pass,omitempty"` // whether the same request may succeed later as it is
+	History    *string `json:"history,omitempty"`  // of the database the refusal was read from (37)
 	// Choices are the accounts that could run the op (account_ambiguous, account_unknown, outside_focus).
 	Choices []Choice `json:"choices,omitempty"`
 }
@@ -69,7 +71,7 @@ func problemOf(err error) Problem {
 	}
 	p.CanPass, p.History = ke.CanPass(), nonEmpty(ke.History)
 	p.Call, p.Approval = nonEmpty(ke.Call), nonEmpty(ke.Approval)
-	p.ReachedService = nonEmpty(string(ke.ReachedService()))
+	p.ReachedService, p.Unanswered = nonEmpty(string(ke.ReachedService())), ke.Unanswered
 	for _, c := range ke.Choices {
 		p.Choices = append(p.Choices, Choice{Ref: c.Ref, ID: c.ID, Label: c.Label, Identity: cleanIdentity(c.Identity)})
 	}
@@ -143,6 +145,12 @@ func heldBack(d *DecidedBy) string {
 // the code and the safe detail only.
 func line(p Problem) string {
 	d := cleanText(deref(p.Detail), maxText)
+	if p.Unanswered && d != "" { // the detail is the whole account: why, that nothing was sent, and what became of the call
+		if c := deref(p.Call); c != "" {
+			d += " Call " + c + "."
+		}
+		return d
+	}
 	with := func(s string) string {
 		if d == "" {
 			return s
