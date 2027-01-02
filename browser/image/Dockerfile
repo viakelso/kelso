@@ -40,6 +40,8 @@ WORKDIR /neko
 # v3.2.0 by its commit. Its ready-made images carry an old Chromium and a proprietary component.
 RUN git init -q && git fetch -q --depth 1 https://github.com/m1k1o/neko.git 92420ca8e4709c1ac49961c4bf5d3cc786d44f0d \
     && git checkout -q FETCH_HEAD
+COPY --chmod=0444 browser/image/neko-keys.patch /neko-keys.patch
+RUN git apply /neko-keys.patch
 RUN cd server && GOTOOLCHAIN=local go build -trimpath -ldflags "-s -w" -o /neko/neko ./cmd/neko
 COPY --from=programs /usr/local/bin/image-notices /usr/local/bin/
 COPY --chmod=0555 browser/image/go-inventory browser/image/package-inventory browser/image/jpeg-plugins /usr/local/bin/
@@ -85,12 +87,19 @@ COPY --from=neko /jpeg/lib/ /usr/local/lib/kelso-gstreamer/
 COPY --from=neko /jpeg/inventory/ /usr/share/kelso-image/copied-plugins/
 COPY --from=neko /inventory/ /usr/share/kelso-image/go/
 ENV GST_PLUGIN_PATH_1_0=/usr/local/lib/kelso-gstreamer
+# Typing a character without a key of its own changes the keyboard (neko-keys.patch). openbox would set up its shortcuts
+# anew each time, which takes so long that clicks wait and then land where the pointer is by then. They never change.
+RUN sed -i 's|^<keyboard>$|&<rebindOnMappingNotify>no</rebindOnMappingNotify>|' /etc/xdg/openbox/rc.xml \
+    && grep -q '<keyboard><rebindOnMappingNotify>no<' /etc/xdg/openbox/rc.xml
 # Chromium runs as another user and skips a policy it can't read, without a word. A checkout made with a strict umask has
 # 0600. The policy's folder is made above: COPY would give a new one the file's mode, and nobody could enter it.
 COPY --chmod=0444 browser/image/browser-policies.json /etc/chromium/policies/managed/kelso.json
 COPY --chmod=0444 browser/image/browser-policies.json /usr/share/kelso-image/browser-policies.json
 COPY --from=programs --chmod=0555 /out/kelso-browser-init /out/kelso-browser-egress /out/kelso-browser-files /usr/local/bin/
 COPY --chmod=0555 browser/image/start-browser /usr/local/bin/
+
+# kelso-browserd reads this: only an image with neko-keys.patch gets keys for characters beyond the US keyboard.
+LABEL com.viakelso.browser.any-character=yes
 
 COPY --chmod=0444 browser/image/Dockerfile /usr/share/kelso-image/build.Dockerfile
 RUN package-inventory / /usr/share/kelso-image/debian \

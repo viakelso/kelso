@@ -1,0 +1,209 @@
+kelso's change to Neko v3.2.0 (github.com/m1k1o/neko, Apache-2.0, as is this change): any number of different
+characters can be typed. Neko gives each character without a key of its own a spare key and never takes it back, so that
+after about 20 the next ones were lost without an error, and one typed right after its key was made could be too.
+browser/image/Dockerfile applies it; drop it once Neko does this itself.
+
+diff --git a/server/pkg/xorg/xorg.c b/server/pkg/xorg/xorg.c
+index a796e37..679df22 100644
+--- a/server/pkg/xorg/xorg.c
++++ b/server/pkg/xorg/xorg.c
+@@ -193,14 +193,89 @@ KeyCode XkbKeysymToKeycode(Display* dpy, KeySym keysym) {
+   return keycode;
+ }
+ 
++// Changed by kelso: XkbAddKeyKeysym gives a spare key to a character that the keyboard has no key for, and takes the key
++// whose use is the longest ago when none is spare. Before, a spare key was never given back, so that after about 20
++// characters every other one was lost. XSettle makes that safe: a program looks a key's character up only when it gets to
++// the key press, so a key may change only after the presses before it were read, and be pressed only after the change was.
++static struct {
++  KeySym keysym; // 0: not a key of ours
++  unsigned long used;
++  int down;
++} XOwnKeys[256];
++static unsigned long XUses = 0;    // counts presses of own keys
++static unsigned long XSettled = 0; // XUses when the active window last answered
++static int XSilent = 0;            // the active window didn't answer the last time
++
++// Asks the active window (_NET_WM_PING) and waits for its answer. It answers in the order of its events, so it has read
++// every key press before. Returns 0 if it doesn't answer.
++static int XPingActive(Display *display) {
++  static unsigned long asked = 0x6b000000; // not a number that the window manager uses for its own pings
++  Window root = DefaultRootWindow(display), window = None;
++  Atom protocols = XInternAtom(display, "WM_PROTOCOLS", False), ping = XInternAtom(display, "_NET_WM_PING", False);
++  Atom type;
++  int format;
++  unsigned long count, left;
++  unsigned char *data = NULL;
++  if (XGetWindowProperty(display, root, XInternAtom(display, "_NET_ACTIVE_WINDOW", False), 0, 1, False, XA_WINDOW,
++                         &type, &format, &count, &left, &data) == Success && data != NULL) {
++    if (type == XA_WINDOW && format == 32 && count == 1)
++      window = *(Window *) data;
++    XFree(data);
++  }
++  if (window == None)
++    return 0;
++
++  XEvent event;
++  memset(&event, 0, sizeof(event));
++  event.xclient.type = ClientMessage;
++  event.xclient.window = window;
++  event.xclient.message_type = protocols;
++  event.xclient.format = 32;
++  event.xclient.data.l[0] = ping;
++  event.xclient.data.l[1] = ++asked;
++  event.xclient.data.l[2] = window;
++  XSelectInput(display, root, SubstructureNotifyMask); // where the answer goes
++  XSendEvent(display, window, False, NoEventMask, &event);
++  XFlush(display);
++
++  int answered = 0;
++  struct timespec now, start;
++  clock_gettime(CLOCK_MONOTONIC, &start);
++  long wait = XSilent ? 50 : 2000; // milliseconds
++  while (!answered) {
++    while (!answered && XPending(display) > 0) {
++      XNextEvent(display, &event);
++      answered = event.type == ClientMessage && event.xclient.message_type == protocols &&
++                 (Atom) event.xclient.data.l[0] == ping && (unsigned long) event.xclient.data.l[1] == asked;
++    }
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    long rest = wait - (now.tv_sec - start.tv_sec) * 1000 - (now.tv_nsec - start.tv_nsec) / 1000000;
++    if (answered || rest <= 0)
++      break;
++    struct pollfd fd = {ConnectionNumber(display), POLLIN, 0};
++    poll(&fd, 1, (int) rest);
++  }
++  XSelectInput(display, root, NoEventMask);
++  XSync(display, True); // nobody else reads events of this connection
++  XSilent = !answered;
++  return answered;
++}
++
++// Waits until the active window has read what was sent before. Without an answer some time has passed, which is the best
++// there is. Chromium learns of a changed key on a second connection, GTK's, of the same loop: an answer to a question that
++// was asked after another answer comes from a later turn of that loop, in which both connections were read.
++static void XSettle(Display *display, int turns) {
++  XSync(display, False);
++  while (turns-- > 0 && XPingActive(display)) {}
++  XSettled = XUses;
++}
++
+ // From https://github.com/TigerVNC/tigervnc/blob/a434ef3377943e89165ac13c537cd0f28be97f84/unix/x0vncserver/XDesktop.cxx#L401-L453
+ KeyCode XkbAddKeyKeysym(Display* dpy, KeySym keysym) {
+-  int types[1];
++  int types[1] = {XkbOneLevelIndex}; // the same character with Shift and without
+   unsigned int key;
+   XkbDescPtr xkb;
+   XkbMapChangesRec changes;
+-  KeySym *syms;
+-  KeySym upper, lower;
+ 
+   xkb = XkbGetMap(dpy, XkbAllComponentsMask, XkbUseCoreKbd);
+ 
+@@ -213,39 +288,35 @@ KeyCode XkbAddKeyKeysym(Display* dpy, KeySym keysym) {
+   }
+ 
+   // no free keycodes
+-  if (key < xkb->min_key_code)
+-    return 0;
+-
+-  // assign empty structure
+-  changes = *(XkbMapChangesRec *) malloc(sizeof(XkbMapChangesRec));
+-  for (int i = 0; i < sizeof(changes); i++) ((char *) &changes)[i] = 0;
+-
+-  XConvertCase(keysym, &lower, &upper);
+-
+-  if (upper == lower)
+-    types[XkbGroup1Index] = XkbOneLevelIndex;
+-  else
+-    types[XkbGroup1Index] = XkbAlphabeticIndex;
++  if (key < xkb->min_key_code) {
++    key = 0;
++    for (unsigned int k = xkb->min_key_code; k <= xkb->max_key_code; k++) {
++      if (XOwnKeys[k].keysym != 0 && !XOwnKeys[k].down && (key == 0 || XOwnKeys[k].used < XOwnKeys[key].used))
++        key = k;
++    }
++    if (key == 0) {
++      XkbFreeKeyboard(xkb, XkbAllComponentsMask, True);
++      return 0;
++    }
++    if (XOwnKeys[key].used > XSettled)
++      XSettle(dpy, 1);
++  }
+ 
++  memset(&changes, 0, sizeof(changes));
+   XkbChangeTypesOfKey(xkb, key, 1, XkbGroup1Mask, types, &changes);
+-
+-  syms = XkbKeySymsPtr(xkb,key);
+-  if (upper == lower)
+-    syms[0] = keysym;
+-  else {
+-    syms[0] = lower;
+-    syms[1] = upper;
+-  }
++  XkbKeySymsPtr(xkb, key)[0] = keysym;
+ 
+   changes.changed |= XkbKeySymsMask;
+   changes.first_key_sym = key;
+   changes.num_key_syms = 1;
+ 
+-  if (XkbChangeMap(dpy, xkb, &changes)) {
+-    return key;
+-  }
+-
+-  return 0;
++  Bool changed = XkbChangeMap(dpy, xkb, &changes);
++  XkbFreeKeyboard(xkb, XkbAllComponentsMask, True);
++  if (!changed)
++    return 0;
++  XOwnKeys[key].keysym = keysym;
++  XSettle(dpy, 3);
++  return key;
+ }
+ 
+ void XKey(KeySym keysym, int down) {
+@@ -263,12 +334,20 @@ void XKey(KeySym keysym, int down) {
+     keycode = XkbKeysymToKeycode(display, keysym);
+ 
+   // Map non-existing keysyms to new keycodes
+-  if (keycode == 0)
++  if (keycode == 0 && down)
+     keycode = XkbAddKeyKeysym(display, keysym);
+ 
++  if (keycode == 0)
++    return;
++
+   if (down)
+     XKeyEntryAdd(keysym, keycode);
+ 
++  if (XOwnKeys[keycode].keysym != 0) {
++    XOwnKeys[keycode].down = down;
++    XOwnKeys[keycode].used = ++XUses;
++  }
++
+   // Prefer XTestFakeDeviceKeyEvent: it dispatches via the XTEST XInput device,
+   // so XI2 listeners (GDK3 inside Firefox) actually receive the event. The core
+   // XTestFakeKeyEvent path produces core-protocol events that GDK3's XI2 keyboard
+diff --git a/server/pkg/xorg/xorg.h b/server/pkg/xorg/xorg.h
+index 833bdda..eda9c5b 100644
+--- a/server/pkg/xorg/xorg.h
++++ b/server/pkg/xorg/xorg.h
+@@ -1,15 +1,18 @@
+ #pragma once
+ 
+ #include <X11/Xlib.h>
++#include <X11/Xatom.h>
+ #include <X11/XKBlib.h>
+ #include <X11/Xutil.h>
+ #include <X11/extensions/Xrandr.h>
+ #include <X11/extensions/XTest.h>
+ #include <X11/extensions/Xfixes.h>
+ #include <X11/extensions/XInput.h>
++#include <poll.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+ #include <string.h>
++#include <time.h>
+ 
+ // for computing xrandr modelines at runtime
+ #include <libxcvt/libxcvt.h>
