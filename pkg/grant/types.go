@@ -339,6 +339,10 @@ const (
 	RefusalProviderRule = "provider_rule"
 )
 
+// DetailSignInRefused is the refusal_detail of an MCP action that failed with RefusalUpstreamError because the server answered 401 or
+// 403: it doesn't take the sign-in, so trying again doesn't help.
+const DetailSignInRefused = "sign_in_refused"
+
 // MaxRefusalDetail is the longest refusal_detail a gateway shows.
 const MaxRefusalDetail = 300
 

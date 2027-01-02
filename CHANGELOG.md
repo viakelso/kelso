@@ -444,14 +444,16 @@ This will be the first public release. **There is no upgrade path from an instal
 - A connector's manifest can carry a rule of the service's provider that lets AI agents in only by its MCP server from a date on
   (`provider_rules`); Google's does. A call that has no way left ends as `provider_rule` (403), before anyone is
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
-- **From 1 February 2027 on, AI agents use Google only through Google's MCP servers.** Google's terms ask for that, and no setting of
-  kelso changes it. What nobody stated to be without an agent counts as one, the CLI and `kelso mcp` included.
+- **From 1 February 2027 on, AI agents use Google only through Google's MCP servers.** Google's terms ask for that of outside
+  agents, and no setting of kelso changes it. Google exempts certified internal use; kelso doesn't support that yet and applies the
+  rule to every agent. What nobody stated to be without an agent counts as one, the CLI and `kelso mcp` included.
   - An agent's call goes there as soon as the connection holds the sign-in for these servers, also before that day, and never
     steps back to Google's API. Logins and apps stated to be without an agent stay with the API; kelso can't check the statement.
   - Until more of Google's tools are connected, agents only read from that day on: mail, labels, calendars and files. They lose sending, drafts,
     changes of labels, the trash, changes of events, attachments of a mail, the mailbox history, watches and raw requests.
   - The connection's page, `kelso connections show` and the health report (`agent_sign_in_missing`) say so beforehand, with the
-    sign-in that is missing and the next step. New in the API: `abilities.agents` of a connection, and `provider_rule` of an
+    sign-in that is missing and the next step. A sign-in that Google's servers refuse, that has expired or that lacks a permission is
+    named with its slot and the command, in the refusal and in the health report. New in the API: `abilities.agents` of a connection, and `provider_rule` of an
     operation's connection in the catalog.
   - An agent's tool list leaves out what the rule takes away; `kelso_session_info`, `kelso_ops_search` and `kelso_op_describe` name it.
   - To do: update each Google connection, then follow [the guide](docs/setup/google.md#an-app-for-googles-mcp-servers).

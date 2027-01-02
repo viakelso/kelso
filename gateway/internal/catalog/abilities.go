@@ -143,6 +143,8 @@ type AgentRule struct {
 	ByTool bool
 	// SignedIn is whether the connection holds the sign-in for those servers; Known is false while its broker hasn't said.
 	SignedIn, Known bool
+	// Lacks are the operations for which that sign-in was granted too little. Calls of them are refused.
+	Lacks []core.OpDef
 	// Server is the first of those servers.
 	Server *manifest.MCP
 	// APIOnly are the operations, and Watches the watch kinds, that agents don't have from the rule's date on: kelso has only the
@@ -183,6 +185,8 @@ func (c *Catalog) AgentRules(ctx context.Context, wsp core.WorkspaceID, cons ...
 	for id, r := range out {
 		r.SignedIn, r.Known = known.Holds(id, servers[id])
 		r.ByTool = r.InForce || r.SignedIn
+		scopes := known.Scopes(id, servers[id])
+		r.Lacks = slices.DeleteFunc(r.Lacks, func(d core.OpDef) bool { return manifest.Op{Scopes: d.Scopes}.HeldBy(scopes) })
 		out[id] = r
 	}
 	return out, nil
@@ -197,7 +201,7 @@ func (e *regEntry) agentRule(conn Connection, now time.Time) (AgentRule, []strin
 	}
 	r := AgentRule{Rule: rule, InForce: !now.Before(rule.Since()), Raw: m.Raw != nil || m.GraphQL != nil, Watches: slices.Sorted(maps.Keys(m.Watches))}
 	var slots []string
-	newest := map[string]core.OpDef{}
+	newest, tools := map[string]core.OpDef{}, map[string]core.OpDef{}
 	for _, op := range e.ops {
 		if keeperOnly(op.def) || !runs(op.mop, conn) {
 			continue
@@ -206,6 +210,7 @@ func (e *regEntry) agentRule(conn Connection, now time.Time) (AgentRule, []strin
 			if r.Server == nil {
 				r.Server, slots = srv, m.SlotsOf(srv, conn.Config)
 			}
+			tools[op.def.Op.ID] = op.def
 			continue
 		}
 		if was, ok := newest[op.def.Op.ID]; !ok || was.Op.Version < op.def.Op.Version {
@@ -214,6 +219,9 @@ func (e *regEntry) agentRule(conn Connection, now time.Time) (AgentRule, []strin
 	}
 	for _, id := range slices.Sorted(maps.Keys(newest)) {
 		r.APIOnly = append(r.APIOnly, newest[id])
+	}
+	for _, id := range slices.Sorted(maps.Keys(tools)) {
+		r.Lacks = append(r.Lacks, tools[id]) // AgentRules keeps those that the sign-in's permissions don't cover
 	}
 	return r, slots, true
 }

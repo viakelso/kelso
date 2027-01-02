@@ -121,6 +121,7 @@ func (c *opReadCtx) CallTool(req *kit.ToolRequest) (json.RawMessage, error) {
 
 // callTool sends one tool call as a read of the declared read op ro: readAs for a tool.
 func (rd *reader) callTool(ctx context.Context, ro manifest.Op, req *kit.ToolRequest) (json.RawMessage, error) {
+	ctx = viaTool(ctx)
 	if err := rd.admit(ctx, ro); err != nil {
 		return nil, err
 	}
@@ -136,6 +137,7 @@ func (rd *reader) callTool(ctx context.Context, ro manifest.Op, req *kit.ToolReq
 		return noRoute()
 	}
 	call := &brokerv1.McpCall{Server: rd.m.MCPServerName(srv), Tool: p.Tool, Arguments: p.Args, Egress: manifest.KindRead}
+	told := func(err error) error { return rd.rt.mcpRefused(ctx, rd.p.Workspace, rd.conn, rd.m, srv, err) }
 	var answer []byte
 	if err := rd.exec(ctx, ro, readAction{
 		act:  grant.Action{K: grant.ActionMCP, Op: manifest.OpRef(ro), Srv: call.Server, Tool: call.Tool, AH: p.AH, Egress: call.Egress},
@@ -147,9 +149,10 @@ func (rd *reader) callTool(ctx context.Context, ro manifest.Op, req *kit.ToolReq
 			return nil
 		},
 		refused: func(res core.ExecResult) error {
-			return rd.rt.mcpRefused(ctx, rd.p.Workspace, rd.conn, rd.m, srv, mcpRefusal(res.Result))
+			return told(mcpRefusal(res.Result))
 		},
-		sent: func(at time.Time, times int64) { rd.rt.count(rd.p, rd.conn.Ref.ID, rd.m, call, at, times) },
+		failed: told,
+		sent:   func(at time.Time, times int64) { rd.rt.count(rd.p, rd.conn.Ref.ID, rd.m, call, at, times) },
 	}); err != nil {
 		return nil, err
 	}

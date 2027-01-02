@@ -119,6 +119,15 @@ func (k Known) Holds(con core.ConnectionID, slots []string) (holds, known bool) 
 	return false, known
 }
 
+// Scopes is what the credential of the first slot that holds one was granted, nil while that isn't known.
+func (k Known) Scopes(con core.ConnectionID, slots []string) []string {
+	_, s := k.slotFor(core.SlotUse{Connection: con, Slots: slots})
+	if !s.Occupied {
+		return nil
+	}
+	return s.Scopes
+}
+
 // slotFor is the first slot for u that holds a credential, else the first that is known.
 func (k Known) slotFor(u core.SlotUse) (slot string, of appuse.Slot) {
 	for _, name := range orDefault(u.Slots) {

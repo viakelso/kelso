@@ -116,7 +116,49 @@ func (r *Runtime) mcpRefused(ctx context.Context, wsp core.WorkspaceID, conn cat
 	if slot == brokerlocal.SlotDefault {
 		err = r.hostsApp(ctx, wsp, conn.Ref.ID, err)
 	}
+	if told := brokenSignIn(err, m.SlotsOf(srv, conn.Config), toolSignIn(m, srv, conn)); told != nil {
+		return told
+	}
 	return emptySlot(err, conn.Ref.Label, slot, ownApp(srv, conn.Config))
+}
+
+// toolSignIn is conn's sign-in for srv.
+func toolSignIn(m *manifest.Manifest, srv *manifest.MCP, conn catalog.Connection) core.ToolSignIn {
+	return core.ToolSignIn{Label: conn.Ref.Label, Slot: slotToFill(m, srv, conn.Config), OwnApp: ownApp(srv, conn.Config),
+		Rule: m.WillForbid(grant.UseAgent, manifest.WayAPI)}
+}
+
+// signInRefused marks the error of a request that an MCP server answered with a 401 or 403, with the slot of the sign-in as the
+// broker named it.
+type signInRefused struct{ slot string }
+
+func (signInRefused) Error() string { return "the MCP server doesn't take the sign-in" }
+
+// brokenSignIn is err with what is wrong with the sign-in for a service's MCP servers, nil when it is about something else. That
+// the connection's own sign-in can't be renewed is told where that is (health), not here. slots are those that the server's
+// session may use: with several, only the broker knows which one it was.
+func brokenSignIn(err error, slots []string, in core.ToolSignIn) error {
+	ke, ok := errors.AsType[*kelso.Error](err)
+	if !ok {
+		return nil
+	}
+	refused, answered := errors.AsType[signInRefused](err)
+	switch {
+	case answered && slices.Contains(slots, refused.slot):
+		in.Slot = refused.slot
+	case answered != (ke.Refusal == grant.RefusalUpstreamError), !answered && in.Slot == brokerlocal.SlotDefault, len(slots) != 1:
+		return nil
+	}
+	d := in.Broken(ke.Refusal)
+	if d == "" {
+		return nil
+	}
+	told := *ke
+	told.Detail = d
+	if ke.Code == problem.UnknownOutcome {
+		told.Detail += ". The call's outcome is unknown, so do not repeat it"
+	}
+	return &told
 }
 
 // ownApp reports whether the sign-in at srv needs an OAuth app beside the connection's.
@@ -133,8 +175,8 @@ func emptySlot(err error, label, slot string, ownApp bool) error {
 		return err
 	}
 	if ownApp {
-		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Detail: "connection " + label + " has no sign-in for the service's MCP servers" +
-			" (credential slot " + slot + "), and its other sign-in is never used there: an admin sets the OAuth app for these servers (kelso connections" +
+		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Detail: "connection " + label + " has no sign-in for the service's MCP servers " +
+			core.InSlot(slot) + ", and its other sign-in is never used there: an admin sets the OAuth app for these servers (kelso connections" +
 			" credential " + label + " --slot " + brokerlocal.SlotMCPApp + " --client-id CLIENT_ID) and signs in with it (kelso connections oauth " +
 			label + " --slot " + slot + "), or does both on the connection's page in the admin; a connection that doesn't have these" +
 			" slots yet gets them with kelso connections refresh " + label}
@@ -398,6 +440,9 @@ func (c *runCtx) sendMCPAction(a *brokerv1.McpCall, ah []byte, op, id string) (o
 
 // unknownMCP is the error of an MCP action whose outcome the broker doesn't know. Only its fixed codes become text.
 func unknownMCP(r *brokerv1.ExecResult) error {
+	if r.GetRefusal() == grant.RefusalUpstreamError && r.GetRefusalDetail() == grant.DetailSignInRefused {
+		return &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal(), Err: errors.Join(core.ErrOutcomeExplained, signInRefused{r.GetCredentialSlot()})}
+	}
 	detail := ""
 	switch r.GetRefusal() {
 	case grant.RefusalServiceQuestionClosed:
@@ -436,6 +481,9 @@ func requestFailed(r *brokerv1.ExecResult) error {
 	if ms := r.GetRetryAfterMs(); ms > 0 {
 		return &kelso.Error{Code: problem.RateLimited, Detail: "the service's MCP server takes no more requests for now", Refusal: r.GetRefusal(),
 			RetryAfter: time.Duration(ms) * time.Millisecond}
+	}
+	if r.GetRefusalDetail() == grant.DetailSignInRefused {
+		return &kelso.Error{Code: problem.UpstreamError, Detail: "the service's MCP server refused the sign-in", Refusal: r.GetRefusal(), Err: signInRefused{r.GetCredentialSlot()}}
 	}
 	return &kelso.Error{Code: problem.Transient, Detail: "broker: request failed", Refusal: r.GetRefusal()}
 }

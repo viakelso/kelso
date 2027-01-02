@@ -1216,3 +1216,18 @@ func TestConnectionsShowSaysSocketModeUnavailableInPool(t *testing.T) {
 		t.Fatalf("%d %s", r.code, r.out)
 	}
 }
+
+// An op that the service's own rule keeps from the caller isn't listed as allowed, and its help has the rule.
+func TestOpsListNamesAProviderRule(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	withCatalog(h.g)
+	h.tty = true
+	h.g.Catalog.Ops[0].Connections[0].ProviderRule = label("This is Demo's rule (https://demo.example/terms).")
+	if r := h.run("ops", "list"); r.code != 0 || !strings.Contains(r.out, "github-org:provider rule") || strings.Contains(r.out, "github-org:allow") {
+		t.Errorf("%d %s%s", r.code, r.out, r.err)
+	}
+	if r := h.run("github", "issue", "get", "--help"); r.code != 0 || !strings.Contains(r.out, "Demo's rule") {
+		t.Errorf("%d %s%s", r.code, r.out, r.err)
+	}
+}

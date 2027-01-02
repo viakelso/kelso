@@ -57,13 +57,15 @@ func (r *Runtime) way(ctx context.Context, m *manifest.Manifest, op manifest.Op,
 		byTool, rule := m.ByTool(op, use, now, false)
 		return byTool, ruleRefusal(rule, p)
 	}
-	signedIn, known := false, false
+	signedIn, known, lacks := false, false, false
 	if r.cfg.SignIns != nil {
 		of, err := r.cfg.SignIns(ctx, p.Workspace, conn.Ref.ID)
 		if err != nil {
 			return false, err
 		}
-		signedIn, known = of.Holds(conn.Ref.ID, m.ToolSlots(op, conn.Config))
+		slots := m.ToolSlots(op, conn.Config)
+		signedIn, known = of.Holds(conn.Ref.ID, slots)
+		lacks = !op.HeldBy(of.Scopes(conn.Ref.ID, slots))
 	}
 	byTool, rule := m.ByTool(op, use, now, signedIn)
 	if rule != nil {
@@ -72,8 +74,31 @@ func (r *Runtime) way(ctx context.Context, m *manifest.Manifest, op manifest.Op,
 	if byTool && known && !signedIn {
 		return true, r.toolSignInMissing(ctx, p.Workspace, conn, m, op)
 	}
+	if srv := m.ToolServer(op); byTool && lacks && srv != nil {
+		return true, &kelso.Error{Code: problem.ActorMismatch, Detail: nothingWasSent + toolSignIn(m, srv, conn).Lacks(op)}
+	}
 	return byTool, nil
 }
+
+// way is Runtime.way for a declared read of ro. An operation that has only the API reads by the API too while that is open to the
+// caller, whatever sign-ins there are: a tool's answer can lack what the operation goes on with, such as an attachment's id, or
+// leave unsaid what its preview tells.
+func (rd *reader) way(ctx context.Context, ro manifest.Op, now time.Time) (byTool bool, err error) {
+	if !manifest.UsesTools(rd.op) {
+		if tool, rule := rd.m.ByTool(ro, string(rd.p.Use()), now, false); !tool && rule == nil {
+			return false, nil
+		}
+	}
+	return rd.rt.way(ctx, rd.m, ro, rd.conn, rd.p, now)
+}
+
+type viaToolKey struct{}
+
+// viaTool marks ctx as that of a declared read which goes by its tool, so that its entry names the sign-in of the way taken and
+// not of one that is worked out again.
+func viaTool(ctx context.Context) context.Context { return context.WithValue(ctx, viaToolKey{}, true) }
+
+func goesByTool(ctx context.Context) bool { return ctx.Value(viaToolKey{}) != nil }
 
 // toolSignInMissing is the refusal of a call whose tool needs a sign-in that the connection lacks. It says what an admin does.
 func (r *Runtime) toolSignInMissing(ctx context.Context, wsp core.WorkspaceID, conn catalog.Connection, m *manifest.Manifest, op manifest.Op) error {

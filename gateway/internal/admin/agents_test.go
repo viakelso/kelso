@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
@@ -25,6 +26,8 @@ func TestConnectionAgents(t *testing.T) {
 	signed, silent := demoAgentRule(), demoAgentRule()
 	signed.SignedIn, signed.ByTool = true, true
 	silent.Known = false
+	narrow := signed
+	narrow.Lacks = narrow.APIOnly
 	for name, c := range map[string]struct {
 		r       catalog.AgentRule
 		config  map[string]string
@@ -36,6 +39,7 @@ func TestConnectionAgents(t *testing.T) {
 		"missing, one app": {r: demoAgentRule(), config: map[string]string{"one_app": "yes"}, next: "sign in (kelso connections oauth work).", way: gen.ConnectionAgentsWayApi},
 		"missing, managed": {r: demoAgentRule(), managed: true, next: "Nothing can be done here", way: gen.ConnectionAgentsWayApi},
 		"signed in":        {r: signed, way: gen.ConnectionAgentsWayTool},
+		"lacks":            {r: narrow, next: "signs in again (kelso connections oauth work --slot mcp) and ticks every permission", way: gen.ConnectionAgentsWayTool},
 		"not known":        {r: silent, way: gen.ConnectionAgentsWayApi},
 	} {
 		got := connectionAgents(c.r, "work", c.config, c.managed)
@@ -72,5 +76,61 @@ func TestHealthOfAMissingAgentSignIn(t *testing.T) {
 		if (i < 0) != (x.want == "") || i >= 0 && (r.Issues[i].Severity != x.want || r.Issues[i].Help == nil) {
 			t.Errorf("%s: %+v", name, r.Issues)
 		}
+	}
+}
+
+// The sign-in for the service's MCP servers has an issue and a command of its own. A later check of the connection's own sign-in says
+// nothing about it; a new one in its slot ends it.
+func TestHealthOfTheToolsSignIn(t *testing.T) {
+	now := time.Date(2027, 2, 3, 12, 0, 0, 0, time.UTC)
+	failed, checked := now.Add(-time.Hour), now.Add(-time.Minute)
+	brk, acct := "brk_a", "1234"
+	rule := demoAgentRule()
+	rule.SignedIn = true
+	sign := core.ToolSignIn{Label: "work", Slot: "mcp", OwnApp: true, Rule: rule.Rule}
+	for name, c := range map[string]struct {
+		refusal string
+		slot    string // "mcp" when empty
+		stored  time.Time
+		worked  bool // a call since, which may have gone by the API
+		code    gen.ConnectionHealthIssueCode
+		cmd     string
+	}{
+		"expired":                        {refusal: grant.RefusalOAuthRefreshRejected, stored: failed.Add(-time.Hour), code: gen.ConnectionHealthIssueCodeSignInExpired, cmd: "kelso connections oauth work --slot mcp"},
+		"expired, the API answers":       {refusal: grant.RefusalOAuthRefreshRejected, stored: failed.Add(-time.Hour), worked: true, code: gen.ConnectionHealthIssueCodeSignInExpired, cmd: "kelso connections oauth work --slot mcp"},
+		"expired, signed in since":       {refusal: grant.RefusalOAuthRefreshRejected, stored: failed.Add(time.Minute)},
+		"expired, no report, one worked": {refusal: grant.RefusalOAuthRefreshRejected, worked: true},
+		"the app was refused":            {refusal: grant.RefusalOAuthClientRejected, stored: failed.Add(-time.Hour), code: gen.ConnectionHealthIssueCodeCredentialRejected, cmd: "kelso connections credential work --slot mcp_app --client-id CLIENT_ID"},
+		"refused by the server":          {refusal: grant.RefusalUpstreamError, stored: failed.Add(-time.Hour), code: gen.ConnectionHealthIssueCodeCredentialRejected, cmd: "kelso connections oauth work --slot mcp"},
+		"refused, set right since":       {refusal: grant.RefusalUpstreamError, stored: failed.Add(-time.Hour), worked: true},
+		"refused, one app":               {refusal: grant.RefusalUpstreamError, slot: "default", code: gen.ConnectionHealthIssueCodeCredentialRejected, cmd: "kelso connections oauth work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			said := sign
+			if c.slot != "" {
+				said.Slot, said.OwnApp = c.slot, false
+			}
+			detail := said.Broken(c.refusal)
+			in := healthInput{now: now, online: true, oauth: true, agents: &rule, mcpSlot: "mcp", mcpOwnApp: true, mcpStored: c.stored,
+				conn: store.Connection{ID: "con_a", Label: "work", Connector: "demo", Status: "active", Health: "ok", HealthCheckedAt: &checked, BrokerID: &brk, AccountID: &acct},
+				activity: &store.ConnectionActivity{CredentialSource: credentialOAuth, LastErrorAt: &failed, LastErrorCode: string(problem.BrokerRefused),
+					LastErrorRefusal: c.refusal, LastErrorDetail: detail[:min(len(detail), 200)]}} // as the pipeline cuts it
+			if c.worked {
+				in.activity.LastOkAt = &checked
+			}
+			r := report(in)
+			if c.code == "" {
+				if len(r.Issues) != 0 {
+					t.Fatalf("%+v", r.Issues)
+				}
+				return
+			}
+			if len(r.Issues) != 1 || r.Issues[0].Code != c.code || r.Issues[0].Fix.Command == nil || *r.Issues[0].Fix.Command != c.cmd || r.Issues[0].Help == nil {
+				t.Fatalf("%+v", r.Issues)
+			}
+			if r.Credential.State != gen.ConnectionHealthCredentialStateOk {
+				t.Errorf("the connection's own sign-in is %s", r.Credential.State)
+			}
+		})
 	}
 }

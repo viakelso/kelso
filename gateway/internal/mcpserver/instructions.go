@@ -53,7 +53,7 @@ func (sess *session) instructions(set *toolSet) string {
 	}
 	accounts := accountsLine(set)
 	if len(set.barred) > 0 {
-		ops += " Some operations aren't offered to AI agents by a service's own rule: " + ToolSessionInfo + " lists them."
+		ops += " Some operations aren't open to AI agents: the service's own rule keeps them off its API, and kelso has these only by the API. " + ToolSessionInfo + " lists them."
 	}
 	var note string
 	if v := sess.view; v != nil && v.Note != "" {

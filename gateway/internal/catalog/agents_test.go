@@ -45,9 +45,12 @@ func TestAgentRulesAtGoogle(t *testing.T) {
 		slots                        map[string]appuse.Slot
 		config                       map[string]string
 		byTool, signedIn, known, now bool
+		lacks                        string // an operation that the sign-in's permissions don't cover
 	}{
-		"no sign-in, before":   {at: start.Add(-time.Second), slots: map[string]appuse.Slot{"default": full}, known: true},
-		"signed in, before":    {at: start.Add(-time.Second), slots: map[string]appuse.Slot{"default": full, "mcp": full}, known: true, signedIn: true, byTool: true},
+		"no sign-in, before": {at: start.Add(-time.Second), slots: map[string]appuse.Slot{"default": full}, known: true},
+		"signed in, before":  {at: start.Add(-time.Second), slots: map[string]appuse.Slot{"default": full, "mcp": full}, known: true, signedIn: true, byTool: true},
+		"mail alone": {at: start, slots: map[string]appuse.Slot{"default": full, "mcp": {Occupied: true, Scopes: []string{"https://www.googleapis.com/auth/gmail.modify"}}}, known: true, signedIn: true, byTool: true, now: true,
+			lacks: "google.calendar.event.list"},
 		"one app, before":      {at: start.Add(-time.Second), slots: map[string]appuse.Slot{"default": full}, config: map[string]string{"one_app": "yes"}, known: true, signedIn: true, byTool: true},
 		"no sign-in, after":    {at: start, slots: map[string]appuse.Slot{"default": full}, known: true, byTool: true, now: true},
 		"nothing is known":     {at: start, byTool: true, now: true},
@@ -74,6 +77,12 @@ func TestAgentRulesAtGoogle(t *testing.T) {
 			}
 			if !lost("google.mail.attachment.download") || !lost("google.draft.delete") || !lost("google.history.list") || lost("google.message.get") {
 				t.Errorf("agents lose %v", r.APIOnly)
+			}
+			short := func(op string) bool {
+				return slices.ContainsFunc(r.Lacks, func(d core.OpDef) bool { return d.Op.ID == op })
+			}
+			if len(r.Lacks) > 0 != (c.lacks != "") || c.lacks != "" && !short(c.lacks) || short("google.message.get") {
+				t.Errorf("the sign-in lacks %v", r.Lacks)
 			}
 			p := core.Principal{Workspace: "wsp_x", ID: "usr_a", Chain: core.Chain{IDs: []core.PrincipalID{"usr_a"}}}
 			for _, without := range []bool{false, true} {

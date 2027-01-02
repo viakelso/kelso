@@ -20,42 +20,44 @@ type healthWords struct {
 	endRefusal                 string
 	signInExpired, signInAgain string
 	clientRejected, giveSecret string
-	hostApp                    string
-	askHost                    func(connector string) string
-	moved, enterAgain          string
-	missing, addCredential     string
-	mcpOnly                    string
-	mismatch, renamed          string
-	heldElsewhere, freeAccount string
-	forPinned                  func(label string) string
-	rejected, pasteNew         string
-	unchecked, checkNow        string
-	watchFailing               func(n int) string
-	checkCredential            string
-	budgetShared               func(sources, others int) string // others 0: unknown
-	loosen                     string
-	dailyLimit                 func(server string, used, limit int) string
-	untilDayEnds               func(t time.Time) string
-	agentSignIn                func(provider string, from time.Time, inForce bool) string
-	signInForAgents            string
-	watchDegraded              func(n int) string
-	nothingToDo                string
-	pausedByPolicy             func(n int) string
-	allowReadOp                string
-	policyDenied               func(op string) string
-	addRule                    string
-	floorDenied                func(op string) string
-	nothingOnConnection        string
-	taintDenied                func(op string) string
-	newSession                 string
-	ceilingDenied              func(op string) string
-	widenCeiling               string
-	inflight, waitInflight     string
-	rateLimited, waitRetry     string
-	brokerUnreachable          func(op string) string
-	callFailed                 func(op, code, refusal string) string
-	personShared, ownOrAllow   string
-	kindUnknownShared          string
+	// Of the sign-in for the service's MCP servers, which the service's API doesn't use.
+	toolSignInExpired, toolClientRejected, toolSignInRefused string
+	hostApp                                                  string
+	askHost                                                  func(connector string) string
+	moved, enterAgain                                        string
+	missing, addCredential                                   string
+	mcpOnly                                                  string
+	mismatch, renamed                                        string
+	heldElsewhere, freeAccount                               string
+	forPinned                                                func(label string) string
+	rejected, pasteNew                                       string
+	unchecked, checkNow                                      string
+	watchFailing                                             func(n int) string
+	checkCredential                                          string
+	budgetShared                                             func(sources, others int) string // others 0: unknown
+	loosen                                                   string
+	dailyLimit                                               func(server string, used, limit int) string
+	untilDayEnds                                             func(t time.Time) string
+	agentSignIn                                              func(provider string, from time.Time, inForce bool) string
+	signInForAgents                                          string
+	watchDegraded                                            func(n int) string
+	nothingToDo                                              string
+	pausedByPolicy                                           func(n int) string
+	allowReadOp                                              string
+	policyDenied                                             func(op string) string
+	addRule                                                  string
+	floorDenied                                              func(op string) string
+	nothingOnConnection                                      string
+	taintDenied                                              func(op string) string
+	newSession                                               string
+	ceilingDenied                                            func(op string) string
+	widenCeiling                                             string
+	inflight, waitInflight                                   string
+	rateLimited, waitRetry                                   string
+	brokerUnreachable                                        func(op string) string
+	callFailed                                               func(op, code, refusal string) string
+	personShared, ownOrAllow                                 string
+	kindUnknownShared                                        string
 }
 
 var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a credential
@@ -70,12 +72,15 @@ var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a cred
 	refused: func(reason string) string {
 		return "The gateway refuses the broker that holds this connection: " + reason + "."
 	},
-	endRefusal:     "Fix the reason for the refusal",
-	signInExpired:  "The service no longer renews this connection's sign-in: its refresh token expired or was revoked, so every call fails until you sign in again.",
-	signInAgain:    "Sign in to the service again",
-	clientRejected: "The service refused the OAuth app's client ID or secret when the broker renewed the sign-in: the secret was reset or deleted.",
-	giveSecret:     "Give the broker the app's current client secret",
-	hostApp:        core.HostAppText,
+	endRefusal:         "Fix the reason for the refusal",
+	signInExpired:      "The service no longer renews this connection's sign-in: its refresh token expired or was revoked, so every call fails until you sign in again.",
+	signInAgain:        "Sign in to the service again",
+	clientRejected:     "The service refused the OAuth app's client ID or secret when the broker renewed the sign-in: the secret was reset or deleted.",
+	toolSignInExpired:  "The service no longer renews this connection's sign-in for its MCP servers: it expired or was withdrawn, so every call that goes there fails until you sign in again. The connection's other sign-in is not affected.",
+	toolClientRejected: "The service refused the client ID or secret of the OAuth app for its MCP servers: the secret was reset or deleted, or the app was removed.",
+	toolSignInRefused:  "The service's MCP server refuses this connection's sign-in, so every call that goes there fails. kelso doesn't use the service's API instead.",
+	giveSecret:         "Give the broker the app's current client secret",
+	hostApp:            core.HostAppText,
 	askHost: func(connector string) string {
 		return "Tell the host of the broker pool that it is about " + connector
 	},

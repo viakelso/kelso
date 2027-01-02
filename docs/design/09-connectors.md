@@ -591,19 +591,28 @@ server (called as such, or [by an operation](31-rules-and-reach.md#operations-th
   `kit.ByTool` which it is. The name, the input and the answer stay the same.
 - **A call with no way left is refused** as `provider_rule`, and kelso never steps back to the API. That is decided before the
   policy, so nobody is asked to approve what can't run, and a dry run says it too. Nothing was sent.
+- **A read that an operation declares goes the operation's way.** An operation that has only the API reads by the API too while
+  that is open to the caller, whatever sign-ins there are: a tool's answer can lack what the operation goes on with.
 - **It is decided again for each request.** A call that was approved before the date and runs after it is refused.
 - **A call whose tool needs a sign-in that the connection lacks** is refused before anybody is asked (`broker_refused`, with
-  `credential_missing`), and says what an admin does.
+  `credential_missing`), and says what an admin does. So is one whose tool needs a permission that this sign-in is known to lack
+  (`actor_mismatch`).
+- **A sign-in that the server refuses** (401 or 403) ends the call as `upstream_error`, which names the slot and what an admin checks.
+  An expired one is `broker_refused` with `oauth_refresh_rejected`. Neither goes on by the API, and the health report names the command
+  for that slot.
 - **The broker decides by itself**, by its own manifest and clock ([06](06-broker-protocol-and-grants.md#the-use-and-a-providers-rule)).
   It takes the gateway's word for the use.
 - **The log says both:** `use` in the entry of each call, and `way` once something was sent ([12](12-audit-log.md#entry-shape)).
 - **A watch polls the API**, so an agent's can't be created or resumed any more: the refusal names the rule, its provider and what the
   person can do. One from before stays, gets nothing more, and its source says `provider_rule`. For whose use a watch is, is in
   [23 Source records](23-events-and-watches.md#source-records).
+- **kelso applies the rule to every agent.** A provider may exempt some, such as agents that an organization uses only itself; kelso
+  doesn't support that yet.
 - **The only way round is what is true of the caller:** its person or an admin states that no AI agent or model is behind it.
 
 **Before the date** an agent's call takes the tool already if the connection holds the sign-in for the service's MCP servers, so that people can
-move over in their own time; without it, and for what has no tool, it takes the API. What counts is which sign-ins the
+move over in their own time; without it, and for what has no tool, it takes the API. Whoever removes that sign-in before the date
+sends the calls back to the API. What counts is which sign-ins the
 connection's broker last reported, never how a request ended: a tool call that fails isn't repeated by the API.
 
 **The rule is named before it stands in the way:**
@@ -894,6 +903,8 @@ The three operations that read Drive (1.22.0), and `google.message.list`, `searc
 of Google's MCP servers for Drive, Gmail and Calendar
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Agents take it from 1 February 2027 on, and before that wherever the connection has the
 sign-in for it ([a provider's rule](#a-providers-rule), 1.28.0): Google's terms let an outside AI agent use these services by its MCP servers only.
+Google exempts agents for internal use that a Workspace administrator has certified
+([its terms](https://workspace.google.com/terms/ai-tools/)); kelso doesn't support that exception yet.
 Everything else has the API alone, so agents lose it that day: sending, drafts, labels, the trash, changes of events, attachments of a
 mail, the mailbox history, both watches and raw requests.
 Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot

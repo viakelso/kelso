@@ -2,13 +2,13 @@ package admin
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/store"
-	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -76,7 +76,7 @@ func connectionAgents(r catalog.AgentRule, label string, config map[string]strin
 	for i, d := range r.APIOnly {
 		out.ApiOnly[i].Op, out.ApiOnly[i].Title = d.Op.ID, d.Title
 	}
-	if lacksAgentSignIn(r) {
+	if lacksAgentSignIn(r) || len(r.Lacks) > 0 {
 		out.NextStep = ptr(agentNextStep(r, label, config, managed))
 	}
 	return out
@@ -90,7 +90,8 @@ func agentRuleText(r catalog.AgentRule) string {
 	if r.InForce {
 		s = "Since " + since + ", " + who + " lets"
 	}
-	s += " AI agents in only by its MCP servers, not by its API. This is " + who + "'s rule (" + r.Rule.URL + "), not a setting of kelso. " +
+	s += " outside AI agents in only by its MCP servers, not by its API. This is " + who + "'s rule (" + r.Rule.URL + "), not a setting of kelso. " +
+		"If " + who + " exempts agents that an organization uses only itself, kelso doesn't support that yet and applies the rule to every agent. " +
 		"Every login and app counts as an agent unless somebody stated that no AI agent or model is behind it; kelso can't check such a statement."
 	switch {
 	case r.InForce:
@@ -98,6 +99,13 @@ func agentRuleText(r catalog.AgentRule) string {
 		s += " The sign-in for these servers is here, so agents' calls go there already wherever kelso has both ways."
 	default:
 		s += " Until then agents' calls go by the API."
+	}
+	if len(r.Lacks) > 0 {
+		titles := make([]string, len(r.Lacks))
+		for i, d := range r.Lacks {
+			titles[i] = d.Title
+		}
+		s += " That sign-in lacks permissions, so these are refused to agents: " + strings.Join(titles, ", ") + "."
 	}
 	return s
 }
@@ -108,16 +116,15 @@ func agentNextStep(r catalog.AgentRule, label string, config map[string]string, 
 	if managed {
 		return "Nothing can be done here: an account that is connected through an app has no sign-in for " + who + "'s MCP servers yet."
 	}
-	slot := r.Server.SlotFor(config)
-	signIn := "sign in (kelso connections oauth " + label
-	if slot != brokerlocal.SlotDefault {
-		signIn += " --slot " + slot
+	with := core.ToolSignIn{Label: label, Slot: r.Server.SlotFor(config)}
+	if r.SignedIn {
+		return "An admin signs in again (" + with.SignInCommand() + ") and ticks every permission."
 	}
-	signIn += ")"
+	signIn := "sign in (" + with.SignInCommand() + ")"
 	if r.Server.Client != manifest.MCPClientOwn || r.Server.OneClientFor(config) {
 		return "An admin has to " + signIn + "."
 	}
-	return "An admin makes an OAuth app at " + who + " that is marked for AI agents, sets it for the MCP servers (kelso connections credential " +
-		label + " --slot " + brokerlocal.SlotMCPApp + " --client-id CLIENT_ID) and has to " + signIn + " with the same account. Both can be done on the " +
-		"connection's page. A connection that doesn't have these slots yet gets them with kelso connections refresh " + label + "."
+	return "An admin makes an OAuth app at " + who + " that is marked for AI agents, sets it for the MCP servers (" + with.AppCommand() +
+		") and has to " + signIn + " with the same account. Both can be done on the connection's page. If the connection doesn't have these slots yet, " +
+		"kelso connections refresh " + label + " comes first."
 }
