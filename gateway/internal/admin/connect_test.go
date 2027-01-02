@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 type stagedBroker struct {
@@ -327,10 +328,12 @@ func TestConnectPortSaysThatTheHostAllowsLess(t *testing.T) {
 	open := brokerlocal.DefaultCreationCap()
 	brokerlocal.AllowChanges(&open)
 	open.Files = brokerlocal.TierAllow
+	sized := func(n uint64) *brokerlocal.Ceiling { c := open; c.MaxFileBytes = &n; return &c }
 	for name, c := range map[string]struct {
 		limit   *brokerlocal.Ceiling
 		limited bool
-	}{"read only": {nil, true}, "changes allowed": {&open, false}} {
+	}{"read only": {nil, true}, "changes allowed": {&open, false},
+		"files as large as the connector allows": {sized(manifest.DefaultMaxBytes), false}, "smaller files": {sized(1 << 20), true}} {
 		t.Run(name, func(t *testing.T) {
 			w := newPortWorld(t)
 			w.broker.creationCap = c.limit

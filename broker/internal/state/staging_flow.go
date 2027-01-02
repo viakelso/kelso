@@ -401,8 +401,12 @@ func (s *State) StagingResult(ctx context.Context, binding store.StageBinding, g
 		if err != nil {
 			return err
 		}
-		within, _ := brokerlocal.CeilingNarrowing(withoutOwner(effective, effective.Ceiling), withoutOwner(rec, proposed))
-		result.Limited = !within || effective.Status != brokerlocal.StatusActive
+		most := uint64(brokerlocal.MaxFileBytes)
+		if m, ok := s.ms.Get(rec.Connector, rec.Major); ok {
+			most = m.Manifest.FileMaxBytes()
+		}
+		result.Limited = brokerlocal.WiderThanCap(withoutOwner(effective, effective.Ceiling), withoutOwner(rec, proposed), most) ||
+			effective.Status != brokerlocal.StatusActive
 		return nil
 	}); err != nil {
 		return nil, err

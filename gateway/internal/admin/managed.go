@@ -213,7 +213,7 @@ func (a *Admin) managedView(c store.Connection, orders []tunnelhub.Order) core.M
 		if c.BrokerID != nil {
 			mgmt, _ := a.cfg.Hub.Management(core.WorkspaceID(c.WorkspaceID), core.BrokerID(*c.BrokerID))
 			_, locked := mgmt.Locks[c.ID]
-			v.Limited = locked || clipped(c)
+			v.Limited = locked || a.clipped(c)
 		}
 		return v
 	}
@@ -319,15 +319,22 @@ func (a *Admin) DestroyAgain(ctx context.Context, wsp core.WorkspaceID, by core.
 
 // clipped reports whether the broker holds a connection to less than was asked for when it was made: its host allows no more
 // for new connections, or the ceiling was narrowed since.
-func clipped(c store.Connection) bool {
+func (a *Admin) clipped(c store.Connection) bool {
 	asked, stored := apiCeiling(c.RequestedCeiling), apiCeiling(c.StoredCeiling)
 	if asked == nil || stored == nil {
 		return false
 	}
-	a, err := localCeiling(*asked)
+	want, err := localCeiling(*asked)
 	if err != nil {
 		return false
 	}
-	b, err := localCeiling(*stored)
-	return err == nil && !brokerlocal.WithinCap(b, a)
+	has, err := localCeiling(*stored)
+	if err != nil {
+		return false
+	}
+	most := uint64(brokerlocal.MaxFileBytes)
+	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok {
+		most = m.FileMaxBytes() // a limit on downloads above the connector's own takes nothing away
+	}
+	return brokerlocal.WiderThanCap(has, want, most)
 }

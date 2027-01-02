@@ -414,7 +414,7 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 		// The broker compares with the ceiling it stored, which its host's creation cap may have cut already.
 		if err = p.a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 			rows, e := q.ConnectionGet(ctx, string(wsp), res.Connection)
-			limited = e == nil && len(rows) == 1 && clipped(rows[0])
+			limited = e == nil && len(rows) == 1 && p.a.clipped(rows[0])
 			return e
 		}); err != nil {
 			return out, err
