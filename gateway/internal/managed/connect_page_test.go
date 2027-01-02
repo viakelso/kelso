@@ -12,11 +12,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,9 +48,11 @@ type connectSite struct {
 type standIn struct {
 	*managed.ConnectSessions
 	broken error
+	views  atomic.Int32
 }
 
 func (s *standIn) View(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (managed.ConnectPage, error) {
+	s.views.Add(1)
 	if s.broken != nil {
 		return managed.ConnectPage{}, s.broken
 	}
@@ -971,6 +975,45 @@ func TestConnectPageCallbackLimit(t *testing.T) {
 	if s.back(c, b.callback(q)) == "" {
 		t.Error("the reload doesn't work")
 	}
+}
+
+// Made-up ids stop costing lookups, and only they do that: people with valid links at one address never use it up.
+func TestConnectPageMissLimit(t *testing.T) {
+	s := newConnectSite(t, func(c *httpapi.Config) { c.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")} })
+	c := s.create()
+	most := httpapi.DefaultConnectMissLimit.Burst
+	from := func(b *connectBrowser, addr, to string) shown {
+		t.Helper()
+		return b.do(http.MethodGet, to, nil, "X-Forwarded-For", addr)
+	}
+	const office, elsewhere = "198.51.100.1", "198.51.100.2"
+	own := s.started(s.create())
+	for range most + 5 {
+		from(s.browser(), office, link(c)).has(t, http.StatusOK, `value="start"`)
+	}
+	own.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "X-Forwarded-For", office, "Sec-Fetch-Site", "cross-site").has(t, http.StatusForbidden)
+	for i := range most {
+		p := "/connect/" + ids.New(ids.PrefixWorkspace) + "/" + ids.New(ids.PrefixConnectSession)
+		switch i % 3 {
+		case 0:
+			from(own, office, p).has(t, http.StatusForbidden)
+		case 1:
+			from(own, office, p+"/link").has(t, http.StatusGone)
+		case 2:
+			own.do(http.MethodPost, p+"/link", url.Values{"do": {"start"}}, "X-Forwarded-For", office).has(t, http.StatusGone)
+		}
+	}
+	looked := s.engine.views.Load()
+	r := from(s.browser(), office, link(c))
+	r.has(t, http.StatusTooManyRequests, "links that don't work were opened from your network", "reload this page")
+	if r.header.Get("Retry-After") == "" || s.engine.views.Load() != looked {
+		t.Errorf("Retry-After %q after %d lookups", r.header.Get("Retry-After"), s.engine.views.Load()-looked)
+	}
+	own.do(http.MethodPost, link(c), url.Values{"do": {"start"}}, "X-Forwarded-For", office).has(t, http.StatusTooManyRequests)
+	s.is(c.ID, "created", "")
+	from(s.browser(), elsewhere, link(c)).has(t, http.StatusOK)
+	s.clock.Advance(httpapi.DefaultConnectMissLimit.Every)
+	from(s.browser(), office, link(c)).has(t, http.StatusOK)
 }
 
 // The broker's answer to an activation overtakes its report of the record now and then. The product gets its account with the

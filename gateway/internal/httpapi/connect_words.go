@@ -28,17 +28,19 @@ type connectButton struct {
 
 var (
 	// connectGone answers every link that can't start anything, without saying which kind it is.
-	connectGone = connectShown{status: http.StatusGone, page: connectPage{Title: "This link doesn't work any more",
+	connectGone = connectShown{status: http.StatusGone, missed: true, page: connectPage{Title: "This link doesn't work any more",
 		Text: []string{"A link works once and for ten minutes, in the browser that opened it. Nothing was connected.",
 			"Go back to the product you came from and start again there."}}}
-	connectStranger = connectShown{status: http.StatusForbidden, page: connectPage{Title: "This sign-in can't go on in this browser",
+	connectStranger = connectShown{status: http.StatusForbidden, missed: true, page: connectPage{Title: "This sign-in can't go on in this browser",
 		Text: []string{"It was started in another browser, or this browser didn't keep its cookie. Nothing was connected here.",
 			"Go back to the product you came from and start again there, in one browser, with cookies allowed."}}}
 )
 
-func connectBusy(wait time.Duration) connectShown {
+const connectCallbacksBusy = "Too many sign-ins are coming back at once."
+
+func connectBusy(wait time.Duration, why string) connectShown {
 	return connectShown{status: http.StatusTooManyRequests, page: connectPage{Title: "One moment, please", retryAfter: wait,
-		Text: []string{"Too many sign-ins are coming back at once. Nothing is lost: wait a minute and reload this page."}}}
+		Text: []string{why + " Nothing is lost: wait a minute and reload this page."}}}
 }
 
 // connectProduct names the product in a sentence. Its settings can be gone while a session still ends.

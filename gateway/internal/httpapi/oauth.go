@@ -503,7 +503,7 @@ func (s *Server) OauthCallback(ctx context.Context, req gen.OauthCallbackRequest
 	ok, wait := s.callbacks.allow(ri.clientAddr, now)
 	if !ok && s.cfg.Connect != nil {
 		if _, err := ri.r.Cookie(ConnectCookie); err == nil { // a managed product's customer has no use for the admin's page
-			return connectBusy(wait), nil
+			return connectBusy(wait, connectCallbacksBusy), nil
 		}
 	}
 	if ok && s.cfg.Connect != nil {

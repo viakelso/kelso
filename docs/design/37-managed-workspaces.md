@@ -2318,8 +2318,12 @@ current settings. The JSON fields are `name`, `return_urls`, `connectors`, optio
 `support` and `logo` (base64 PNG or JPEG). Empty return-address or connector lists allow none. These settings contain
 no OAuth secret and give no permission to use a host's OAuth app; the pool's host list still decides that. No custom
 page markup is accepted. Logo input is at most 1 MiB and 1024 by 1024 pixels before it is re-encoded as PNG, bounding
-image decoding rather than customer or workspace counts. The person's address and browser are used against abuse while the page is
-open and aren't stored.
+image decoding rather than customer or workspace counts.
+
+**Against abuse** the gateway counts, for each network address, the requests to the page that find no session: 120 at
+once, then two a second. Beyond that the page asks everybody at that address to wait, before it looks anything up. Requests
+with a valid link or from the browser that started a session count for nothing, however many people share an address. The
+counts are in memory only; the page stores no person's address, and nothing about their browser but the hash of its cookie.
 
 ## Several workspaces: what must hold first
 

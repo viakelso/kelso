@@ -113,15 +113,27 @@ func (s *Server) ConnectPage() http.Handler {
 			return
 		}
 		t.cookie = connectBrowser(r, t.wsp, t.id)
+		answer := s.connectGet
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
-			s.connectGet(r, t).write(w)
 		case http.MethodPost:
-			s.connectPost(r, t).write(w)
+			answer = s.connectPost
 		default:
 			w.Header().Set("Allow", "GET, HEAD, POST")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
 		}
+		// Before anything is looked up: made-up ids cost the database as much as real ones.
+		addr := info(r.Context()).clientAddr
+		if ok, wait := s.connectMisses.left(addr, s.now()); !ok {
+			connectBusy(wait, "Too many links that don't work were opened from your network.").write(w)
+			return
+		}
+		shown := answer(r, t)
+		if shown.missed {
+			s.connectMisses.spend(addr, s.now())
+		}
+		shown.write(w)
 	}))
 }
 
@@ -213,7 +225,7 @@ func (s *Server) connectReturned(ctx context.Context, wsp core.WorkspaceID, id s
 	if kelso.CodeOf(err) == problem.NotFound {
 		// Broker and connection ids are no secret: a made-up state is limited like any other.
 		if ok, wait := s.callbacksAll.allow(netip.Addr{}, s.now()); !ok {
-			return connectBusy(wait)
+			return connectBusy(wait, connectCallbacksBusy)
 		}
 		return connectStranger
 	}
@@ -264,6 +276,7 @@ type connectShown struct {
 	to        string
 	page      connectPage
 	newCookie bool
+	missed    bool // no session was found for the request
 }
 
 func connectTo(to string) connectShown { return connectShown{status: http.StatusSeeOther, to: to} }
