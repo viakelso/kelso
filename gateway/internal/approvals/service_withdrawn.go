@@ -68,6 +68,8 @@ func (s *Service) withdrawn(ctx context.Context, rec record) (code, why string, 
 	}
 	switch got := kelso.CodeOf(err); {
 	case err == nil:
+	case errors.Is(err, core.ErrNothingAllowed):
+		return "", "", nil
 	case problem.TokenRefused(got):
 		return CodeAccessEnded, "the access of the one who made the call was removed or has ended", nil
 	case got == problem.UserDisabled:

@@ -284,7 +284,7 @@ var (
 		"this access has reached the end chosen for it, or the greatest age that this kelso allows; "+wayBack+
 			". Who runs kelso sets that age with KELSO_ACCESS_AGE_MAX")
 	// errNothingLeft is a lineage whose effective constraints allow nothing.
-	errNothingLeft = kelso.New(problem.Unauthenticated, "constraints allow nothing")
+	errNothingLeft = kelso.Wrap(problem.Unauthenticated, core.ErrNothingAllowed, "constraints allow nothing")
 )
 
 // rooted reports whether the chain may start where it does: at a person, or at an agent of the workspace by itself. Such an agent

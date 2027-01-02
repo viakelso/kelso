@@ -1,6 +1,7 @@
 package tokens_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -51,6 +52,29 @@ func TestStanding(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.Standing(e.ctx, e.wsp, agent.Family); code(err) != problem.Unauthenticated {
+		t.Errorf("below an ended access: %v", err)
+	}
+}
+
+// An access whose connections were all taken away is refused like an ended one, but whoever asks for work that waits can tell the two
+// apart: it may be given something again.
+func TestAnAccessThatReachesNothingHasNotEnded(t *testing.T) {
+	e := setup(t)
+	e.connection("work")
+	e.connection("other")
+	dev, _, p := e.device(allScope)
+	a, ak := e.agent(p, "worker")
+	agent := e.mustVerify(e.mustExchange(dev.AccessToken, a, ak, exch{constraints: named("work")}).AccessToken, ak)
+	if err := e.svc.NarrowFamily(e.ctx, e.wsp, p.Family, tokens.ConstraintRequest{Connections: []string{"other"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Standing(e.ctx, e.wsp, agent.Family); code(err) != problem.Unauthenticated || !errors.Is(err, core.ErrNothingAllowed) {
+		t.Errorf("without a connection: %v", err)
+	}
+	if err := e.svc.RevokeFamily(e.ctx, e.wsp, p.Family, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Standing(e.ctx, e.wsp, agent.Family); code(err) != problem.Unauthenticated || errors.Is(err, core.ErrNothingAllowed) {
 		t.Errorf("below an ended access: %v", err)
 	}
 }

@@ -32,6 +32,7 @@ func TestAServiceQuestionEndsWithWhatItWasAskedFor(t *testing.T) {
 		{name: "the consent was withdrawn", consent: true, code: approvals.CodeConsentGone, says: "the agreement to this use of the connection's account was withdrawn"},
 		{name: "nothing changed"},
 		{name: "a right is missing", standing: kelso.New(problem.InsufficientScope, "ops:write")},
+		{name: "the access reaches nothing for now", standing: kelso.Wrap(problem.Unauthenticated, core.ErrNothingAllowed, "")},
 		{name: "the access can't be read", standing: kelso.New(problem.Transient, ""), fails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
