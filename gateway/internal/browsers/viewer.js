@@ -53,7 +53,8 @@ const mac=/^(Mac|iP)/.test(navigator.platform);
 const modifiers=[["shiftKey",65505],["ctrlKey",65507],["altKey",65513],["metaKey",65515]];
 function shifted(c) { return /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(c) || c!==c.toLowerCase(); }
 function character(e) { return Array.from(e.key).length===1 && (e.getModifierState("AltGraph") || !e.ctrlKey && !e.metaKey && (!e.altKey || mac)); }
-function holdModifiers(e) { for(const [name,n] of modifiers) if(e[name] && !keys.has(n) && [...held.values()].includes(n)){keys.add(n);press(n,true);} }
+function holdModifiers(e) { for(const [name,n] of modifiers) if(e[name] && !keys.has(n)){if(![...held.values()].includes(n))held.set(name,n);keys.add(n);press(n,true);} }
+function dropShift(e) { if(!e.shiftKey && keys.has(65505))releaseKeys(); }
 canvas.addEventListener("keydown",e=>{
  if(pasteShortcut(e))return;
  const n=symbol(e.key);
@@ -63,13 +64,21 @@ canvas.addEventListener("keydown",e=>{
   if(!plain.test(e.key))mark("May be missing: ",e.key);
   releaseKeys();
   if(shifted(e.key)){keys.add(65505);press(65505,true);}
- } else if(!modifiers.some(m=>m[1]===n)) holdModifiers(e);
+ } else {
+  const modifier=modifiers.find(m=>m[1]===n);
+  if(n!==65505)dropShift(e);
+  if(modifier)held.delete(modifier[0]);
+  else holdModifiers(e);
+ }
  const id=e.code || e.key, before=held.get(id);
+ if(before===n && !e.repeat && keys.has(n))press(n,false);
  if(before!==undefined && before!==n && keys.has(before)){keys.delete(before);press(before,false);}
  held.set(id,n);keys.add(n);press(n,true);
 });
 canvas.addEventListener("keyup",e=>{
- const id=e.code || e.key, n=held.get(id);
+ const id=e.code || e.key, modifier=modifiers.find(m=>m[1]===symbol(e.key));
+ if(e.key==="Meta")for(const [k,m] of held)if(!modifiers.some(x=>x[1]===m)){held.delete(k);if(keys.delete(m))press(m,false);}
+ const assumed=modifier && held.delete(modifier[0]), n=held.get(id) ?? (assumed?modifier[1]:undefined);
  if(n===undefined)return;
  e.preventDefault();held.delete(id);
  const still=[...held.values()];
@@ -90,7 +99,7 @@ function flushMove(force) {
  send({pointer:{...pendingMove,button:0,down:false}});
  pendingMove=undefined;lastMove=now;
 }
-canvas.addEventListener("pointerdown",e=>{if(!ready)return;e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId);holdModifiers(e);flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:true}});});
+canvas.addEventListener("pointerdown",e=>{if(!ready)return;e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId);dropShift(e);holdModifiers(e);flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:true}});});
 canvas.addEventListener("pointermove",e=>{if(!ready)return;e.preventDefault();pendingMove=point(e);});
 function release(e) {if(!ready)return;e.preventDefault();flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:false}});}
 canvas.addEventListener("pointerup",release);canvas.addEventListener("pointercancel",release);
@@ -142,5 +151,5 @@ canvas.addEventListener("paste",e=>{
  releaseKeys();
  type(e.clipboardData?.getData("text/plain") || "");
 });
-text.addEventListener("input",e=>{if(e.isComposing)return;if(e.inputType==="deleteContentBackward" && text.value==="")tap(65288);else type(text.value,e.inputType==="insertText");text.value="";});
+text.addEventListener("input",e=>{if(e.isComposing)return;if(e.inputType==="deleteContentBackward" && text.value==="")tap(65288);else type(text.value,e.inputType==="insertText" || e.inputType==="insertLineBreak");text.value="";});
 text.addEventListener("compositionend",e=>{type(e.data,true);text.value="";});

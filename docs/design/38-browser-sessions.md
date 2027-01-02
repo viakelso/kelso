@@ -674,7 +674,7 @@ offers sign-in immediately after creation and identifies the recorded operator w
 It warns that the worker's operator can read the saved sign-ins. An unused profile starts clean without a question. Once a
 browser has run on it, a person's or an agent's, nothing is preselected, on the page or in the CLI: starting clean ends the
 saved sign-ins for all sites, and keeping them also keeps scripts that an agent may have left behind. Each choice says so,
-and a start that names none is refused. The gateway can't see cookies, so it asks also where no sign-in is left. The choice
+and a start that names none is refused, unless it joins the person's running session as that is. The gateway can't see cookies, so it asks also where no sign-in is left. The choice
 and requested length are immutable for that session: an equal repeat joins it, and a different start is refused with
 instructions to finish the running sign-in first. The page offers Go on with it and Finish it after a racing refusal.
 
@@ -705,7 +705,9 @@ before typing it. Up to 2,000 Unicode characters are accepted at once; longer in
 message, protecting the worker's input queue. A person can paste it in smaller parts; this protocol bound is not a profile
 permission. A character from a key on the picture is sent with the Shift that it needs on the worker's US keyboard, whatever the
 person's own keyboard needed; modifiers that they hold are let go for it and pressed again for the next shortcut, named key,
-click or wheel. A key with Ctrl, Alt or Meta is a shortcut, except that AltGr, and Option on a Mac, write characters. Each
+click or wheel. A Shift that only the character needed goes before any of these, also while its key is still down. A modifier
+held since before the picture had the focus counts too. A Mac reports no key-up for a letter pressed with Cmd, so letting Cmd
+go lets those letters go. A key with Ctrl, Alt or Meta is a shortcut, except that AltGr, and Option on a Mac, write characters. Each
 key-up releases what its key-down pressed. Neko maps a character without a US key to a spare key and never frees that one,
 so after about 20 different ones the rest is lost without an error. The picture sends them with a warning that names them;
 paste and Keyboard refuse them. Pictures and keys are neither stored nor logged by the gateway or worker. The audit says

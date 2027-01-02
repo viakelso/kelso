@@ -223,7 +223,7 @@ test("Windows and lone carriage returns become Enter, and holding a key inside t
   await expect.poll(() => messages.slice(held).some((m) => m.input?.key?.keysym === 97 && !m.input.key.down)).toBe(true);
 });
 
-type Stroke = { key: string; code: string; shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean; modifierAltGraph?: boolean; modifierCapsLock?: boolean; up?: boolean };
+type Stroke = { key: string; code: string; shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean; modifierAltGraph?: boolean; modifierCapsLock?: boolean; repeat?: boolean; up?: boolean };
 
 /** strokes sends key events as a keyboard with its own layout gives them, and returns what reached the worker. */
 async function strokes(page: import("@playwright/test").Page, messages: InputMessage[], list: Stroke[]) {
@@ -286,6 +286,65 @@ test("shortcuts, named keys and a Shift that stays held keep their key-down and 
   await expect(page.getByRole("alert")).toBeEmpty();
 });
 
+test("a Shift that only a character needed is gone before the next key, also when that comes before the key-up", async ({ page, violations }) => {
+  void violations;
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "Win32" }));
+  const { messages } = await openControls(page);
+  const star = { key: "*", code: "BracketRight" }, bang = { key: "!", code: "Digit8" }, caps = { key: "A", code: "KeyA", modifierCapsLock: true };
+  const ctrl = { key: "Control", code: "ControlLeft" };
+  const rolled = (first: Stroke, then: Stroke[]): Stroke[] => [first, ...then, { ...first, up: true }];
+  /** with reads which modifiers are down when each other key goes down. */
+  const withOf = (keys: { keysym: number; down: boolean }[]) => {
+    const held = new Set<number>();
+    return keys.flatMap((k) => {
+      if (!k.down) { held.delete(k.keysym); return []; }
+      if ([65505, 65507, 65513, 65515].includes(k.keysym)) { held.add(k.keysym); return []; }
+      return [[...held, k.keysym].join("+")];
+    });
+  };
+  for (const [name, want, list] of [
+    ["* then Enter", ["65505+42", "65293"], rolled(star, tapOf({ key: "Enter", code: "Enter" }))],
+    ["! then Backspace", ["65505+33", "65288"], rolled(bang, tapOf({ key: "Backspace", code: "Backspace" }))],
+    ["Caps A then ArrowLeft", ["65505+65", "65361"], rolled(caps, tapOf({ key: "ArrowLeft", code: "ArrowLeft", modifierCapsLock: true }))],
+    ["Caps A then Tab", ["65505+65", "65289"], rolled(caps, tapOf({ key: "Tab", code: "Tab", modifierCapsLock: true }))],
+    ["Caps A then Ctrl+C", ["65505+65", "65507+99"], rolled(caps, [{ ...ctrl, ctrlKey: true }, ...tapOf({ key: "c", code: "KeyC", ctrlKey: true }), { ...ctrl, up: true }])],
+    ["a held Shift still selects", ["65505+65", "65505+65361"], [{ ...shift, shiftKey: true }, { key: "A", code: "KeyA", shiftKey: true }, ...tapOf({ key: "ArrowLeft", code: "ArrowLeft", shiftKey: true }), { key: "A", code: "KeyA", shiftKey: true, up: true }, { ...shift, up: true }]],
+  ] as [string, string[], Stroke[]][]) {
+    const keys = await strokes(page, messages, list);
+    expect(withOf(keys), name).toEqual(want);
+    expect(written(keys).held, name).toEqual([]);
+  }
+});
+
+test("a click is no Shift+click because of a character still down", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  const before = messages.length;
+  const screen = page.locator("#screen");
+  await screen.focus();
+  await screen.dispatchEvent("keydown", { key: "*", code: "BracketRight" });
+  await screen.click();
+  const after = () => messages.slice(before);
+  await expect.poll(() => after().some((m) => m.input?.pointer?.down)).toBe(true);
+  const shiftUp = after().findIndex((m) => m.input?.key?.keysym === 65505 && !m.input.key.down);
+  expect(shiftUp).toBeGreaterThan(-1);
+  expect(shiftUp).toBeLessThan(after().findIndex((m) => m.input?.pointer?.down));
+});
+
+test("a key-up that never comes and a Ctrl held before the picture had the focus leave nothing behind", async ({ page, violations }) => {
+  void violations;
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }));
+  const { messages } = await openControls(page);
+  const row = (keys: { keysym: number; down: boolean }[]) => keys.map((k) => `${k.down ? "+" : "-"}${k.keysym}`).join(" ");
+  const meta = { key: "Meta", code: "MetaLeft" }, ctrl = { key: "Control", code: "ControlRight" };
+  const z = { key: "z", code: "KeyZ", metaKey: true }, c = { key: "c", code: "KeyC", ctrlKey: true };
+  for (const [name, want, list] of [
+    ["Cmd+Z twice, as a Mac reports it", "+65515 +122 -122 +122 -122 -65515", [{ ...meta, metaKey: true }, z, z, { ...meta, up: true }]],
+    ["Ctrl was down before", "+65507 +99 -99 -65507", [...tapOf(c), { ...ctrl, up: true }]],
+    ["Ctrl was down before and repeats", "+65507 +99 -99 +65507 -65507", [...tapOf(c), { ...ctrl, ctrlKey: true, repeat: true }, { ...ctrl, up: true }]],
+  ] as [string, string, Stroke[]][]) expect(row(await strokes(page, messages, list)), name).toBe(want);
+});
+
 test("a Mac's Option writes characters, elsewhere Alt is a shortcut", async ({ page, violations }) => {
   void violations;
   const list = [{ key: "Alt", code: "AltLeft", altKey: true }, ...tapOf({ key: "@", code: "KeyL", altKey: true }), { key: "Alt", code: "AltLeft", up: true }];
@@ -315,6 +374,9 @@ test("a word typed into Keyboard names what was left out until the person goes o
   for (const c of "Grüße 5€ ok") await page.getByLabel("Type into the browser").pressSequentially(c);
   await expect.poll(() => written(messages.slice(before).flatMap((m) => m.input?.key ? [m.input.key] : [])).out).toBe("Gre 5 ok");
   await expect(notice).toHaveText(/^Left out: ü ß €\. Check the text in the picture\./);
+  await page.getByLabel("Type into the browser").press("Enter");
+  await expect.poll(() => messages.slice(before).some((m) => m.input?.key?.keysym === 65293)).toBe(true);
+  await expect(notice).toHaveText(/^Left out: ü ß €\./);
   await page.getByLabel("Type into the browser").evaluate((element) => {
     const text = element as HTMLTextAreaElement;
     text.value = "Grüße\u202e";
