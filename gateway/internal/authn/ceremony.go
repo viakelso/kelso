@@ -242,7 +242,7 @@ func (s *Service) EnrolOptions(ctx context.Context, req core.EnrolRequest, c cor
 	if err := s.limiter.check(c.RemoteAddr, now); err != nil {
 		return core.WebAuthnOptions{}, err
 	}
-	if !text(req.DisplayName, 0, 200) {
+	if !text(req.DisplayName, 0, maxNameLen) {
 		return core.WebAuthnOptions{}, kelso.New(problem.InvalidInput, "display_name")
 	}
 	rp, err := s.relyingParty(ctx)

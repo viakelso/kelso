@@ -401,6 +401,8 @@ func TestEnrolKeepsTheTypedName(t *testing.T) {
 	if n := stored(); n != "" {
 		t.Fatalf("stored %q for a blank name", n)
 	}
+	_, err := w.svc.EnrolOptions(w.ctx, core.EnrolRequest{Code: w.code(), DisplayName: strings.Repeat("é", 65)}, w.client)
+	code(t, err, problem.InvalidInput)
 	begin(" Ada Lovelace ")
 	if n := stored(); n != "Ada Lovelace" {
 		t.Fatalf("stored %q", n)
