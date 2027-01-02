@@ -12,7 +12,7 @@ import (
 // no more, whatever the token can do and the connection's ceiling, which outlives the sign-in, allows. Elsewhere the operator chose
 // the sign-in, and a token is used for what it can do.
 func (s *State) signedInToRead(tx *store.Tx, rec brokerlocal.ConnectionRecord) (bool, error) {
-	if !s.st.Managed() {
+	if !s.st.TakesOrders() { // also in a pool, whose ordinary workspaces choose for themselves
 		return false, nil
 	}
 	c, ok, err := tx.CredentialMeta(rec.ID, brokerlocal.SlotDefault)
